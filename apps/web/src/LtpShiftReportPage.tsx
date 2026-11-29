@@ -46,6 +46,13 @@ type TapEntry = {
   actions: string;
 };
 
+type TapDeviceLookup = {
+  site: string;
+  devices: string[];
+  status: "loading" | "loaded" | "error";
+  error?: string;
+};
+
 type SzrEntry = {
   id: number;
   alertTime: string;
@@ -227,6 +234,7 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
   const [metrics, setMetrics] = useState<ShiftMetrics>(initialMetrics);
   const [errorEntries, setErrorEntries] = useState<ErrorEntry[]>([createErrorEntry()]);
   const [tapEntries, setTapEntries] = useState<TapEntry[]>([createTapEntry()]);
+  const [tapDeviceLookups, setTapDeviceLookups] = useState<Record<number, TapDeviceLookup>>({});
   const [szrEntries, setSzrEntries] = useState<SzrEntry[]>([createSzrEntry()]);
   const [asbiEntries, setAsbiEntries] = useState<AsbiEntry[]>([createAsbiEntry()]);
   const [naumenEntries, setNaumenEntries] = useState<NaumenEntry[]>([createNaumenEntry()]);
@@ -245,6 +253,47 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
     || section.fields[0]?.key === "events" && importantEvents.some(isFilledImportantEvent)
     || section.fields[0]?.key === "politics" && politicsEntries.some(isFilledPoliticsEntry)
     || section.fields[0]?.key === "bz" && bzEntries.some(isFilledBzEntry)).length;
+
+  const tapSitesSignature = tapEntries.map((entry) => `${entry.id}:${entry.area.trim()}`).join("|");
+
+  useEffect(() => {
+    const entriesWithSite = tapEntries.filter((entry) => entry.area.trim());
+    const activeIds = new Set(entriesWithSite.map((entry) => entry.id));
+    setTapDeviceLookups((current) => Object.fromEntries(Object.entries(current).filter(([id]) => activeIds.has(Number(id)))));
+
+    const controllers: AbortController[] = [];
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (const entry of entriesWithSite) {
+      const site = entry.area.trim();
+      const existing = tapDeviceLookups[entry.id];
+      if (existing?.site === site && existing.status !== "loading") continue;
+
+      setTapDeviceLookups((current) => ({ ...current, [entry.id]: { site, devices: [], status: "loading" } }));
+      const controller = new AbortController();
+      controllers.push(controller);
+      const timer = setTimeout(() => {
+        void apiFetch(`/api/ltp/netbox/site-devices?site=${encodeURIComponent(site)}`, { signal: controller.signal })
+          .then(async (response) => {
+            const data = await response.json() as { found?: boolean; devices?: string[]; error?: string };
+            if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить устройства из NetBox.");
+            if (!data.found) throw new Error("Площадка не найдена в NetBox.");
+            if (!controller.signal.aborted) {
+              setTapDeviceLookups((current) => ({ ...current, [entry.id]: { site, devices: data.devices ?? [], status: "loaded" } }));
+            }
+          })
+          .catch((cause: unknown) => {
+            if (!controller.signal.aborted) {
+              setTapDeviceLookups((current) => ({ ...current, [entry.id]: { site, devices: [], status: "error", error: errorMessage(cause) } }));
+            }
+          });
+      }, 300);
+      timers.push(timer);
+    }
+    return () => {
+      timers.forEach(clearTimeout);
+      controllers.forEach((controller) => controller.abort());
+    };
+  }, [tapSitesSignature]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -362,7 +411,9 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
   const addErrorEntry = () => setErrorEntries((current) => [...current, createErrorEntry()]);
 
   const updateTapEntry = (id: number, key: keyof Omit<TapEntry, "id">, value: string) => {
-    const updated = tapEntries.map((entry) => entry.id === id ? { ...entry, [key]: value } : entry);
+    const updated = tapEntries.map((entry) => entry.id === id
+      ? { ...entry, [key]: value, ...(key === "area" && entry.area.trim() !== value.trim() ? { device: "" } : {}) }
+      : entry);
     setTapEntries(updated);
     setMetrics((current) => ({ ...current, tapAll: updated.filter(isFilledTapEntry).length }));
     setError("");
@@ -837,7 +888,12 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
                 <div className="ltp-shift-error-entry-meta ltp-shift-tap-entry-meta">
                   <label className="field-label">Дата возникновения<input type="date" value={entry.eventDate} disabled={saving || reportLoading} onChange={(event) => updateTapEntry(entry.id, "eventDate", event.target.value)} /></label>
                   <label className="field-label">Площадка<input value={entry.area} disabled={saving || reportLoading} onChange={(event) => updateTapEntry(entry.id, "area", event.target.value)} /></label>
-                  <label className="field-label">Устройство<input value={entry.device} disabled={saving || reportLoading} onChange={(event) => updateTapEntry(entry.id, "device", event.target.value)} /></label>
+                  <label className="field-label">Устройство<input list={`ltp-tap-devices-${entry.id}`} value={entry.device} disabled={saving || reportLoading} placeholder={!entry.area.trim() ? "Укажите площадку или введите вручную" : tapDeviceLookups[entry.id]?.status === "loading" ? "Загружаем подсказки…" : "Выберите или введите устройство"} onChange={(event) => updateTapEntry(entry.id, "device", event.target.value)} />
+                    <datalist id={`ltp-tap-devices-${entry.id}`}>
+                      {(tapDeviceLookups[entry.id]?.devices ?? []).map((device) => <option key={device} value={device} />)}
+                    </datalist>
+                    {tapDeviceLookups[entry.id]?.status === "error" && <small className="ltp-shift-device-hint" role="status">{tapDeviceLookups[entry.id]?.error} Можно указать устройство вручную.</small>}
+                  </label>
                   <label className="field-label">№ ТТ<input value={entry.tt} disabled={saving || reportLoading} onChange={(event) => updateTapEntry(entry.id, "tt", event.target.value)} /></label>
                 </div>
                 <div className="ltp-shift-error-entry-details ltp-shift-tap-entry-details">

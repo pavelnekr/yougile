@@ -119,6 +119,7 @@ type AvrSitesList = {
   columns: { id: string; name: string; count: number }[];
   items: AvrSite[];
   total: number;
+  updatedAt: string | null;
   engineerAssignments: { userId: string; name: string; siteCount: number; sites: { siteNumber: string; title: string; source: string; columnName: string | null }[] }[];
 };
 
@@ -1489,7 +1490,16 @@ function Overview({
       </section>
 
       <section className="panel engineer-assignments-panel" aria-label="Инженеры и назначенные площадки">
-        <div className="panel-heading"><div><h2>Статистика по назначенным работам</h2></div></div>
+        <div className="panel-heading">
+          <div>
+            <h2>Статистика по назначенным работам</h2>
+            {avrLoadState === "ready" && avrSites?.updatedAt && (
+              <p>Данные собраны <time dateTime={avrSites.updatedAt}>
+                {new Date(avrSites.updatedAt).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })}
+              </time></p>
+            )}
+          </div>
+        </div>
         {avrLoadState === "loading" ? <div className="sites-message">Загружаем данные…</div>
           : avrLoadState === "error" ? <div className="sites-message sites-message-error">{avrError}</div>
             : !avrSites?.engineerAssignments.length ? <div className="sites-message">Нет инженеров с назначенными площадками.</div>
