@@ -43,7 +43,7 @@ const cacheDurationMs = 30_000;
 // токеном, а оператор получил бы чужие данные. Один файл на процесс при этом
 // сохраняется, меняется только ключ записи.
 type CacheEntry<T> = { data: T | null; expiresAt: number; pending: Promise<T> | null };
-const plannedSitesCache = new Map<string, CacheEntry<PlannedSite[]>>();
+const plannedTasksCache = new Map<string, CacheEntry<YougileTask[]>>();
 
 type YougileTask = z.infer<typeof taskSchema>;
 
@@ -105,33 +105,37 @@ function toPlannedSites(tasks: YougileTask[], includeUnnumbered = false): Planne
     });
 }
 
-async function fetchPlannedSites(client: YougileClient): Promise<PlannedSite[]> {
-  return toPlannedSites(await fetchColumnTasks(client, getPlanColumn().id));
+async function getPlannedTasks(
+  client: YougileClient,
+  options: { forceRefresh?: boolean } = {}
+): Promise<YougileTask[]> {
+  // Ключ включает ID столбца плана: смена колонки в конфигурации меняет
+  // источник данных, и старая запись не должна отдаваться.
+  const columnId = getPlanColumn().id;
+  const key = `${client.cacheKey}|${columnId}`;
+  const entry = plannedTasksCache.get(key) ?? { data: null, expiresAt: 0, pending: null };
+  plannedTasksCache.set(key, entry);
+
+  if (!options.forceRefresh && entry.data && Date.now() < entry.expiresAt) return entry.data;
+  if (entry.pending) return entry.pending;
+
+  const pending = fetchColumnTasks(client, columnId);
+  entry.pending = pending;
+  try {
+    const tasks = await pending;
+    entry.data = tasks;
+    entry.expiresAt = Date.now() + cacheDurationMs;
+    return tasks;
+  } finally {
+    entry.pending = null;
+  }
 }
 
 export async function getPlannedSites(
   client: YougileClient,
   options: { forceRefresh?: boolean } = {}
 ): Promise<PlannedSite[]> {
-  // Ключ включает ID столбца плана: смена колонки в конфигурации меняет
-  // источник данных, и старая запись не должна отдаваться.
-  const key = `${client.cacheKey}|${getPlanColumn().id}`;
-  const entry = plannedSitesCache.get(key) ?? { data: null, expiresAt: 0, pending: null };
-  plannedSitesCache.set(key, entry);
-
-  if (!options.forceRefresh && entry.data && Date.now() < entry.expiresAt) return entry.data;
-  if (entry.pending) return entry.pending;
-
-  const pending = fetchPlannedSites(client);
-  entry.pending = pending;
-  try {
-    const sites = await pending;
-    entry.data = sites;
-    entry.expiresAt = Date.now() + cacheDurationMs;
-    return sites;
-  } finally {
-    entry.pending = null;
-  }
+  return toPlannedSites(await getPlannedTasks(client, options));
 }
 
 // Смена столбца плана в конфигурации делает накопленный кэш устаревшим:
@@ -139,7 +143,7 @@ export async function getPlannedSites(
 // сразу после сохранения нового значения. Чистим все записи сразу: ключ теперь
 // включает ID колонки, но хранить устаревшие записи других токенов незачем.
 export function invalidateSitesCache(): void {
-  plannedSitesCache.clear();
+  plannedTasksCache.clear();
 }
 
 // Только кэш, без обращения к YouGile: используется, когда идёт операция и
@@ -147,7 +151,8 @@ export function invalidateSitesCache(): void {
 // последнее известное состояние, и оно лучше лишнего запроса к YouGile.
 export function peekPlannedSites(client: YougileClient): PlannedSite[] | null {
   const key = `${client.cacheKey}|${getPlanColumn().id}`;
-  return plannedSitesCache.get(key)?.data ?? null;
+  const tasks = plannedTasksCache.get(key)?.data;
+  return tasks ? toPlannedSites(tasks) : null;
 }
 
 export type AvrColumnSites = { id: string; name: string; sites: PlannedSite[] };
@@ -189,7 +194,7 @@ export async function getAvrSites(
     };
     // Добавляем задачи основной колонки плана (панель «Площадки в фильтрации»)
     // к задачам АВР для общего списка назначений.
-    const plannedTasks = await fetchColumnTasks(client, getPlanColumn().id);
+    const plannedTasks = await getPlannedTasks(client);
     for (const task of plannedTasks) {
       if (task.deleted || task.archived || !extractSiteIdFromTaskTitle(task.title)) continue;
       countedTaskIds.add(task.id);
@@ -205,7 +210,7 @@ export async function getAvrSites(
       }
       items.push({ id: column.id, name: column.name, sites: toPlannedSites(tasks, true) });
     }
-    const users = await getAssignmentUsers(client);
+    const users = sitesByEngineer.size ? await getAssignmentUsers(client) : [];
     const namesById = new Map(users.map((user) => [user.id, user.name]));
     const engineerAssignments = [...sitesByEngineer].map(([userId, assignedSites]) => ({
       userId,

@@ -164,9 +164,7 @@ async function performRefresh(prisma: PrismaClient): Promise<void> {
   const plannedSites = await getPlannedSites(client, { forceRefresh: true });
   await savePlanSnapshot(prisma, plannedSites, admin.id);
 
-  const avrData: AvrSitesList = columns.length
-    ? await getAvrSites(client, columns, { forceRefresh: true })
-    : { columns: [], items: [], total: 0, engineerAssignments: [] };
+  const avrData = await getAvrSites(client, columns, { forceRefresh: true });
   await saveAvrSnapshot(prisma, avrData, columns, admin.id);
 }
 
@@ -230,12 +228,12 @@ export async function getAvrSitesSnapshot(
   prisma: PrismaClient,
   columns: { id: string; name: string }[],
   options: { requireCurrentConfig?: boolean } = {}
-): Promise<{ data: AvrSitesList; updatedAt: string; refreshing: boolean }> {
+): Promise<{ data: AvrSitesList; updatedAt: string | null; refreshing: boolean }> {
   let snapshot = await readAvrSnapshot(prisma);
   if (!snapshot && await isYougileBusy(prisma)) {
     return {
       data: { columns: columns.map((column) => ({ ...column, sites: [] })), items: [], total: 0, engineerAssignments: [] },
-      updatedAt: new Date().toISOString(),
+      updatedAt: null,
       refreshing: true
     };
   }

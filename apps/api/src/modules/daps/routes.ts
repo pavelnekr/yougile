@@ -7,7 +7,7 @@ import { config } from "../../config.js";
 import { requireWorkspaceAccess } from "../auth/service.js";
 import { recordLog } from "../logs/service.js";
 import { getDapsDatabase, getDapsSchemas, quoteDapsSchema } from "./database.js";
-import { getNetboxApiSettings } from "./netbox.js";
+import { fetchNetboxCollection, findNetboxSite, getNetboxApiSettings } from "./netbox.js";
 import { buildSiteGeneratorPlan, parseSiteGeneratorFiles, type SiteGeneratorPlan } from "./site-generator.js";
 
 const kpiFields = ["KPI-01", "KPI-02", "KPI-03", "KPI-04", "KPI-05", "KPI-06", "KPI-07"] as const;
@@ -42,34 +42,7 @@ function parseDate(value: unknown): Date | null {
   return Number.isFinite(date.getTime()) ? date : null;
 }
 
-type NetboxCollectionResponse<T> = { results?: T[]; next?: string | null };
-
-async function fetchNetboxCollection<T>(initialUrl: URL, headers: Record<string, string>): Promise<T[]> {
-  const results: T[] = [];
-  let nextUrl: URL | null = initialUrl;
-  while (nextUrl) {
-    const response = await fetch(nextUrl, { headers, signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) throw new Error("Не удалось прочитать объекты площадки из NetBox.");
-    const page = await response.json() as NetboxCollectionResponse<T>;
-    results.push(...(page.results ?? []));
-    if (!page.next) nextUrl = null;
-    else {
-      const candidate = new URL(page.next, initialUrl);
-      if (candidate.origin !== initialUrl.origin) throw new Error("NetBox вернул ссылку на другую площадку API.");
-      nextUrl = candidate;
-    }
-  }
-  return results;
-}
-
-type NetboxSiteSummary = { id: number; name: string; slug: string };
 type NetboxSiteInventory = { devices: { id: number; name?: string }[]; racks: { id: number; name?: string }[]; cables: { id: number; label?: string }[] };
-
-async function findNetboxSite(apiBase: URL, slug: string, headers: Record<string, string>): Promise<NetboxSiteSummary | undefined> {
-  const url = new URL("sites/", apiBase);
-  url.searchParams.set("slug", slug);
-  return (await fetchNetboxCollection<NetboxSiteSummary>(url, headers)).find((site) => site.slug === slug);
-}
 
 async function getNetboxSiteInventory(apiBase: URL, siteId: number, headers: Record<string, string>): Promise<NetboxSiteInventory> {
   const collection = (path: string) => {

@@ -7,6 +7,7 @@ import { config } from "../../config.js";
 import { decryptMetabaseSecret } from "../../integrations/yougile/token-crypto.js";
 import { requireWorkspaceAccess } from "../auth/service.js";
 import { getDapsDatabase } from "../daps/database.js";
+import { fetchNetboxCollection, findNetboxSite, getNetboxApiSettings, type NetboxSiteSummary } from "../daps/netbox.js";
 
 const columns = ["siteCode", "eventTs", "filterIp", "localIp", "localPort", "remoteIp", "remotePort", "objectId", "behaviour", "type", "protocol", "extractedSNI"] as const;
 const rowSchema = z.object(Object.fromEntries(columns.map((key) => [key, z.string().max(4000)])) as Record<typeof columns[number], z.ZodString>);
@@ -42,6 +43,37 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
   const readAccess = requireWorkspaceAccess("LTP" as PortalWorkspace);
   const writeAccess = requireWorkspaceAccess("LTP" as PortalWorkspace, true);
   const database = () => getDapsDatabase(prisma);
+
+  app.get<{ Querystring: { site?: string } }>("/api/ltp/netbox/site-devices", { preHandler: readAccess }, async (request, reply) => {
+    const siteCode = z.string().trim().min(1).max(100).safeParse(request.query.site);
+    if (!siteCode.success) return reply.code(400).send({ error: "Введите номер площадки." });
+    const settings = await getNetboxApiSettings(prisma);
+    if (!settings.tokenConfigured) return reply.code(503).send({ error: "Для NetBox не настроен API-токен. Обратитесь к администратору." });
+    const apiBase = new URL("/api/dcim/", settings.url);
+    const headers = { Authorization: `${settings.tokenType} ${settings.token}`, Accept: "application/json" };
+    try {
+      let site = await findNetboxSite(apiBase, siteCode.data, headers);
+      if (!site) {
+        const searchUrl = new URL("sites/", apiBase);
+        searchUrl.searchParams.set("q", siteCode.data);
+        searchUrl.searchParams.set("limit", "1000");
+        const sites = await fetchNetboxCollection<NetboxSiteSummary>(searchUrl, headers);
+        site = sites.find((candidate) => candidate.slug === siteCode.data || candidate.name.trim() === siteCode.data);
+      }
+      if (!site) return { found: false, devices: [] };
+
+      const devicesUrl = new URL("devices/", apiBase);
+      devicesUrl.searchParams.set("site_id", String(site.id));
+      devicesUrl.searchParams.set("limit", "1000");
+      const devices = await fetchNetboxCollection<{ name?: string | null }>(devicesUrl, headers);
+      const names = [...new Set(devices.map((device) => device.name?.trim()).filter((name): name is string => Boolean(name)))];
+      names.sort((left, right) => left.localeCompare(right, "ru", { numeric: true, sensitivity: "base" }));
+      return { found: true, site: site.name, devices: names };
+    } catch (error) {
+      request.log.warn({ err: error, siteCode: siteCode.data }, "Could not load NetBox devices for LTP TAP row");
+      return reply.code(502).send({ error: error instanceof Error ? error.message : "Не удалось загрузить устройства из NetBox." });
+    }
+  });
 
   app.get("/api/ltp/shift-report/supervisors", { preHandler: readAccess }, async (request, reply) => {
     try {

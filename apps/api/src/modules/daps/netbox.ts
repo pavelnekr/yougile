@@ -34,3 +34,33 @@ export async function getNetboxApiSettings(prisma: PrismaClient): Promise<Netbox
     bypassRoles: normalizeNetboxBypassRoles(value.bypassRoles)
   };
 }
+
+type NetboxCollectionResponse<T> = { results?: T[]; next?: string | null };
+
+export async function fetchNetboxCollection<T>(initialUrl: URL, headers: Record<string, string>): Promise<T[]> {
+  const results: T[] = [];
+  const visited = new Set<string>();
+  let nextUrl: URL | null = initialUrl;
+  while (nextUrl) {
+    if (visited.has(nextUrl.href)) throw new Error("NetBox вернул повторную ссылку на страницу.");
+    visited.add(nextUrl.href);
+    const response = await fetch(nextUrl, { headers, signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) throw new Error("Не удалось прочитать объекты площадки из NetBox.");
+    const page = await response.json() as NetboxCollectionResponse<T>;
+    results.push(...(page.results ?? []));
+    if (!page.next) nextUrl = null;
+    else {
+      const candidate: URL = new URL(page.next, nextUrl);
+      if (candidate.origin !== initialUrl.origin) throw new Error("NetBox вернул ссылку на другой сервер.");
+      nextUrl = candidate;
+    }
+  }
+  return results;
+}
+
+export type NetboxSiteSummary = { id: number; name: string; slug: string };
+export async function findNetboxSite(apiBase: URL, slug: string, headers: Record<string, string>): Promise<NetboxSiteSummary | undefined> {
+  const url = new URL("sites/", apiBase);
+  url.searchParams.set("slug", slug);
+  return (await fetchNetboxCollection<NetboxSiteSummary>(url, headers)).find((site) => site.slug === slug);
+}

@@ -11,7 +11,7 @@ import { getAvrSitesSnapshot, getPlanSitesSnapshot } from "./snapshot.js";
 // Карточке и странице «Площадки АВР» нужен один и тот же ответ: список столбцов
 // с их площадками. Разворачиваем его в плоскую таблицу с именем столбца у каждой
 // площадки — одинаково и для свежих данных, и для ответа из кэша.
-function avrResponse(result: AvrSitesList, paused: boolean, updatedAt = new Date().toISOString(), refreshing = false) {
+function avrResponse(result: AvrSitesList, paused: boolean, updatedAt: string | null, refreshing: boolean) {
   return {
     columns: result.columns.map((column) => ({
       id: column.id,
