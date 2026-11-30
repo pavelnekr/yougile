@@ -14,6 +14,7 @@ import {
   ClipboardCheck,
   Clock3,
   CheckCircle2,
+  ChevronDown,
   Columns3,
   ClipboardList,
   FileSpreadsheet,
@@ -459,15 +460,20 @@ function App() {
   // на странице раздела открывает его по собственному адресу. Подсветка меню
   // и пункт навигации остаются у родительского раздела.
   const parentSectionOf: Partial<Record<Section, Section>> = {
+    "Массовое назначение инженеров": "Управление работами в YouGile",
+    "Точечное назначение инженера": "Управление работами в YouGile",
+    "Снять инженеров": "Управление работами в YouGile",
+    "Написать комментарий": "Управление работами в YouGile",
+    "Проверить работы": "Управление работами в YouGile",
+    "Ежедневный отчет по KPI": "DAPS",
+    "Netbox": "DAPS",
+    "Генератор Площадок": "DAPS",
     "Журнал блокировок 1ЛТП": "1ЛТП",
     "Справочник ресурсов 1ЛТП": "1ЛТП",
     "Дашборды Metabase": "1ЛТП",
     "Передача смены 1ЛТП": "1ЛТП",
     "Согласование АВР": "Согласование/Оповещение",
-    "Настройки согласования": "Согласование/Оповещение",
-    "Ежедневный отчет по KPI": "DAPS",
-    "Netbox": "DAPS",
-    "Генератор Площадок": "DAPS"
+    "Настройки согласования": "Согласование/Оповещение"
   };
   const activeNavSection = parentSectionOf[activeSection] ?? activeSection;
 
@@ -513,10 +519,40 @@ function App() {
         <p className="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</p>
         <nav id="portal-sidebar-navigation" className="navigation" aria-label="Основная навигация">
           {visibleNavigation.map(({ label, icon: Icon }) => (
-            <button key={label} title={sidebarCollapsed ? label : undefined} aria-label={label} className={`nav-link ${activeNavSection === label ? "nav-link-active" : ""}`} onClick={() => chooseSection(label)}>
-              <Icon size={18} strokeWidth={1.8} />
-              <span>{label}</span>
-            </button>
+            <div className="nav-group" key={label}>
+              <button title={sidebarCollapsed ? label : undefined} aria-label={label} className={`nav-link ${activeNavSection === label ? "nav-link-active" : ""}`} onClick={() => chooseSection(label)}>
+                <Icon size={18} strokeWidth={1.8} />
+                <span>{label}</span>
+                {["Управление работами в YouGile", "DAPS", "1ЛТП", "Согласование/Оповещение"].includes(label) && <ChevronDown className="nav-chevron" size={14} aria-hidden="true" />}
+              </button>
+              {["Управление работами в YouGile", "DAPS", "1ЛТП", "Согласование/Оповещение"].includes(label) && activeNavSection === label && !sidebarCollapsed && (
+                <div className="nav-submenu" aria-label={`Подразделы: ${label}`}>
+                  {(label === "DAPS"
+                    ? [
+                      { title: "Ежедневный отчет по KPI", section: "Ежедневный отчет по KPI" as Section },
+                      { title: "NetBox", section: "Netbox" as Section },
+                      { title: "Генератор площадок", section: "Генератор Площадок" as Section }
+                    ]
+                    : label === "1ЛТП"
+                      ? [
+                        { title: "Журнал блокировок", section: "Журнал блокировок 1ЛТП" as Section },
+                        { title: "Справочник ресурсов", section: "Справочник ресурсов 1ЛТП" as Section },
+                        { title: "Дашборды Metabase", section: "Дашборды Metabase" as Section },
+                        { title: "Передача смены", section: "Передача смены 1ЛТП" as Section }
+                      ]
+                      : label === "Согласование/Оповещение"
+                        ? [
+                          { title: "Согласование АВР", section: "Согласование АВР" as Section },
+                          { title: "Настройки согласования", section: "Настройки согласования" as Section }
+                        ]
+                        : actions).map(({ title, section }) => (
+                    <button key={section} type="button" className={`nav-sub-link ${activeSection === section ? "nav-sub-link-active" : ""}`} onClick={() => chooseSection(section)}>
+                      <span>{title}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </nav>
 

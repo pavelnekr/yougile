@@ -1,13 +1,13 @@
 import { ImportRowStatus, OperationItemStatus, OperationStatus, OperationType, PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { YougileClient } from "../../integrations/yougile/client.js";
+import { YougileApiError, YougileClient } from "../../integrations/yougile/client.js";
 import type { OperationJob } from "../../jobs/queue.js";
 import { delayBetweenYougileActions } from "../../lib/action-delay.js";
 import { normalizeEngineerName } from "../../lib/engineer-name.js";
 import { describeError } from "../../lib/error-details.js";
-import { getPlanSitesSnapshot } from "../sites/snapshot.js";
+import { getPlanColumn } from "../portal-config/service.js";
 import { getAssignmentUsers } from "../users/service.js";
-import { AssignmentValidationError, maxSitesPerOperation, readTask, tooManySitesError, validatePlanTask } from "./service.js";
+import { AssignmentValidationError, maxSitesPerOperation, readTask, tooManySitesError } from "./service.js";
 
 export const importRemovalSchema = z.object({
   rowNumbers: z.array(z.number().int().positive()).min(1).max(maxSitesPerOperation, tooManySitesError("строк XLSX"))
@@ -23,11 +23,26 @@ function isRequestTimeout(error: unknown): boolean {
     /operation was aborted due to timeout|request timed out/i.test(error.message);
 }
 
+function isActivePlanSite(task: Awaited<ReturnType<typeof readTask>>, siteId: string): boolean {
+  return task.columnId === getPlanColumn().id && !task.archived && !task.deleted &&
+    task.title.match(/^(\d+)/)?.[1] === siteId;
+}
+
+async function readRemovalTask(client: YougileClient, taskId: string) {
+  try {
+    return await readTask(client, taskId);
+  } catch (error) {
+    if (error instanceof YougileApiError && error.statusCode === 404) return null;
+    throw error;
+  }
+}
+
 export async function prepareImportRemoval(
   client: YougileClient,
   prisma: PrismaClient,
   importId: string,
-  rowNumbers: number[]
+  rowNumbers: number[],
+  options: { preview?: boolean } = {}
 ) {
   const batch = await prisma.importBatch.findUnique({
     where: { id: importId },
@@ -44,11 +59,10 @@ export async function prepareImportRemoval(
   }
 
   const employees = await getAssignmentUsers(client);
-  const plannedSites = (await getPlanSitesSnapshot(prisma, { requireCurrentConfig: true })).items;
   const usersById = new Map(employees.map((user) => [user.id, user]));
-  const taskById = new Map(plannedSites.map((site) => [site.taskId, site]));
   const siteIds = new Set<string>();
   const items = [];
+  const excludedRows = [];
 
   for (const row of batch.rows) {
     if (
@@ -70,14 +84,19 @@ export async function prepareImportRemoval(
       throw new AssignmentValidationError(`Инженер из строки ${row.rowNumber} больше не найден в YouGile. Загрузите XLSX ещё раз.`);
     }
 
-    const plannedSite = taskById.get(row.yougileTaskId);
-    if (!plannedSite || plannedSite.siteNumber !== row.siteId) {
-      throw new AssignmentValidationError(`Строка ${row.rowNumber}: площадка больше не находится в активном плане YouGile.`);
-    }
-    const task = await readTask(client, row.yougileTaskId);
-    const currentSite = validatePlanTask(task, taskById);
-    if (currentSite.siteNumber !== row.siteId) {
-      throw new AssignmentValidationError(`Строка ${row.rowNumber}: площадка изменилась после загрузки XLSX.`);
+    const task = await readRemovalTask(client, row.yougileTaskId);
+    if (!task || !isActivePlanSite(task, row.siteId)) {
+      const reason = task
+        ? "Задача вышла из активного плана YouGile или её номер изменился."
+        : "YouGile не вернул задачу по сохранённому ID.";
+      if (options.preview) {
+        excludedRows.push({
+          importId: batch.id, fileName: batch.fileName, rowNumber: row.rowNumber, siteId: row.siteId,
+          reason
+        });
+        continue;
+      }
+      throw new AssignmentValidationError(`«${batch.fileName}», строка ${row.rowNumber}, площадка ${row.siteId}: ${reason} Повторите предпросмотр.`);
     }
 
     const assignedUserIds = task.assigned ?? [];
@@ -101,7 +120,7 @@ export async function prepareImportRemoval(
     });
   }
 
-  return { batchId: batch.id, fileName: batch.fileName, items };
+  return { batchId: batch.id, fileName: batch.fileName, items, excludedRows };
 }
 
 export async function processRemovalOperation(
@@ -124,7 +143,6 @@ export async function processRemovalOperation(
   });
   if (!started.count) return;
 
-  const siteByTaskId = new Map((await getPlanSitesSnapshot(prisma, { requireCurrentConfig: true })).items.map((site) => [site.taskId, site]));
   for (const item of operation.items) {
     const currentOperation = await prisma.operation.findUnique({ where: { id: operationId }, select: { status: true } });
     if (currentOperation?.status === OperationStatus.CANCELLED) break;
@@ -151,9 +169,8 @@ export async function processRemovalOperation(
         }
 
         const task = await readTask(client, taskIdValue);
-        const plannedSite = validatePlanTask(task, siteByTaskId);
-        if (plannedSite.siteNumber !== item.siteId) {
-          throw new Error("Номер площадки изменился после предпросмотра.");
+        if (!isActivePlanSite(task, item.siteId)) {
+          throw new Error("Задача вышла из активного плана YouGile или её номер изменился.");
         }
 
         const assigned = task.assigned ?? [];

@@ -243,6 +243,7 @@ button { color: inherit; }
 .ltp-shift-error-entry textarea { min-height: 62px; resize: vertical; }
 .ltp-shift-szr-entry input, .ltp-shift-szr-entry textarea, .ltp-shift-szr-entry select { height: 38px; min-height: 38px; padding: 6px 8px; }
 .ltp-shift-error-entry input:focus, .ltp-shift-error-entry textarea:focus, .ltp-shift-error-entry select:focus { outline: 2px solid #dce4fb; border-color: #9aa9ed; }
+.ltp-shift-device-hint { color: #ad6b4a; font-size: 8px; line-height: 1.4; }
 .ltp-shift-remove-row { display: grid; width: 26px; height: 26px; flex: 0 0 auto; place-items: center; border: 1px solid #f0dfe2; border-radius: 7px; color: #b45b65; background: #fff8f8; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease; }
 .ltp-shift-remove-row:hover:not(:disabled) { border-color: #ebc7cb; background: #fff0f1; }
 .ltp-shift-remove-row:disabled, .ltp-shift-add-row:disabled { opacity: .55; cursor: not-allowed; }
@@ -386,7 +387,14 @@ button { color: inherit; }
 .profile > svg { color: #8992a1; }
 .nav-caption { margin: 31px 10px 10px; color: #a0a8b5; font-size: 9px; font-weight: 700; letter-spacing: 1.05px; }
 .navigation { display: grid; gap: 4px; }
+.nav-group { display: grid; gap: 2px; }
 .nav-link { display: flex; min-height: 41px; align-items: center; gap: 11px; padding: 8px 11px; border: 0; border-radius: 7px; color: #717b8d; background: transparent; text-align: left; font-size: 12px; line-height: 1.3; cursor: pointer; }
+.nav-link > span { min-width: 0; flex: 1; }
+.nav-chevron { flex: 0 0 auto; color: #8b95a7; }
+.nav-submenu { display: grid; gap: 2px; margin: 1px 0 5px 29px; padding-left: 10px; border-left: 1px solid #e7eaf1; }
+.nav-sub-link { display: flex; min-height: 32px; align-items: center; padding: 5px 8px; border: 0; border-radius: 6px; color: #778195; background: transparent; text-align: left; font-size: 10px; line-height: 1.35; cursor: pointer; }
+.nav-sub-link:hover { color: #465fc1; background: #f6f7fc; }
+.nav-sub-link-active { color: #3e5ed2; background: #eff2ff; font-weight: 600; }
 .nav-link-active { color: #3e5ed2; background: #eff2ff; font-weight: 600; }
 .nav-link-active:before { position: absolute; left: 0; width: 3px; height: 25px; border-radius: 0 3px 3px 0; background: #4a67dd; content: ""; }
 .nav-count { display: grid; width: 20px; height: 20px; margin-left: auto; place-items: center; border-radius: 6px; color: #828da1; background: #f0f2f6; font-size: 9px; }
@@ -1961,6 +1969,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   .sidebar-collapsed .profile-copy,
   .sidebar-collapsed .profile > svg { display: none; }
   .sidebar-collapsed .nav-link { justify-content: center; padding-right: 0; padding-left: 0; }
+.sidebar-collapsed .nav-chevron { display: none; }
   .sidebar-collapsed .nav-link > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .sidebar-collapsed .profile { justify-content: center; gap: 0; padding-right: 0; padding-left: 0; }
 }

@@ -37,7 +37,9 @@ type RemovalPreview = {
   fileName: string;
   count: number;
   willRemove: number;
+  excludedRows: { fileName: string; importId: string; rowNumber: number; siteId: string; reason: string }[];
   items: {
+    importId?: string;
     fileName?: string;
     rowNumber: number;
     siteId: string;
@@ -291,10 +293,16 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
   };
 
   const confirmRemoval = async () => {
-    if (multiSelections && preview) {
+    if (!preview?.willRemove) return;
+    const rowsToRemove = preview.items.filter((item) => item.willRemove);
+    if (multiSelections) {
+      const batches = multiSelections.map(({ importId }) => ({
+        importId,
+        rowNumbers: rowsToRemove.filter((item) => item.importId === importId).map((item) => item.rowNumber)
+      })).filter((batch) => batch.rowNumbers.length > 0);
       setBusy(true); setError("");
       try {
-        const response = await apiFetch("/api/imports/remove-multiple", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ batches: multiSelections }) });
+        const response = await apiFetch("/api/imports/remove-multiple", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ batches }) });
         const data = await response.json() as { operationId?: string; error?: string };
         if (!response.ok) throw new Error(data.error ?? "Не удалось запустить снятие инженеров.");
         if (!data.operationId) throw new Error("Сервер не вернул номер операции.");
@@ -310,7 +318,7 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
       const response = await apiFetch(`/api/imports/${encodeURIComponent(planImport.id)}/remove`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rowNumbers: selectedReadyRows.map((row) => row.rowNumber) })
+        body: JSON.stringify({ rowNumbers: rowsToRemove.map((row) => row.rowNumber) })
       });
       const data = await response.json() as { operationId?: string; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Не удалось запустить снятие инженеров.");
@@ -356,6 +364,20 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
+
+  const excludedRows = preview?.excludedRows ?? [];
+  const excludedRowsPanel = excludedRows.length > 0 && (
+    <div className="preview-summary">
+      <strong>Исключено при проверке в YouGile: {excludedRows.length}</strong>
+      <ul>
+        {excludedRows.map((row) => (
+          <li key={row.importId + "-" + row.rowNumber}>
+            {row.fileName} · строка {row.rowNumber} · площадка {row.siteId}. {row.reason}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 
   const terminal = Boolean(operation && ["SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED"].includes(operation.status));
 
@@ -427,6 +449,7 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
           <div className="import-preview-action"><button className="btn-primary" disabled={busy || operationPending} onClick={() => void requestPreview()}><ShieldCheck size={16} />{busy ? "Проверяем назначения…" : "Проверить снятие по выбранным XLSX"}</button></div>
           {preview && <div className="panel xlsx-assignment-preview removal-preview" ref={previewStepRef}>
             <div className="assignment-panel-heading"><div><h2>Предпросмотр снятия</h2><p>К снятию отмечено назначений: {preview.willRemove} из {preview.count} строк во всех выбранных XLSX.</p></div><span className="preview-valid-label"><CheckCircle2 size={14} /> Проверено</span></div>
+            {excludedRowsPanel}
             <div className="xlsx-preview-list">{preview.items.map((item) => <div className={`xlsx-preview-row removal-preview-row ${item.willRemove ? "" : "removal-preview-row-skip"}`} key={`${item.fileName}-${item.rowNumber}-${item.siteId}`}><span className="site-number">{item.siteId}</span><span className="xlsx-preview-address" title={item.address ?? ""}>{item.address ?? "Адрес не указан"}<small>{item.fileName} · строка {item.rowNumber}</small></span><span className="xlsx-preview-engineer">{item.engineerName}<small>{item.willRemove ? "Будет снят" : "Не назначен — без изменений"}</small></span><span className="xlsx-preview-current"><span>Сейчас: {item.assignedEngineerNames.join(", ") || "нет ответственных"}</span><small>Останутся: {item.remainingEngineerNames.join(", ") || "нет ответственных"}</small></span></div>)}</div>
             <button className="btn-primary assignment-confirm-button" disabled={busy || operationPending || preview.willRemove === 0} onClick={() => void confirmRemoval()}><CheckCircle2 size={16} />{busy ? "Запускаем…" : "Подтвердить снятие выбранных инженеров"}</button>
           </div>}
@@ -483,6 +506,7 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
                 <span className="preview-valid-label"><CheckCircle2 size={14} /> Проверено</span>
               </div>
               <div className="preview-summary">С сервера YouGile повторно прочитано текущее состояние. Список оставшихся инженеров сохраняется; если сотрудник уже снят, строка не изменит задачу.</div>
+              {excludedRowsPanel}
               <div className="xlsx-preview-list">
                 {preview.items.map((item) => (
                   <div className={`xlsx-preview-row removal-preview-row ${item.willRemove ? "" : "removal-preview-row-skip"}`} key={item.rowNumber}>
