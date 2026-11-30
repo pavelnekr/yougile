@@ -125,14 +125,6 @@ export async function registerAssignmentRoutes(
     if (!visibleOperationTypes.includes(operation.type)) {
       return reply.code(400).send({ error: "Неизвестный тип операции." });
     }
-    if (
-      operation.type === OperationType.WORK_CHECK &&
-      operation.finishedAt &&
-      operation.finishedAt.getTime() < Date.now() - 10 * 60 * 1000
-    ) {
-      return reply.code(410).send({ error: "Срок хранения результата проверки работ истёк." });
-    }
-
     return {
       id: operation.id,
       type: operation.type,
