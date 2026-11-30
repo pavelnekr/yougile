@@ -963,11 +963,12 @@ export async function registerImportRoutes(
     if (!parsed.success) return reply.code(400).send({ error: "Выберите уникальные строки XLSX для снятия инженеров." });
     try {
       const yougile = await getUserYougileClient(prisma, request.sessionUser?.id, { retryOnRateLimit: true });
-      const prepared = await prepareImportRemoval(yougile, prisma, request.params.id, parsed.data.rowNumbers);
+      const prepared = await prepareImportRemoval(yougile, prisma, request.params.id, parsed.data.rowNumbers, { preview: true });
       return {
         importId: prepared.batchId,
         fileName: prepared.fileName,
         count: prepared.items.length,
+        excludedRows: prepared.excludedRows,
         willRemove: prepared.items.filter((item) => item.willRemove).length,
         items: prepared.items.map((item) => ({
           rowNumber: item.rowNumber,
@@ -995,17 +996,19 @@ export async function registerImportRoutes(
     try {
       const yougile = await getUserYougileClient(prisma, request.sessionUser?.id, { retryOnRateLimit: true });
       const batches = [];
+      const excludedRows = [];
       const sites = new Set<string>();
       for (const selection of parsed.data.batches) {
-        const result = await prepareImportRemoval(yougile, prisma, selection.importId, selection.rowNumbers);
+        const result = await prepareImportRemoval(yougile, prisma, selection.importId, selection.rowNumbers, { preview: true });
+        excludedRows.push(...result.excludedRows);
         for (const item of result.items) {
           if (sites.has(item.siteId)) throw new AssignmentValidationError(`Площадка ${item.siteId} выбрана более одного раза в нескольких XLSX.`);
           sites.add(item.siteId);
-          batches.push({ ...item, fileName: result.fileName });
+          batches.push({ ...item, fileName: result.fileName, importId: result.batchId });
         }
       }
       if (batches.length > maxSitesPerOperation) return reply.code(400).send({ error: tooManySitesError("площадок") });
-      return { count: batches.length, willRemove: batches.filter((item) => item.willRemove).length, items: batches };
+      return { count: batches.length, willRemove: batches.filter((item) => item.willRemove).length, items: batches, excludedRows };
     } catch (error) {
       if (error instanceof UserYougileCredentialError) return reply.code(error.statusCode).send({ error: error.message });
       if (error instanceof AssignmentValidationError) return reply.code(400).send({ error: error.message });
