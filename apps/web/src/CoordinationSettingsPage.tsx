@@ -68,7 +68,7 @@ export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [activeTab, setActiveTab] = useState<"avr" | "operators">("avr");
+  const [activeTab, setActiveTab] = useState<"avr" | "operators" | "cc">("avr");
   const [previewOpen, setPreviewOpen] = useState(false);
   const [bodyFormatting, setBodyFormatting] = useState(emptyFormatting);
   const subjectRef = useRef<HTMLInputElement>(null);
@@ -260,6 +260,7 @@ export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { 
       <div className="coordination-settings-tabs" aria-label="Настройки по сценариям">
         <button type="button" aria-pressed={activeTab === "avr"} aria-controls="coordination-settings-panel-avr" onClick={() => setActiveTab("avr")}>Согласование АВР</button>
         <button type="button" aria-pressed={activeTab === "operators"} aria-controls="coordination-settings-panel-operators" onClick={() => setActiveTab("operators")}>Email операторов</button>
+        {canEditTemplate && <button type="button" aria-pressed={activeTab === "cc"} aria-controls="coordination-settings-panel-cc" onClick={() => setActiveTab("cc")}>Копия писем АВР</button>}
       </div>
       <div id="coordination-settings-panel-avr" hidden={activeTab !== "avr"}>
         {loading ? <div className="portal-config-loading"><LoaderCircle size={16} className="template-spinner" /> Загружаем настройки…</div>
@@ -379,8 +380,12 @@ export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { 
       </div>
       <section className="panel portal-config-section operator-contacts-panel coordination-directory-panel" id="coordination-settings-panel-operators" hidden={activeTab !== "operators"}>
         {activeTab === "operators" && <OperatorContactsSettings />}
-        {activeTab === "operators" && canEditTemplate && <CoordinationCcDirectory />}
       </section>
+      {canEditTemplate && (
+        <section className="panel portal-config-section operator-contacts-panel coordination-directory-panel" id="coordination-settings-panel-cc" hidden={activeTab !== "cc"}>
+          {activeTab === "cc" && <CoordinationCcDirectory />}
+        </section>
+      )}
       <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Изменения применяются к новым письмам</span></footer>
     </section>
   );
