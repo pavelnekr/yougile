@@ -19,6 +19,7 @@ import { PORTAL_VERSION } from "./version";
 // Список подрядчиков. Должен совпадать с contractorOptions в
 // apps/api/src/modules/coordination/schema.ts — сервер проверяет поле как enum.
 const contractorOptions = ["ООО «Юстас»", "ФГУП «НПП Гамма»", "ООО «РТК-Сервис»"];
+const regionOptions = ["ЦФО", "СЗФО", "СФО", "ЮФО", "ЮСКФО", "ДНР", "ЛНР", "ПФО", "УФО", "ДФО", "КРЫМ"];
 
 type CoordinationConfig = { smtpConfigured: boolean };
 type LetterPreview = {
@@ -422,14 +423,15 @@ export default function CoordinationPage({ onBack }: { onBack?: () => void }) {
             <div className="coordination-fields">
               <label className="field-label" htmlFor="coordination-region">
                 <span>Регион</span>
-                <input
+                <select
                   id="coordination-region"
                   value={region}
-                  maxLength={200}
                   disabled={busy}
-                  placeholder="Например: Центральный"
                   onChange={(event) => { setRegion(event.target.value); invalidatePreview(); }}
-                />
+                >
+                  <option value="">Выберите регион</option>
+                  {regionOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
               </label>
               <label className="field-label" htmlFor="coordination-contractor">
                 <span>Подрядная организация</span>
@@ -501,7 +503,7 @@ export default function CoordinationPage({ onBack }: { onBack?: () => void }) {
                   <span>Копия</span>
                   <textarea id="coordination-cc" value={ccInput} rows={2} maxLength={3000} disabled={sending} placeholder="Необязательно: адреса через точку с запятой или с новой строки" onChange={(event) => setCcInput(event.target.value)} />
                 </label>
-                <p className="coordination-address-hint"><Mail size={13} /> Адреса из справочника уже подставлены, их можно изменить. Некорректные адреса заблокируют отправку.{!smtpReady && " SMTP не настроен — отправка недоступна."}</p>
+                <p className="coordination-address-hint"><Mail size={13} /> В «Кому» подставлены адреса площадки, а в «Копию» — адреса из настроек, региона и подрядчика. Проверьте получателей перед отправкой.{!smtpReady && " SMTP не настроен — отправка недоступна."}</p>
               </div>
 
               <label className="field-label coordination-subject-field" htmlFor="coordination-subject">

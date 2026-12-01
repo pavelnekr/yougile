@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { ArrowLeft, Bold, CheckCircle2, Eye, Italic, List, LoaderCircle, Save, X } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import OperatorContactsSettings from "./OperatorContactsSettings.js";
+import CoordinationCcDirectory from "./CoordinationCcDirectory.js";
 import { PORTAL_VERSION } from "./version";
 
 const emptyTemplate = { subject: "", body: "" };
@@ -378,6 +379,7 @@ export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { 
       </div>
       <section className="panel portal-config-section operator-contacts-panel coordination-directory-panel" id="coordination-settings-panel-operators" hidden={activeTab !== "operators"}>
         {activeTab === "operators" && <OperatorContactsSettings />}
+        {activeTab === "operators" && canEditTemplate && <CoordinationCcDirectory />}
       </section>
       <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Изменения применяются к новым письмам</span></footer>
     </section>

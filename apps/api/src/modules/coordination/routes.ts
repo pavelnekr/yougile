@@ -4,8 +4,9 @@ import { config } from "../../config.js";
 import { YougileTokenEncryptionKeyError } from "../../integrations/yougile/token-crypto.js";
 import { operatorContactsViewRateLimit, previewRateLimit, rateLimitPerUser, sendLetterRateLimit } from "../auth/rate-limit.js";
 import { requireRole, requireWorkspaceAccess } from "../auth/service.js";
-import { recordLog } from "../logs/service.js";
+import { annotateLog, recordLog } from "../logs/service.js";
 import { coordinationCcRecipientsSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
+import { ccDirectoryFields, ccDirectorySchema, getSuggestedCc, loadCcDirectory, mergeCcRecipients, saveCcDirectory } from "./cc-recipients.js";
 import { clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
 import {
   buildLetterFromDocx,
@@ -113,6 +114,32 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       "Mail recipients updated via portal config"
     );
     return { recipients: parsed.data.recipients };
+  });
+
+  app.get("/api/coordination/operator-contacts/cc-directory", { preHandler: adminOnly }, async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      return ccDirectoryFields(await loadCcDirectory(prisma));
+    } catch {
+      return reply.code(500).send({ error: "Не удалось загрузить адреса регионов и подрядчиков." });
+    }
+  });
+
+  app.put("/api/coordination/operator-contacts/cc-directory", {
+    preValidation: async (request) => { annotateLog(request, { details: { configuration: "cc-directory" } }); },
+    preHandler: adminOnly
+  }, async (request, reply) => {
+    const parsed = ccDirectorySchema.safeParse(request.body);
+    if (!parsed.success) {
+      const field = parsed.error.issues[0]?.path[1];
+      return reply.code(400).send({ error: `Проверьте адреса${typeof field === "string" ? ` для «${field}»` : ""}. Можно указать до 15 адресов в каждом поле.` });
+    }
+    try {
+      await saveCcDirectory(prisma, parsed.data);
+      return { ok: true };
+    } catch {
+      return reply.code(500).send({ error: "Не удалось сохранить адреса регионов и подрядчиков." });
+    }
   });
 
   app.get("/api/coordination/operator-contacts/status", { preHandler: readAccess }, async (_request, reply) => {
@@ -299,7 +326,9 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       }
       try {
         const directory = await resolveOperatorRecipients(prisma, siteNumber);
-        const ccRecipients = await loadCoordinationCcRecipients(prisma);
+        const configuredCc = await loadCoordinationCcRecipients(prisma);
+        const suggestedCc = await getSuggestedCc(prisma, fieldsParsed.data);
+        const ccRecipients = mergeCcRecipients(directory.recipients, [...configuredCc, ...suggestedCc]);
         return { ...letter, fileName: normalized.slice(0, 255), siteNumber, recipients: directory.recipients, ccRecipients, directoryImportedAt: directory.directoryImportedAt };
       } catch (error) {
         if (error instanceof OperatorContactsLookupError) {
@@ -341,8 +370,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
     }
     const recipients = parsed.data.recipients;
     const configuredCc = await loadCoordinationCcRecipients(prisma);
-    const toSet = new Set(recipients.map((address) => address.toLowerCase()));
-    const cc = [...new Set([...configuredCc, ...parsed.data.cc].map((address) => address.trim()).filter((address) => !toSet.has(address.toLowerCase())))];
+    const cc = mergeCcRecipients(recipients, [...configuredCc, ...parsed.data.cc]);
     if (cc.length > 50) return reply.code(400).send({ error: "В поле «Копия» можно указать не больше 50 адресов." });
     const smtpSettings = await loadSmtpSettings(prisma, (message) => app.log.warn({ module: "coordination" }, message));
     const actor = request.sessionUser;
