@@ -1,153 +1,384 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, LoaderCircle, Plus, Save, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { ArrowLeft, Bold, CheckCircle2, Eye, Italic, List, LoaderCircle, Save, X } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import OperatorContactsSettings from "./OperatorContactsSettings.js";
 import { PORTAL_VERSION } from "./version";
 
-const defaultTemplate = { subject: "", body: "" };
+const emptyTemplate = { subject: "", body: "" };
 const maxCcRecipients = 20;
+const fontSizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
+const nativeFontSize = "7";
+const fontFamilies = ["Arial", "Segoe UI", "Verdana", "Georgia", "Times New Roman", "Courier New"];
+const emptyFormatting = { size: "", family: "" };
 
-export default function CoordinationSettingsPage({ onBack }: { onBack: () => void }) {
-  const [template, setTemplate] = useState(defaultTemplate);
-  const [savedTemplate, setSavedTemplate] = useState(defaultTemplate);
+function readBodyFormatting(editor: HTMLDivElement) {
+  const selection = window.getSelection();
+  const anchor = selection?.anchorNode;
+  if (!anchor || !editor.contains(anchor)) return null;
+  if (!selection.isCollapsed) return emptyFormatting;
+
+  const element = anchor instanceof Element ? anchor : anchor.parentElement ?? editor;
+  const style = window.getComputedStyle(element);
+  const points = Math.round(Number.parseFloat(style.fontSize) * 75) / 100;
+  const primaryFamily = style.fontFamily.split(",")[0].trim().replace(/^["']|["']$/g, "");
+  const family = fontFamilies.find((name) => name.toLowerCase() === primaryFamily.toLowerCase()) ?? primaryFamily;
+  return { size: Number.isFinite(points) ? String(points) : "", family };
+}
+const templateFields = [
+  ["avrNumber", "Номер АВР", "1284"],
+  ["site", "Площадка", "004217"],
+  ["region", "Регион", "Московская область"],
+  ["contractor", "Подрядчик", "ООО «Меридиан»"],
+  ["workDate", "Дата работ", "4 декабря 2026"],
+  ["equipmentList", "Список оборудования", "1. Коммутатор<br>2. Оптический модуль"],
+  ["algoTable", "Регламент работ", "<table><tr><th>Этап работ</th><th>Время</th></tr><tr><td>Замена коммутатора</td><td>30 мин</td></tr></table>"]
+] as const;
+
+function renderExample(source: string, html = false) {
+  return source.replace(/{{([A-Za-z]+)}}/g, (token, key: string) => {
+    const example = templateFields.find(([field]) => field === key)?.[2];
+    return example === undefined ? token : html ? example : example.replace(/<[^>]+>/g, " ");
+  });
+}
+
+function parseAddresses(value: string) {
+  return value.split(/[;\r\n]/).map((part) => part.trim()).filter(Boolean);
+}
+
+function TemplateFieldPicker({ disabled, label, onInsert }: { disabled: boolean; label: string; onInsert: (token: string) => void }) {
+  return (
+    <select className="coordination-field-picker" aria-label={label} disabled={disabled} value="" onChange={(event) => {
+      if (event.target.value) onInsert(`{{${event.target.value}}}`);
+    }}>
+      <option value="" disabled>+ Вставить переменную</option>
+      {templateFields.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+    </select>
+  );
+}
+
+export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { onBack: () => void; canEditTemplate: boolean }) {
+  const [template, setTemplate] = useState(emptyTemplate);
+  const [savedTemplate, setSavedTemplate] = useState(emptyTemplate);
   const [ccRecipients, setCcRecipients] = useState<string[]>([]);
   const [savedCcRecipients, setSavedCcRecipients] = useState<string[]>([]);
+  const [addressInput, setAddressInput] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [savingCc, setSavingCc] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [activeTab, setActiveTab] = useState<"avr" | "operators">("avr");
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [bodyFormatting, setBodyFormatting] = useState(emptyFormatting);
+  const subjectRef = useRef<HTMLInputElement>(null);
   const bodyEditorRef = useRef<HTMLDivElement>(null);
+  const bodySelection = useRef<Range | null>(null);
+  const pendingFontSize = useRef<{ points: string; existing: Set<HTMLElement> } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     void apiFetch("/api/coordination/config", { signal: controller.signal })
       .then(async (response) => {
-        const data = await response.json() as { template?: typeof defaultTemplate; ccRecipients?: string[]; error?: string };
-        if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить настройки.");
-        const nextTemplate = data.template ?? defaultTemplate;
-        setTemplate(nextTemplate); setSavedTemplate(nextTemplate);
-        const nextCc = Array.isArray(data.ccRecipients) ? data.ccRecipients : [];
-        setCcRecipients(nextCc); setSavedCcRecipients(nextCc);
+        const data = await response.json() as { template?: typeof emptyTemplate; ccRecipients?: string[]; error?: string };
+        if (!response.ok || !data.template) throw new Error(data.error ?? "Не удалось загрузить настройки.");
+        if (controller.signal.aborted) return;
+        setTemplate(data.template);
+        setSavedTemplate(data.template);
+        const recipients = Array.isArray(data.ccRecipients) ? data.ccRecipients : [];
+        setCcRecipients(recipients);
+        setSavedCcRecipients(recipients);
       })
-      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Не удалось загрузить настройки."); })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setLoadError(reason instanceof Error ? reason.message : "Не удалось загрузить настройки.");
+      })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, []);
 
   useEffect(() => {
-    if (!loading && bodyEditorRef.current) bodyEditorRef.current.innerHTML = template.body;
-  }, [loading]);
+    if (!loading && bodyEditorRef.current) {
+      bodyEditorRef.current.innerHTML = savedTemplate.body;
+      bodySelection.current = null;
+      pendingFontSize.current = null;
+    }
+  }, [loading, savedTemplate]);
 
-  const saveSettings = async () => {
-    if (saving) return;
-    const nextTemplate = {
-      ...template,
-      body: bodyEditorRef.current?.innerHTML ?? template.body
+  useEffect(() => {
+    const updateFormatting = () => {
+      const editor = bodyEditorRef.current;
+      if (!editor || document.activeElement !== editor) return;
+      const formatting = readBodyFormatting(editor);
+      if (formatting) setBodyFormatting(formatting);
     };
-    const templateChanged = nextTemplate.subject !== savedTemplate.subject || nextTemplate.body !== savedTemplate.body;
-    setSaving(true); setError(""); setNotice("");
-    try {
-      if (templateChanged) {
-        const response = await apiFetch("/api/coordination/template", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(nextTemplate) });
-        const data = await response.json() as { template?: typeof defaultTemplate; error?: string };
-        if (!response.ok || !data.template) throw new Error(data.error ?? "Не удалось сохранить шаблон.");
-        setTemplate(data.template); setSavedTemplate(data.template);
-        if (bodyEditorRef.current) bodyEditorRef.current.innerHTML = data.template.body;
-      }
-      setNotice("Настройки сохранены.");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Не удалось сохранить настройки."); }
-    finally { setSaving(false); }
+    document.addEventListener("selectionchange", updateFormatting);
+    return () => document.removeEventListener("selectionchange", updateFormatting);
+  }, []);
+
+  const recipients = [...ccRecipients, ...parseAddresses(addressInput)];
+  const ccChanged = JSON.stringify(recipients) !== JSON.stringify(savedCcRecipients);
+  const templateChanged = canEditTemplate && (template.subject !== savedTemplate.subject || template.body !== savedTemplate.body);
+  const templateDisabled = saving || !canEditTemplate;
+
+  const commitAddresses = (value: string) => {
+    const addresses = parseAddresses(value);
+    if (addresses.length) setCcRecipients((current) => [...current, ...addresses]);
+    setAddressInput("");
   };
 
-  const saveCcRecipients = async () => {
-    if (savingCc) return;
-    const recipients = ccRecipients.flatMap((row) => row.split(";").map((address) => address.trim()).filter(Boolean));
-    if (recipients.length > maxCcRecipients) {
-      setError(`Можно добавить не больше ${maxCcRecipients} адресов в копию.`); setNotice(""); return;
+  const pasteAddresses = (event: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData.getData("text");
+    if (!/[;\r\n]/.test(pasted)) return;
+    event.preventDefault();
+    const input = event.currentTarget;
+    commitAddresses(input.value.slice(0, input.selectionStart ?? 0) + pasted + input.value.slice(input.selectionEnd ?? 0));
+  };
+
+  const insertSubjectField = (token: string) => {
+    const input = subjectRef.current;
+    if (!input) return;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    const subject = input.value.slice(0, start) + token + input.value.slice(end);
+    if (subject.length > input.maxLength) return;
+    setTemplate((current) => ({ ...current, subject }));
+    requestAnimationFrame(() => {
+      input.focus();
+      input.setSelectionRange(start + token.length, start + token.length);
+    });
+  };
+
+  const syncEditorBody = (editor: HTMLDivElement) => {
+    const pending = pendingFontSize.current;
+    if (pending) {
+      // The browser's editing command accepts legacy sizes. Store actual points in the email HTML.
+      editor.querySelectorAll<HTMLElement>(`font[size="${nativeFontSize}"]`).forEach((font) => {
+        if (pending.existing.has(font)) return;
+        font.style.fontSize = `${pending.points}pt`;
+        font.removeAttribute("size");
+      });
     }
-    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (recipients.some((address) => address.length > 254 || !emailPattern.test(address))) {
-      setError("Проверьте адреса электронной почты для копии."); setNotice(""); return;
+    const body = editor.innerHTML;
+    setTemplate((current) => ({ ...current, body }));
+  };
+
+  const editBody = (command: string, value?: string) => {
+    const editor = bodyEditorRef.current;
+    if (!editor || templateDisabled) return;
+    editor.focus();
+    const selection = window.getSelection();
+    const range = bodySelection.current;
+    if (selection && range && editor.contains(range.commonAncestorContainer)) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    } else if (selection && !editor.contains(selection.anchorNode)) {
+      selection.selectAllChildren(editor);
+      selection.collapseToEnd();
+    }
+    const sizingSelection = command === "fontSize" && selection && !selection.isCollapsed;
+    if (command === "fontSize" && value) {
+      pendingFontSize.current = {
+        points: value,
+        existing: new Set(editor.querySelectorAll<HTMLElement>(`font[size="${nativeFontSize}"]`))
+      };
+      document.execCommand(command, false, nativeFontSize);
+    } else {
+      document.execCommand(command, false, value);
+    }
+    syncEditorBody(editor);
+    if (sizingSelection) pendingFontSize.current = null;
+    const formatting = readBodyFormatting(editor);
+    if (formatting) {
+      // Formatting at a caret applies to subsequent typing before there is an HTML element to inspect.
+      if (selection?.isCollapsed && command === "fontSize" && value) formatting.size = value;
+      if (selection?.isCollapsed && command === "fontName" && value) formatting.family = value;
+      setBodyFormatting(formatting);
+    }
+  };
+
+  const saveSettings = async () => {
+    if (saving || loading || loadError) return;
+    setError("");
+    setNotice("");
+    if (recipients.length > maxCcRecipients) {
+      setError(`Можно добавить не больше ${maxCcRecipients} адресов в копию.`);
+      return;
+    }
+    if (recipients.some((address) => address.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))) {
+      setError("Проверьте адреса электронной почты для копии.");
+      return;
     }
     if (new Set(recipients.map((address) => address.toLowerCase())).size !== recipients.length) {
-      setError("Адреса для копии не должны повторяться."); setNotice(""); return;
+      setError("Адреса для копии не должны повторяться.");
+      return;
     }
-    setSavingCc(true); setError(""); setNotice("");
+    const nextTemplate = { subject: template.subject.trim(), body: template.body.trim() };
+    if (templateChanged && (!nextTemplate.subject || !nextTemplate.body || nextTemplate.body.length > 100_000)) {
+      setError("Укажите тему и текст письма. Текст с форматированием может содержать до 100 000 символов.");
+      return;
+    }
+
+    setSaving(true);
+    let templateSaved = false;
     try {
-      const response = await apiFetch("/api/coordination/avr-cc-recipients", {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recipients })
-      });
-      const data = await response.json() as { recipients?: string[]; error?: string };
-      if (!response.ok || !data.recipients) throw new Error(data.error ?? "Не удалось сохранить адреса для копии.");
-      setCcRecipients(data.recipients); setSavedCcRecipients(data.recipients); setNotice("Адреса для копии сохранены.");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Не удалось сохранить адреса для копии."); }
-    finally { setSavingCc(false); }
+      if (templateChanged) {
+        const response = await apiFetch("/api/coordination/template", {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(nextTemplate)
+        });
+        const data = await response.json() as { template?: typeof emptyTemplate; error?: string };
+        if (!response.ok || !data.template) throw new Error(data.error ?? "Не удалось сохранить шаблон.");
+        setTemplate(data.template);
+        setSavedTemplate(data.template);
+        templateSaved = true;
+      }
+      if (ccChanged) {
+        const response = await apiFetch("/api/coordination/avr-cc-recipients", {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recipients })
+        });
+        const data = await response.json() as { recipients?: string[]; error?: string };
+        if (!response.ok || !data.recipients) throw new Error(data.error ?? "Не удалось сохранить адреса для копии.");
+        setCcRecipients(data.recipients);
+        setSavedCcRecipients(data.recipients);
+        setAddressInput("");
+      }
+      setNotice("Настройки сохранены.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось сохранить настройки.");
+      if (templateSaved) setNotice("Шаблон письма сохранён.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <section className="section-view coordination-settings-page">
       <div className="eyebrow"><span className="eyebrow-line" /> СОГЛАСОВАНИЕ/ОПОВЕЩЕНИЕ</div>
       <div className="section-hero sites-page-heading">
-        <div><h1>Настройки</h1><p>Шаблон письма и справочник адресов операторов для этого рабочего пространства.</p></div>
-        <button className="text-button" type="button" onClick={onBack}><ArrowLeft size={14} /> Назад</button>
+        <h1>Настройки</h1>
+        <button className="text-button" type="button" onClick={onBack}><ArrowLeft size={16} /> Назад</button>
       </div>
+      <div className="coordination-settings-tabs" aria-label="Настройки по сценариям">
+        <button type="button" aria-pressed={activeTab === "avr"} aria-controls="coordination-settings-panel-avr" onClick={() => setActiveTab("avr")}>Согласование АВР</button>
+        <button type="button" aria-pressed={activeTab === "operators"} aria-controls="coordination-settings-panel-operators" onClick={() => setActiveTab("operators")}>Email операторов</button>
+      </div>
+      <div id="coordination-settings-panel-avr" hidden={activeTab !== "avr"}>
+        {loading ? <div className="portal-config-loading"><LoaderCircle size={16} className="template-spinner" /> Загружаем настройки…</div>
+          : loadError ? <div className="portal-config-feedback portal-config-feedback-error" role="alert">{loadError}</div>
+          : (
+            <div className="coordination-settings-grid">
+              <form className="coordination-settings-form" onSubmit={(event) => { event.preventDefault(); void saveSettings(); }}>
+                <h2>Редактирование шаблона</h2>
+                <label htmlFor="coordination-settings-cc">Копия</label>
+                <div className="coordination-address-field">
+                  {ccRecipients.map((address, index) => (
+                    <span className="coordination-address-chip" key={`${address}-${index}`}>
+                      <span>{address}</span>
+                      <button type="button" disabled={saving} aria-label={`Удалить ${address}`} onClick={() => setCcRecipients((current) => current.filter((_, position) => position !== index))}><X size={14} /></button>
+                    </span>
+                  ))}
+                  <input id="coordination-settings-cc" type="text" inputMode="email" autoCapitalize="none" spellCheck={false} disabled={saving}
+                    value={addressInput} placeholder={ccRecipients.length ? "Добавить адрес" : "name@example.ru"} aria-describedby="coordination-settings-cc-help"
+                    onChange={(event) => {
+                      const parts = event.target.value.split(";");
+                      const pending = parts.pop() ?? "";
+                      const added = parts.map((part) => part.trim()).filter(Boolean);
+                      if (added.length) setCcRecipients((current) => [...current, ...added]);
+                      setAddressInput(pending);
+                    }}
+                    onPaste={pasteAddresses}
+                    onBlur={() => commitAddresses(addressInput)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      commitAddresses(addressInput);
+                    }}
+                  />
+                </div>
+                <p className="coordination-settings-hint" id="coordination-settings-cc-help">Введите адреса через точку с запятой.</p>
 
-      <div className="panel coordination-settings-panel">
-        <div className="portal-config-tabs" aria-label="Настройки по сценариям">
-          <div className="portal-config-tab-group" role="tablist" aria-label="Согласование/Оповещение">
-            <span className="portal-config-tab-group-label" role="presentation">Согласование/Оповещение</span>
-            <button id="coordination-settings-tab-avr" type="button" role="tab" aria-selected={activeTab === "avr"} aria-controls="coordination-settings-panel-avr" className={`portal-config-tab ${activeTab === "avr" ? "portal-config-tab-active" : ""}`} onClick={() => setActiveTab("avr")}>
-              Согласование АВР
-            </button>
-            <button id="coordination-settings-tab-operators" type="button" role="tab" aria-selected={activeTab === "operators"} aria-controls="coordination-settings-panel-operators" className={`portal-config-tab ${activeTab === "operators" ? "portal-config-tab-active" : ""}`} onClick={() => setActiveTab("operators")}>
-              Email операторов
-            </button>
-          </div>
-        </div>
-        <section className="portal-config-section" id="coordination-settings-panel-avr" role="tabpanel" aria-labelledby="coordination-settings-tab-avr" hidden={activeTab !== "avr"}>
-        {loading ? <div className="portal-config-loading"><LoaderCircle size={16} className="template-spinner" /> Загружаем настройки…</div> : <>
-        <section className="coordination-settings-subsection">
-          <h2>Адресаты писем</h2>
-          <p>Адреса операторов автоматически подбираются по номеру площадки из DOCX. Дополнительные адреса пользователей будут добавлены в поле «Копия» каждого нового письма.</p>
-          <div className="portal-config-list">
-            <div className="portal-config-row portal-config-row-head portal-config-row-single" aria-hidden="true"><span>Адреса для копии (несколько адресов через «;»)</span><span /></div>
-            {ccRecipients.map((address, index) => <div className="portal-config-row portal-config-row-single" key={index}>
-              <input type="text" inputMode="email" autoCapitalize="none" spellCheck={false} value={address} disabled={savingCc} placeholder="name@example.ru; other@example.ru" aria-label={`Адреса для копии через точку с запятой, строка ${index + 1}`} onChange={(event) => setCcRecipients((current) => current.map((item, position) => position === index ? event.target.value : item))} />
-              <button type="button" className="icon-button portal-config-row-remove" disabled={savingCc} aria-label={`Удалить адрес, строка ${index + 1}`} onClick={() => setCcRecipients((current) => current.filter((_, position) => position !== index))}><Trash2 size={15} /></button>
-            </div>)}
-          </div>
-          <div className="portal-config-actions">
-            <button type="button" className="outline-button" disabled={savingCc || ccRecipients.length >= maxCcRecipients} onClick={() => setCcRecipients((current) => [...current, ""])}><Plus size={14} /> Добавить адрес</button>
-            <button type="button" className="btn-primary" disabled={savingCc || JSON.stringify(ccRecipients) === JSON.stringify(savedCcRecipients)} onClick={() => void saveCcRecipients()}>{savingCc ? <LoaderCircle size={15} className="template-spinner" /> : <Save size={15} />}{savingCc ? "Сохраняем…" : "Сохранить адреса"}</button>
-          </div>
-        </section>
-        <section className="coordination-settings-subsection">
-          <h2>Шаблон письма</h2>
-          <p>Текст в фигурных скобках подставляется из DOCX и формы: <code>{"{{avrNumber}}"}</code>, <code>{"{{site}}"}</code>, <code>{"{{region}}"}</code>, <code>{"{{contractor}}"}</code>, <code>{"{{workDate}}"}</code>, <code>{"{{equipmentList}}"}</code>, <code>{"{{algoTable}}"}</code>.</p>
-          <label>Шаблон темы<input value={template.subject} maxLength={500} onChange={(event) => setTemplate((current) => ({ ...current, subject: event.target.value }))} /></label>
-          <label>Шаблон письма
-            <div
-              ref={bodyEditorRef}
-              className="coordination-template-editor"
-              contentEditable
-              suppressContentEditableWarning
-              role="textbox"
-              aria-label="Шаблон письма"
-              aria-multiline="true"
-            />
-          </label>
-        </section>
-        {error && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</div>}
-        {notice && <div className="portal-config-feedback portal-config-feedback-success" role="status"><CheckCircle2 size={15} />{notice}</div>}
-        <div className="portal-config-actions"><button type="button" className="btn-primary" disabled={loading || saving} onClick={() => void saveSettings()}>{saving ? <LoaderCircle size={15} className="template-spinner" /> : <Save size={15} />}{saving ? "Сохраняем…" : "Сохранить"}</button></div>
-        </>}
-        </section>
-        <section className="portal-config-section operator-contacts-panel" id="coordination-settings-panel-operators" role="tabpanel" aria-labelledby="coordination-settings-tab-operators" hidden={activeTab !== "operators"}>
-          {activeTab === "operators" && <OperatorContactsSettings />}
-        </section>
+                <div className="coordination-settings-field-header">
+                  <label htmlFor="coordination-settings-subject">Тема</label>
+                  {canEditTemplate && <TemplateFieldPicker disabled={saving} label="Вставить переменную в тему" onInsert={insertSubjectField} />}
+                </div>
+                <input className="coordination-subject-input" id="coordination-settings-subject" ref={subjectRef} value={template.subject} maxLength={500}
+                  readOnly={templateDisabled} onChange={(event) => setTemplate((current) => ({ ...current, subject: event.target.value }))} />
+
+                <div className="coordination-settings-field-header">
+                  <span id="coordination-settings-body-label">Текст письма</span>
+                  {canEditTemplate && <TemplateFieldPicker disabled={saving} label="Вставить переменную в текст письма" onInsert={(token) => editBody("insertText", token)} />}
+                </div>
+                <div className="coordination-editor-box">
+                  {canEditTemplate && (
+                    <div className="coordination-editor-toolbar" role="group" aria-label="Форматирование текста">
+                      <button type="button" disabled={saving} aria-label="Полужирный" title="Полужирный" onClick={() => editBody("bold")}><Bold size={16} /></button>
+                      <button type="button" disabled={saving} aria-label="Курсив" title="Курсив" onClick={() => editBody("italic")}><Italic size={16} /></button>
+                      <button type="button" disabled={saving} aria-label="Маркированный список" title="Маркированный список" onClick={() => editBody("insertUnorderedList")}><List size={17} /></button>
+                      <select className="coordination-editor-select" aria-label="Размер текста в пунктах" disabled={saving} value={bodyFormatting.size} onChange={(event) => editBody("fontSize", event.target.value)}>
+                        <option value="" disabled>Размер текста</option>
+                        {bodyFormatting.size && !fontSizes.includes(Number(bodyFormatting.size)) && <option value={bodyFormatting.size}>{bodyFormatting.size}</option>}
+                        {fontSizes.map((size) => <option key={size} value={size}>{size}</option>)}
+                      </select>
+                      <select className="coordination-editor-select" aria-label="Шрифт" disabled={saving} value={bodyFormatting.family} onChange={(event) => editBody("fontName", event.target.value)}>
+                        <option value="" disabled>Шрифт</option>
+                        {bodyFormatting.family && !fontFamilies.includes(bodyFormatting.family) && <option value={bodyFormatting.family}>{bodyFormatting.family}</option>}
+                        {fontFamilies.map((family) => <option key={family} value={family}>{family}</option>)}
+                      </select>
+                    </div>
+                  )}
+                  <div ref={bodyEditorRef} className="coordination-template-editor" contentEditable={!templateDisabled} suppressContentEditableWarning
+                    role="textbox" aria-labelledby="coordination-settings-body-label" aria-multiline="true" aria-readonly={templateDisabled} tabIndex={0}
+                    onInput={(event) => {
+                      syncEditorBody(event.currentTarget);
+                      const formatting = readBodyFormatting(event.currentTarget);
+                      if (formatting) setBodyFormatting(formatting);
+                    }}
+                    onPaste={(event) => {
+                      event.preventDefault();
+                      const text = event.clipboardData.getData("text/plain");
+                      if (text) document.execCommand("insertText", false, text);
+                    }}
+                    onBlur={(event) => {
+                      pendingFontSize.current = null;
+                      const selection = window.getSelection();
+                      bodySelection.current = selection?.rangeCount && event.currentTarget.contains(selection.anchorNode)
+                        ? selection.getRangeAt(0).cloneRange() : null;
+                    }}
+                  />
+                </div>
+                {!canEditTemplate && <p className="coordination-settings-hint">Шаблон письма может изменить администратор.</p>}
+                {error && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</div>}
+                {notice && <div className="portal-config-feedback portal-config-feedback-success" role="status"><CheckCircle2 size={15} />{notice}</div>}
+                <div className="coordination-settings-actions">
+                  <button type="submit" className="btn-primary" disabled={saving || (!ccChanged && !templateChanged)}>
+                    {saving ? <LoaderCircle size={16} className="template-spinner" /> : <Save size={16} />}
+                    {saving ? "Сохраняем…" : "Сохранить настройки"}
+                  </button>
+                  <button type="button" className="text-button coordination-preview-toggle" aria-expanded={previewOpen} aria-controls="coordination-letter-preview" onClick={() => setPreviewOpen((open) => !open)}>
+                    <Eye size={16} /> {previewOpen ? "Скрыть предпросмотр" : "Предпросмотр"}
+                  </button>
+                </div>
+              </form>
+
+              <section id="coordination-letter-preview" className={`coordination-letter-preview${previewOpen ? " coordination-letter-preview-open" : ""}`} aria-labelledby="coordination-preview-heading">
+                <h2 id="coordination-preview-heading">Предпросмотр письма</h2>
+                <p className="coordination-settings-hint">Пример заполнения</p>
+                <div className="coordination-preview-paper">
+                  <dl>
+                    <dt>Кому</dt><dd>operator@example.ru <span>(по площадке из DOCX)</span></dd>
+                    <dt>Копия</dt><dd>{recipients.join(", ") || "—"}</dd>
+                  </dl>
+                  <h3>{renderExample(template.subject) || "Без темы"}</h3>
+                  <iframe title="Текст письма в предпросмотре" sandbox="" srcDoc={`<!doctype html><html lang="ru"><head>
+                    <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+                    <style>body{margin:0;color:#282a26;font:11px/1.65 "Segoe UI",sans-serif;overflow-wrap:anywhere;pointer-events:none} p{margin:0 0 12px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #d6d5ce;padding:5px;text-align:left}</style>
+                    </head><body>${renderExample(template.body, true)}</body></html>`} />
+                </div>
+              </section>
+            </div>
+          )}
       </div>
+      <section className="panel portal-config-section operator-contacts-panel coordination-directory-panel" id="coordination-settings-panel-operators" hidden={activeTab !== "operators"}>
+        {activeTab === "operators" && <OperatorContactsSettings />}
+      </section>
       <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Изменения применяются к новым письмам</span></footer>
     </section>
   );
