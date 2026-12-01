@@ -103,6 +103,14 @@ export function decryptOperatorContacts(value: string) {
   return decryptWithAad(value, "coordination-operator-contacts:v1", "operator contacts");
 }
 
+export function encryptCoordinationCc(value: string) {
+  return encryptWithAad(value, "coordination-cc-directory:v1");
+}
+
+export function decryptCoordinationCc(value: string) {
+  return decryptWithAad(value, "coordination-cc-directory:v1", "coordination CC directory");
+}
+
 export type PortalColumnScope = "plan" | "avr";
 
 export function encryptPortalColumnId(id: string, scope: PortalColumnScope) {
