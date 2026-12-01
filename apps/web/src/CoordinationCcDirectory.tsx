@@ -53,33 +53,35 @@ export default function CoordinationCcDirectory() {
   }
 
   return (
-    <section className="coordination-settings-subsection">
-      <h2>Копия писем АВР по регионам и подрядчикам</h2>
-      <p>Укажите до 15 адресов в каждом поле. Разделяйте адреса точкой с запятой или новой строкой.</p>
+    <section className="coordination-settings-subsection coordination-cc-directory">
+      <p id="coordination-cc-help">До 15 адресов на регион или подрядчика. Разделяйте адреса точкой с запятой или новой строкой.</p>
       {!groups && !error && <p role="status">Загружаем адреса…</p>}
       {groups && <form onSubmit={save}>
-        {([["regions", "Регионы"], ["contractors", "Подрядчики"]] as const).map(([key, title]) => (
-          <fieldset key={key} disabled={saving}>
-            <legend>{title}</legend>
-            {Object.entries(groups[key]).map(([name, value]) => (
-              <label className="field-label" key={name}>
-                {name}
-                <textarea rows={2} value={value} autoCapitalize="none" spellCheck={false} onChange={(event) => {
-                  const address = event.target.value;
-                  setGroups((current) => current && ({ ...current, [key]: { ...current[key], [name]: address } }));
-                  setNotice("");
-                  setError("");
-                }} />
-              </label>
-            ))}
-          </fieldset>
-        ))}
-        <div className="operator-contacts-actions">
+        <div className="coordination-cc-groups">
+          {([["regions", "Регионы"], ["contractors", "Подрядчики"]] as const).map(([key, title]) => (
+            <fieldset key={key} disabled={saving}>
+              <legend>{title}</legend>
+              {Object.entries(groups[key]).map(([name, value]) => (
+                <label className="field-label" key={name}>
+                  <span>{name}</span>
+                  <textarea rows={1} value={value} inputMode="email" autoCapitalize="none" spellCheck={false} aria-describedby="coordination-cc-help" onChange={(event) => {
+                    const address = event.target.value;
+                    setGroups((current) => current && ({ ...current, [key]: { ...current[key], [name]: address } }));
+                    setNotice("");
+                    setError("");
+                  }} />
+                </label>
+              ))}
+            </fieldset>
+          ))}
+        </div>
+        <div className="operator-contacts-actions coordination-cc-actions">
+          {error && <span className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</span>}
+          {notice && <span className="portal-config-feedback portal-config-feedback-success" role="status">{notice}</span>}
           <button type="submit" className="btn-primary" disabled={saving}><Save size={15} />{saving ? "Сохраняем…" : "Сохранить адреса"}</button>
         </div>
       </form>}
-      {error && <p className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</p>}
-      {notice && <p className="portal-config-feedback portal-config-feedback-success" role="status">{notice}</p>}
+      {!groups && error && <p className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</p>}
     </section>
   );
 }

@@ -951,7 +951,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-settings-page .section-hero { justify-content: space-between; align-items: center; }
 .coordination-settings-page .section-hero h1 { margin: 0; color: var(--coordination-ink); font-size: clamp(22px, 2.2vw, 29px); line-height: 1.15; }
 .coordination-settings-page .text-button { color: var(--coordination-green); }
-.coordination-settings-tabs { display: flex; gap: 12px; border-bottom: 1px solid var(--coordination-line); margin-bottom: 12px; }
+.coordination-settings-tabs { display: flex; flex-wrap: wrap; gap: 0 12px; border-bottom: 1px solid var(--coordination-line); margin-bottom: 12px; }
 .coordination-settings-tabs button {
   padding: 12px 10px 11px;
   border: 0;
@@ -1044,6 +1044,12 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-settings-subsection label { display: grid; gap: 6px; margin-top: 12px; color: #5f6878; font-size: 11px; }
 .coordination-settings-subsection label input, .coordination-settings-subsection label textarea { width: 100%; padding: 9px 10px; border: 1px solid #dfe4ec; border-radius: 6px; color: #202a3b; font: inherit; }
 .coordination-settings-subsection label textarea { resize: vertical; font-family: Consolas, monospace; line-height: 1.5; }
+.coordination-cc-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px 24px; }
+.coordination-cc-groups fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.coordination-cc-groups legend { width: 100%; padding: 0 0 7px; border-bottom: 1px solid var(--coordination-line); color: var(--coordination-ink); font-size: 12px; font-weight: 650; }
+.coordination-cc-groups label { grid-template-columns: clamp(72px, 30%, 126px) minmax(0, 1fr); align-items: center; gap: 10px; margin: 0; padding: 4px 0; border-bottom: 1px solid var(--coordination-line); }
+.coordination-cc-groups label textarea { display: block; min-height: 32px; padding: 6px 8px; font-family: inherit; font-size: 12px; }
+.coordination-cc-directory .coordination-cc-actions { justify-content: flex-end; flex-wrap: wrap; }
 .coordination-template-editor { min-height: 280px; padding: 14px 16px; border: 1px solid #dfe4ec; border-radius: 7px; color: #354056; background: #fff; font: 13px/1.65 "Segoe UI", sans-serif; }
 
 /* Короткие страницы сценариев должны помещаться в небольшое окно без
