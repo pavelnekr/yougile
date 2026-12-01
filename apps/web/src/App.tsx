@@ -652,7 +652,7 @@ function App() {
           ) : activeSection === "Согласование АВР" ? (
             <CoordinationPage onBack={() => chooseSection("Согласование/Оповещение")} />
           ) : activeSection === "Настройки согласования" ? (
-            <CoordinationSettingsPage onBack={() => chooseSection("Согласование/Оповещение")} />
+            <CoordinationSettingsPage canEditTemplate={isAdmin} onBack={() => chooseSection("Согласование/Оповещение")} />
           ) : activeSection === "Планирование Работ" ? (
             <PlanningWorkPage canEdit={sessionUser.role !== "VIEWER"} />
           ) : activeSection === "Площадки" ? (

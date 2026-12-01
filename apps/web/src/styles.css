@@ -560,7 +560,8 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .sites-pagination button:disabled { color: #b7bec9; background: #fafbfc; cursor: default; }
 .btn-primary { display: inline-flex; min-height: 37px; align-items: center; justify-content: center; gap: 8px; padding: 0 13px; border: 1px solid #405fd0; border-radius: 7px; color: #fff; background: #4c69d8; font-size: 10px; font-weight: 600; cursor: pointer; transition: background var(--dur-ui) ease, opacity var(--dur-ui) ease, transform var(--dur-press) var(--ease-out); }
 .btn-primary:disabled { opacity: .48; cursor: not-allowed; }
-.assignment-page .sites-page-heading { margin-bottom: 17px; }
+.assignment-page .sites-page-heading,
+.coordination-settings-page > .section-hero.sites-page-heading { margin: 12px 0 17px; }
 .assignment-security-notice { display: flex; align-items: center; gap: 10px; margin-bottom: 15px; padding: 11px 13px; border: 1px solid #e8e0c7; border-radius: 8px; color: #806c41; background: #fffaf0; font-size: 9px; line-height: 1.5; }
 .assignment-security-notice svg { flex: 0 0 auto; }
 .assignment-security-notice code, .confirmation-field code { padding: 2px 4px; border-radius: 4px; background: #f2f0e9; font: 9px Consolas, monospace; }
@@ -939,7 +940,104 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-landing-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 360px)); }
 .coordination-landing-divider { height: 1px; margin: 28px 0 24px; background: #e8ebf1; }
 .coordination-settings-group-title { margin: 0 0 14px; font: 700 14px "Segoe UI", sans-serif; color: #263146; }
-.coordination-settings-panel { display: grid; max-width: 760px; gap: 20px; padding: 18px; }
+.coordination-settings-page {
+  --coordination-green: #20583c;
+  --coordination-ink: #252823;
+  --coordination-muted: #595e55;
+  --coordination-line: #e9edf3;
+  display: block;
+  color: var(--coordination-ink);
+}
+.coordination-settings-page .section-hero { justify-content: space-between; align-items: center; }
+.coordination-settings-page .section-hero h1 { margin: 0; color: var(--coordination-ink); font-size: clamp(22px, 2.2vw, 29px); line-height: 1.15; }
+.coordination-settings-page .text-button { color: var(--coordination-green); }
+.coordination-settings-tabs { display: flex; gap: 12px; border-bottom: 1px solid var(--coordination-line); margin-bottom: 12px; }
+.coordination-settings-tabs button {
+  padding: 12px 10px 11px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--coordination-muted);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.coordination-settings-tabs button[aria-pressed="true"] { border-color: var(--coordination-green); color: var(--coordination-ink); font-weight: 650; }
+.coordination-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 16px; }
+.coordination-settings-form, .coordination-letter-preview { min-width: 0; border-radius: 10px; padding: clamp(15px, 2vw, 24px); }
+.coordination-settings-form, .coordination-letter-preview { border: 1px solid var(--coordination-line); background: #fff; }
+.coordination-settings-form h2, .coordination-letter-preview h2 { margin: 0 0 12px; color: var(--coordination-ink); font-size: 16px; line-height: 1.2; }
+.coordination-settings-form label, .coordination-settings-field-header > span { display: block; font-size: 10px; font-weight: 650; }
+.coordination-settings-form > label { margin-bottom: 6px; }
+.coordination-settings-hint { margin: 6px 0 0; color: var(--coordination-muted); font-size: 10px; line-height: 1.5; }
+.coordination-address-field, .coordination-subject-input, .coordination-editor-box {
+  border: 1px solid var(--coordination-line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--coordination-ink);
+}
+.coordination-address-field { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 5px; min-height: 39px; }
+.coordination-address-field:focus-within, .coordination-subject-input:focus, .coordination-editor-box:focus-within {
+  border-color: var(--coordination-green);
+  outline: 2px solid #d5e7db;
+}
+.coordination-address-field input { flex: 1 1 105px; min-width: 0; padding: 4px; border: 0; outline: 0; color: inherit; background: transparent; font: inherit; font-size: 11px; }
+.coordination-address-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 5px; background: #e2eddf; color: #234b36; font-size: 10px; }
+.coordination-address-chip > span { min-width: 0; overflow-wrap: anywhere; }
+.coordination-address-chip button, .coordination-editor-toolbar button {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.coordination-address-chip button:hover, .coordination-editor-toolbar button:hover { background: #dce8df; }
+.coordination-settings-field-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 18px 0 6px; }
+.coordination-field-picker, .coordination-editor-select { max-width: 100%; padding: 5px 7px; border: 1px solid var(--coordination-line); border-radius: 5px; background: #fff; color: var(--coordination-green); font: inherit; font-size: 10px; cursor: pointer; }
+.coordination-field-picker { max-width: 65%; }
+.coordination-subject-input { width: 100%; padding: 9px 10px; font: inherit; font-size: 11px; }
+.coordination-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--coordination-line); border-radius: 7px 7px 0 0; background: #f8fafd; }
+.coordination-settings-page .coordination-editor-box .coordination-template-editor {
+  min-height: 180px;
+  max-height: 410px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border: 0;
+  border-radius: 7px;
+  color: inherit;
+  box-shadow: none;
+}
+.coordination-settings-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
+.coordination-settings-actions .btn-primary { display: inline-flex; align-items: center; gap: 7px; background: var(--coordination-green); }
+.coordination-settings-actions .btn-primary:not(:disabled):hover { background: #17462f; }
+.coordination-settings-grid .coordination-preview-toggle { display: none; }
+.coordination-settings-form .portal-config-feedback { margin-top: 12px; }
+.coordination-letter-preview { display: flex; flex-direction: column; }
+.coordination-letter-preview h2 { margin-bottom: 4px; }
+.coordination-preview-paper { display: flex; flex: 1; flex-direction: column; margin-top: 16px; padding: clamp(14px, 2vw, 24px); border: 1px solid var(--coordination-line); border-radius: 8px; background: #fff; box-shadow: 0 4px 12px #25324a10; overflow-wrap: anywhere; }
+.coordination-preview-paper dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 10px; }
+.coordination-preview-paper dt { color: var(--coordination-muted); font-weight: 650; }
+.coordination-preview-paper dd { margin: 0; }
+.coordination-preview-paper dd span { color: var(--coordination-muted); }
+.coordination-preview-paper h3 { margin: 18px 0 12px; padding-bottom: 14px; border-bottom: 1px solid var(--coordination-line); color: var(--coordination-ink); font-size: clamp(13px, 1.4vw, 17px); line-height: 1.3; }
+.coordination-preview-paper iframe { display: block; flex: 1 0 auto; width: 100%; height: clamp(220px, 33vh, 360px); border: 0; background: #fff; }
+.coordination-settings-page .coordination-directory-panel { padding: clamp(15px, 2vw, 24px); }
+.coordination-settings-page .coordination-settings-tabs button { font-size: 12px; }
+.coordination-settings-page .coordination-template-editor { font-size: 11px; }
+.coordination-settings-page .coordination-directory-panel h2 { font-size: 12px; }
+.coordination-settings-page .coordination-directory-panel :is(p, label, table) { font-size: 10px; }
+@media (max-width: 1050px) {
+  .coordination-settings-grid { grid-template-columns: minmax(0, 1fr); }
+  .coordination-settings-grid .coordination-preview-toggle { display: inline-flex; }
+  .coordination-letter-preview:not(.coordination-letter-preview-open) { display: none; }
+}
 .coordination-settings-subsection + .coordination-settings-subsection { margin-top: 24px; padding-top: 20px; border-top: 1px solid #edf0f4; }
 .coordination-settings-subsection h2 { margin: 0 0 5px; font-size: 14px; }
 .coordination-settings-subsection > p { margin: 0 0 12px; color: #8790a0; font-size: 11px; line-height: 1.5; }
