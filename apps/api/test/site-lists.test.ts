@@ -2,19 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fetchSiteLists } from "../src/modules/sites/service.js";
 
-test("one paginated task list refreshes plan and AVR, including engineer totals", async () => {
+test("filtered task lists refresh plan and AVR, including engineer totals", async () => {
   const firstPage = [
     { id: "plan", columnId: "plan-column", title: "00160 План", assigned: ["engineer"] },
-    { id: "moved", columnId: "plan-column", title: "00161 Площадка", assigned: ["engineer"] },
-    ...Array.from({ length: 998 }, (_, i) => ({ id: `other-${i}`, columnId: "other", title: `${i} Задача` }))
+    ...Array.from({ length: 999 }, (_, i) => ({ id: `other-${i}`, columnId: "plan-column", title: "Без номера" }))
   ];
   const secondPage = [
-    { id: "moved", columnId: "avr-column", title: "00161 Площадка", assigned: ["engineer"] },
-    { id: "avr-only", columnId: "avr-column", title: "Без номера" },
-    { id: "archived", columnId: "avr-column", title: "12345 Архив", archived: true },
+    ...Array.from({ length: 598 }, (_, i) => ({ id: `page-two-${i}`, columnId: "plan-column", title: "Без номера" })),
     { id: "deleted", columnId: "plan-column", title: "12346 Удалена", deleted: true },
-    { id: "plan-only", columnId: "plan-column", title: "Без номера" },
-    { id: "subtask", title: "12347 Подзадача" }
+    { id: "plan-only", columnId: "plan-column", title: "Без номера" }
+  ];
+  const avrPage = [
+    { id: "avr", columnId: "avr-column", title: "00161 Площадка", assigned: ["engineer"] },
+    { id: "avr-only", columnId: "avr-column", title: "Без номера" },
+    { id: "archived", columnId: "avr-column", title: "12345 Архив", archived: true }
   ];
   const requests: string[] = [];
   const client = {
@@ -22,10 +23,14 @@ test("one paginated task list refreshes plan and AVR, including engineer totals"
     async request(path: string) {
       requests.push(path);
       switch (path) {
-        case "task-list?limit=1000&offset=0":
+        case "task-list?columnId=plan-column&limit=1000&offset=0":
           return { paging: { offset: 0, next: true }, content: firstPage };
-        case "task-list?limit=1000&offset=1000":
+        case "task-list?columnId=plan-column&limit=1000&offset=1000":
           return { paging: { offset: 1000, next: false }, content: secondPage };
+        case "task-list?columnId=empty&limit=1000&offset=0":
+          return { paging: { offset: 0, next: false }, content: [] };
+        case "task-list?columnId=avr-column&limit=1000&offset=0":
+          return { paging: { offset: 0, next: false }, content: avrPage };
         case "users?limit=1000&offset=0":
           return {
             paging: { offset: 0, count: 1, limit: 1000, next: false },
@@ -42,8 +47,10 @@ test("one paginated task list refreshes plan and AVR, including engineer totals"
     { id: "avr-column", name: "Дежурный АВР" }
   ]);
   assert.deepEqual(requests, [
-    "task-list?limit=1000&offset=0",
-    "task-list?limit=1000&offset=1000",
+    "task-list?columnId=plan-column&limit=1000&offset=0",
+    "task-list?columnId=plan-column&limit=1000&offset=1000",
+    "task-list?columnId=empty&limit=1000&offset=0",
+    "task-list?columnId=avr-column&limit=1000&offset=0",
     "users?limit=1000&offset=0"
   ]);
   assert.deepEqual(result.plannedSites.map((site) => site.siteNumber), ["00160"]);

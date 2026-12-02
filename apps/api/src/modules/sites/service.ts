@@ -24,7 +24,6 @@ const taskPageSchema = z.object({
 });
 
 type YougileTask = z.infer<typeof taskSchema>;
-type ColumnTask = YougileTask & { columnId: string };
 
 export type PlannedSite = {
   taskId: string;
@@ -44,34 +43,25 @@ const maxPages = 100;
 
 async function fetchTasksByColumn(
   client: Pick<YougileClient, "request">,
-  columnIds: Set<string>
-): Promise<Map<string, YougileTask[]>> {
-  const selectedTasks = new Map<string, ColumnTask>();
-  const tasksByColumn = new Map<string, YougileTask[]>();
+  columnId: string
+): Promise<YougileTask[]> {
+  const selectedTasks = new Map<string, YougileTask>();
   let offset = 0;
 
   for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
-    const query = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
+    const query = new URLSearchParams({ columnId, limit: String(pageSize), offset: String(offset) });
     const response = await client.request(`task-list?${query.toString()}`);
     const { paging, content } = taskPageSchema.parse(response);
 
     for (const task of content) {
-      if (task.columnId && columnIds.has(task.columnId) && !task.deleted && !task.archived) {
-        selectedTasks.set(task.id, { ...task, columnId: task.columnId });
+      if ((!task.columnId || task.columnId === columnId) && !task.deleted && !task.archived) {
+        selectedTasks.set(task.id, task);
       } else {
         selectedTasks.delete(task.id);
       }
     }
 
-    if (!paging.next) {
-      for (const task of selectedTasks.values()) {
-        const { columnId } = task;
-        const tasks = tasksByColumn.get(columnId);
-        if (tasks) tasks.push(task);
-        else tasksByColumn.set(columnId, [task]);
-      }
-      return tasksByColumn;
-    }
+    if (!paging.next) return [...selectedTasks.values()];
 
     const nextOffset = paging.offset + content.length;
     if (content.length === 0 || nextOffset <= offset) {
@@ -110,7 +100,10 @@ export async function fetchSiteLists(
   avrColumns: PortalColumn[]
 ): Promise<{ plannedSites: PlannedSite[]; avrData: AvrSitesList }> {
   const columnIds = new Set([planColumnId, ...avrColumns.map((column) => column.id)]);
-  const tasksByColumn = await fetchTasksByColumn(client, columnIds);
+  const tasksByColumn = new Map<string, YougileTask[]>();
+  for (const columnId of columnIds) {
+    tasksByColumn.set(columnId, await fetchTasksByColumn(client, columnId));
+  }
   const plannedTasks = tasksByColumn.get(planColumnId) ?? [];
   const plannedSites = toPlannedSites(plannedTasks);
   const sitesByEngineer = new Map<string, EngineerAssignmentSite[]>();
