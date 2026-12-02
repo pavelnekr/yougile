@@ -6,7 +6,7 @@ import { yougileActionDelayMs } from "../../lib/action-delay.js";
 // Все task-list запросы процесса идут через общий интервал: проверка новых
 // столбцов в конфигурации иначе могла пересечься со списком плана или АВР.
 let taskListQueue: Promise<void> = Promise.resolve();
-let lastTaskListResponseAt = 0;
+let lastTaskListResponseAt: number | null = null;
 let taskListLogger: Pick<FastifyBaseLogger, "info"> | undefined;
 
 export function setYougileTaskListLogger(logger: Pick<FastifyBaseLogger, "info">): void {
@@ -26,7 +26,7 @@ function readRetryAfter(value: string | null): string | null {
   return Number.isFinite(timestamp) && new Date(timestamp).toUTCString() === value ? value : null;
 }
 
-async function requestTaskList(fetchRequest: () => Promise<Response>): Promise<Response> {
+async function requestTaskList(fetchRequest: () => Promise<Response>): Promise<{ response: Response; gapMs: number | null }> {
   let release!: () => void;
   const turn = new Promise<void>((resolve) => { release = resolve; });
   const previous = taskListQueue;
@@ -34,12 +34,18 @@ async function requestTaskList(fetchRequest: () => Promise<Response>): Promise<R
   await previous;
 
   try {
-    const waitMs = lastTaskListResponseAt + yougileActionDelayMs - Date.now();
-    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    const previousResponseAt = lastTaskListResponseAt;
+    if (previousResponseAt !== null) {
+      const nextRequestAt = previousResponseAt + yougileActionDelayMs;
+      while (performance.now() < nextRequestAt) {
+        await new Promise((resolve) => setTimeout(resolve, Math.ceil(nextRequestAt - performance.now())));
+      }
+    }
+    const gapMs = previousResponseAt === null ? null : Math.floor(performance.now() - previousResponseAt);
     try {
-      return await fetchRequest();
+      return { response: await fetchRequest(), gapMs };
     } finally {
-      lastTaskListResponseAt = Date.now();
+      lastTaskListResponseAt = performance.now();
     }
   } finally {
     release();
@@ -127,13 +133,17 @@ export class YougileClient {
         headers,
         signal: init.signal ?? AbortSignal.timeout(15_000)
       });
-      response = isTaskListRequest ? await requestTaskList(fetchRequest) : await fetchRequest();
       if (taskListPage) {
+        const page = await requestTaskList(fetchRequest);
+        response = page.response;
         taskListLogger?.info({
           ...taskListPage,
+          gapMs: page.gapMs,
           statusCode: response.status,
           retryAfter: readRetryAfter(response.headers.get("Retry-After"))
         }, "YouGile task-list response");
+      } else {
+        response = await fetchRequest();
       }
       responseText = await response.text();
       if (response.status !== 429 || !this.options.retryOnRateLimit) break;
