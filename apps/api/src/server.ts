@@ -5,6 +5,7 @@ import { PrismaClient } from "@prisma/client";
 import { Redis } from "ioredis";
 import cookie from "@fastify/cookie";
 import { config } from "./config.js";
+import { setYougileTaskListLogger } from "./integrations/yougile/client.js";
 import { closeOperationQueue } from "./jobs/queue.js";
 import { createOperationWorker } from "./jobs/worker.js";
 import { registerAssignmentRoutes } from "./modules/assignments/routes.js";
@@ -41,6 +42,7 @@ const app = Fastify({
   logger: true,
   trustProxy: (_address: string, hop: number) => hop === 0
 });
+setYougileTaskListLogger(app.log);
 const prisma = new PrismaClient();
 const redis = new Redis(config.REDIS_URL, {
   maxRetriesPerRequest: 1,

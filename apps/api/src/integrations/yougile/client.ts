@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { FastifyBaseLogger } from "fastify";
 import { config } from "../../config.js";
 import { yougileActionDelayMs } from "../../lib/action-delay.js";
 
@@ -6,6 +7,24 @@ import { yougileActionDelayMs } from "../../lib/action-delay.js";
 // столбцов в конфигурации иначе могла пересечься со списком плана или АВР.
 let taskListQueue: Promise<void> = Promise.resolve();
 let lastTaskListResponseAt = 0;
+let taskListLogger: Pick<FastifyBaseLogger, "info"> | undefined;
+
+export function setYougileTaskListLogger(logger: Pick<FastifyBaseLogger, "info">): void {
+  taskListLogger = logger;
+}
+
+function readPageParameter(value: string | null): number | null {
+  if (!value || !/^\d+$/.test(value)) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : null;
+}
+
+function readRetryAfter(value: string | null): string | null {
+  if (!value) return null;
+  if (readPageParameter(value) !== null) return value;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toUTCString() === value ? value : null;
+}
 
 async function requestTaskList(fetchRequest: () => Promise<Response>): Promise<Response> {
   let release!: () => void;
@@ -95,22 +114,35 @@ export class YougileClient {
     // недопустимо.
     const maxRateLimitRetries = 10;
     let rateLimitRetries = 0;
+    const url = new URL(relativePath, baseUrl);
     const isTaskListRequest = relativePath.split("?", 1)[0] === "task-list";
+    const taskListPage = isTaskListRequest ? {
+      offset: readPageParameter(url.searchParams.get("offset")),
+      limit: readPageParameter(url.searchParams.get("limit")),
+      columnFiltered: url.searchParams.has("columnId")
+    } : null;
     while (true) {
-      const fetchRequest = () => fetch(new URL(relativePath, baseUrl), {
+      const fetchRequest = () => fetch(url, {
         ...init,
         headers,
         signal: init.signal ?? AbortSignal.timeout(15_000)
       });
       response = isTaskListRequest ? await requestTaskList(fetchRequest) : await fetchRequest();
+      if (taskListPage) {
+        taskListLogger?.info({
+          ...taskListPage,
+          statusCode: response.status,
+          retryAfter: readRetryAfter(response.headers.get("Retry-After"))
+        }, "YouGile task-list response");
+      }
       responseText = await response.text();
       if (response.status !== 429 || !this.options.retryOnRateLimit) break;
       if (rateLimitRetries >= maxRateLimitRetries) {
         throw new YougileApiError(
           `YouGile kept rate limiting the request after ${maxRateLimitRetries} retries`,
           429,
-          getApiErrorMessage(responseText),
-          responseText.slice(0, 1000)
+          isTaskListRequest ? undefined : getApiErrorMessage(responseText),
+          isTaskListRequest ? undefined : responseText.slice(0, 1000)
         );
       }
       rateLimitRetries += 1;
@@ -121,8 +153,8 @@ export class YougileClient {
       throw new YougileApiError(
         `YouGile request failed with HTTP ${response.status}`,
         response.status,
-        getApiErrorMessage(responseText),
-        responseText.slice(0, 1000)
+        isTaskListRequest ? undefined : getApiErrorMessage(responseText),
+        isTaskListRequest ? undefined : responseText.slice(0, 1000)
       );
     }
 
