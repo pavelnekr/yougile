@@ -5,7 +5,7 @@ import { decryptYougileToken, decryptPortalColumnId, encryptPortalColumnId } fro
 import { YougileClient } from "../../integrations/yougile/client.js";
 import { isYougileBusy } from "../../lib/yougile-activity.js";
 import { getPlanColumn, loadAvrColumns } from "../portal-config/service.js";
-import { getAvrSites, getPlannedSites, type AvrSitesList, type PlannedSite } from "./service.js";
+import { fetchSiteLists, type AvrSitesList, type PlannedSite } from "./service.js";
 
 const planSnapshotKey = "sites:plan-snapshot";
 const avrSnapshotKey = "sites:avr-snapshot";
@@ -59,8 +59,8 @@ function hash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function planColumnSignature(): string {
-  return hash(getPlanColumn().id);
+function planColumnSignature(columnId = getPlanColumn().id): string {
+  return hash(columnId);
 }
 
 function avrColumnsSignature(columns: { id: string; name: string }[]): string {
@@ -122,37 +122,6 @@ async function findSnapshotAdmin(prisma: PrismaClient) {
   });
 }
 
-async function savePlanSnapshot(prisma: PrismaClient, items: PlannedSite[], sourceAdminId: string): Promise<void> {
-  const snapshot: StoredPlanSnapshot = {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    columnSignature: planColumnSignature(),
-    sourceAdminId,
-    items
-  };
-  await prisma.appSetting.upsert({
-    where: { key: planSnapshotKey },
-    create: { key: planSnapshotKey, value: snapshot as unknown as Prisma.InputJsonValue },
-    update: { value: snapshot as unknown as Prisma.InputJsonValue }
-  });
-}
-
-async function saveAvrSnapshot(prisma: PrismaClient, data: AvrSitesList, columns: { id: string; name: string }[], sourceAdminId: string): Promise<void> {
-  const snapshot: StoredAvrSnapshot = {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    columnsSignature: avrColumnsSignature(columns),
-    sourceAdminId,
-    data
-  };
-  const encrypted = encodeAvrSnapshot(snapshot);
-  await prisma.appSetting.upsert({
-    where: { key: avrSnapshotKey },
-    create: { key: avrSnapshotKey, value: encrypted as unknown as Prisma.InputJsonValue },
-    update: { value: encrypted as unknown as Prisma.InputJsonValue }
-  });
-}
-
 async function performRefresh(prisma: PrismaClient): Promise<void> {
   const [columns, admin] = await Promise.all([loadAvrColumns(prisma), findSnapshotAdmin(prisma)]);
   if (await isYougileBusy(prisma)) return;
@@ -161,11 +130,38 @@ async function performRefresh(prisma: PrismaClient): Promise<void> {
   }
 
   const client = new YougileClient(decryptYougileToken(admin.yougileTokenEncrypted, admin.id));
-  const plannedSites = await getPlannedSites(client, { forceRefresh: true });
-  await savePlanSnapshot(prisma, plannedSites, admin.id);
+  const planColumnId = getPlanColumn().id;
+  const { plannedSites, avrData } = await fetchSiteLists(client, planColumnId, columns);
+  const updatedAt = new Date().toISOString();
+  const plan: StoredPlanSnapshot = {
+    version: 1,
+    updatedAt,
+    columnSignature: planColumnSignature(planColumnId),
+    sourceAdminId: admin.id,
+    items: plannedSites
+  };
+  const avr = encodeAvrSnapshot({
+    version: 1,
+    updatedAt,
+    columnsSignature: avrColumnsSignature(columns),
+    sourceAdminId: admin.id,
+    data: avrData
+  });
+  const planValue = plan as unknown as Prisma.InputJsonValue;
+  const avrValue = avr as unknown as Prisma.InputJsonValue;
 
-  const avrData = await getAvrSites(client, columns, { forceRefresh: true });
-  await saveAvrSnapshot(prisma, avrData, columns, admin.id);
+  await prisma.$transaction([
+    prisma.appSetting.upsert({
+      where: { key: planSnapshotKey },
+      create: { key: planSnapshotKey, value: planValue },
+      update: { value: planValue }
+    }),
+    prisma.appSetting.upsert({
+      where: { key: avrSnapshotKey },
+      create: { key: avrSnapshotKey, value: avrValue },
+      update: { value: avrValue }
+    })
+  ]);
 }
 
 export function refreshSiteSnapshots(prisma: PrismaClient): Promise<void> {

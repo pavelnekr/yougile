@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { YougileClient } from "../../integrations/yougile/client.js";
+import type { YougileClient } from "../../integrations/yougile/client.js";
 
 const userPageSchema = z.object({
   paging: z.object({
@@ -26,7 +26,7 @@ export type AssignmentUser = {
 const cacheDurationMs = 60_000;
 const pageSize = 1000;
 
-async function fetchUsers(client: YougileClient): Promise<AssignmentUser[]> {
+async function fetchUsers(client: Pick<YougileClient, "request">): Promise<AssignmentUser[]> {
   const users: AssignmentUser[] = [];
   let offset = 0;
 
@@ -59,7 +59,7 @@ async function fetchUsers(client: YougileClient): Promise<AssignmentUser[]> {
 // а оператор получил бы список чужих сотрудников.
 const usersCache = new Map<string, { data: AssignmentUser[] | null; expiresAt: number; pending: Promise<AssignmentUser[]> | null }>();
 
-export async function getAssignmentUsers(client: YougileClient): Promise<AssignmentUser[]> {
+export async function getAssignmentUsers(client: Pick<YougileClient, "cacheKey" | "request">): Promise<AssignmentUser[]> {
   const entry = usersCache.get(client.cacheKey) ?? { data: null, expiresAt: 0, pending: null };
   usersCache.set(client.cacheKey, entry);
 

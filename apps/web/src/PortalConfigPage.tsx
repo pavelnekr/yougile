@@ -1105,7 +1105,7 @@ export default function PortalConfigPage({
 
             <div className="portal-config-note">
               <Info size={14} />
-              <span>Столбцы АВР пока только хранятся: операции продолжают использовать столбец «Фильтрация».</span>
+              <span>Площадки из этих столбцов доступны в разделе «Площадки в АВР» и при точечном назначении.</span>
             </div>
 
             {error && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</div>}

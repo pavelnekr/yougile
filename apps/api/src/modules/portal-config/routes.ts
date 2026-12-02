@@ -3,7 +3,6 @@ import { PortalRole, type PrismaClient } from "@prisma/client";
 import { requireRole } from "../auth/service.js";
 import { getUserYougileClient, UserYougileCredentialError } from "../../integrations/yougile/user-client.js";
 import type { YougileClient } from "../../integrations/yougile/client.js";
-import { invalidateAvrSitesCache, invalidateSitesCache } from "../sites/service.js";
 import { siteSnapshotAdminKey, refreshSiteSnapshots } from "../sites/snapshot.js";
 import { annotateLog } from "../logs/service.js";
 import { avrColumnsSchema, planColumnSchema } from "./schema.js";
@@ -32,9 +31,8 @@ import {
  * Конфигурация портала: ID столбцов YouGile. Раздел доступен только роли ADMIN —
  * операторы не видят его ни в меню, ни через API (проверка в requireRole).
  *
- * Столбец плана («Фильтрация») управляет тем, откуда грузится список площадок,
- * поэтому после сохранения он сразу подставляется в память процесса и сбрасывается
- * кэш площадок. Столбцы АВР пока только хранятся: рабочие процессы их не читают.
+ * ID «Фильтрации» и столбцов АВР определяют, как распределяются задачи
+ * при обновлении общих списков площадок.
  *
  * ID столбцов проверяются против YouGile и при сохранении, и по запросу статуса:
  * битый ID не должен молча сохраниться и сломать чтение площадок позже.
@@ -314,9 +312,6 @@ export async function registerPortalConfigRoutes(app: FastifyInstance, prisma: P
       return reply.code(500).send({ error: "Не удалось сохранить столбец «Фильтрация»." });
     }
     setPlanColumn(parsed.data);
-    // Кэш площадок собран из старой колонки — сбрасываем, чтобы новый план
-    // подхватился сразу после сохранения, а не через 30 секунд.
-    invalidateSitesCache();
     void refreshSiteSnapshots(prisma).catch((error: unknown) => {
       app.log.error({ err: error }, "Could not refresh shared site snapshots after plan configuration update");
     });
@@ -380,9 +375,6 @@ export async function registerPortalConfigRoutes(app: FastifyInstance, prisma: P
       app.log.error({ err: error }, "Could not save AVR columns setting");
       return reply.code(500).send({ error: "Не удалось сохранить столбцы АВР." });
     }
-    // Список столбцов изменился — подсчёт площадок по старым ID невалиден,
-    // сбрасываем кэш, чтобы карточка «Площадки в АВР» сразу показала новое число.
-    invalidateAvrSitesCache();
     void refreshSiteSnapshots(prisma).catch((error: unknown) => {
       app.log.error({ err: error }, "Could not refresh shared site snapshots after AVR configuration update");
     });
