@@ -129,7 +129,7 @@ async function performRefresh(prisma: PrismaClient): Promise<void> {
     throw new Error("Нет активного администратора с настроенным токеном YouGile для снимков площадок.");
   }
 
-  const client = new YougileClient(decryptYougileToken(admin.yougileTokenEncrypted, admin.id));
+  const client = new YougileClient(decryptYougileToken(admin.yougileTokenEncrypted, admin.id), { retryOnRateLimit: true });
   const planColumnId = getPlanColumn().id;
   const { plannedSites, avrData } = await fetchSiteLists(client, planColumnId, columns);
   const updatedAt = new Date().toISOString();
