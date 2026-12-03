@@ -617,6 +617,14 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .assignment-operation-done { border-color: #dcece3; }
 .operation-progress { height: 6px; overflow: hidden; border-radius: 5px; background: #edf0f5; }
 .operation-progress span { display: block; width: 100%; height: 100%; border-radius: inherit; background: #5986dc; transform-origin: left center; transition: transform var(--dur-progress) var(--ease-out); }
+.operation-progress-indeterminate span { width: 30%; transform: translateX(117%); }
+@media (prefers-reduced-motion: no-preference) {
+  .operation-progress-indeterminate span { animation: operation-progress-slide 1.4s linear infinite; }
+  @keyframes operation-progress-slide {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(334%); }
+  }
+}
 .operation-failures { max-height: 180px; overflow: auto; padding: 0 10px; border-left: 2px solid #d37c68; }
 .operation-failures p { margin: 5px 0; color: #a75c4e; font-size: 9px; }
   .operation-retry-timeouts { display: grid; gap: 6px; margin-top: 12px; padding: 12px; border: 1px solid #ead8b1; border-radius: 8px; background: #fffaf0; color: #75613b; font-size: 11px; }
@@ -1321,7 +1329,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .work-check-table tbody tr:last-child td { border-bottom: 0; }
 .work-check-empty-comment { color: #9aa2b0 !important; font-style: italic; }
 .work-check-comment-time { white-space: nowrap; color: #929bab; }
-.work-check-loading { padding: 20px 4px 16px; }
+.work-check-loading { width: 100%; box-sizing: border-box; padding: 20px 4px 16px; }
 .work-check-progress-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 8px; color: #8892a3; font-size: 9px; }
 
 .history-page { display: grid; gap: 14px; }

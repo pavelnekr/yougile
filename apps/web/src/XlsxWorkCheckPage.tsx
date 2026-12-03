@@ -186,7 +186,7 @@ export default function XlsxWorkCheckPage() {
           const response = await apiFetch(`/api/imports/work-check/progress?checkId=${encodeURIComponent(checkId)}`);
           if (response.ok) {
             const data = await response.json() as WorkCheckProgress;
-            if (data.total > 0) setProgress(data);
+            if (!finished && data.total > 0) setProgress(data);
             if (data.finishedAt !== null) break;
           }
         } catch {
@@ -288,14 +288,51 @@ export default function XlsxWorkCheckPage() {
     }
   };
 
-  const completedRatio = progress && progress.total > 0 ? Math.min(progress.processed / progress.total, 1) : 0;
-  const remainingLabel = !progress || progress.total === 0
+  const checkProgress = progress && progress.total > 0 ? progress : null;
+  const processed = checkProgress ? Math.min(checkProgress.processed, checkProgress.total) : 0;
+  const stageLabel = activeCheckId || checkedFile
+    ? "Проверяем комментарии в YouGile…"
+    : source === "upload"
+      ? "Загружаем XLSX и сопоставляем площадки с задачами YouGile…"
+      : "Подготавливаем XLSX из аудита…";
+  const remainingLabel = !checkProgress
     ? ""
-    : progress.processed >= progress.total
+    : processed === checkProgress.total
       ? "Собираем результаты…"
-      : progress.remainingMs !== null
-        ? formatRemaining(progress.remainingMs)
+      : checkProgress.remainingMs !== null
+        ? formatRemaining(checkProgress.remainingMs)
         : "";
+  const loadingProgress = (
+    <div className="work-check-loading">
+      <div
+        className={`operation-progress${checkProgress ? "" : " operation-progress-indeterminate"}`}
+        role="progressbar"
+        aria-label={stageLabel}
+        aria-valuemin={checkProgress ? 0 : undefined}
+        aria-valuemax={checkProgress?.total}
+        aria-valuenow={checkProgress ? processed : undefined}
+      >
+        <span style={checkProgress ? { transform: `scaleX(${processed / checkProgress.total})` } : undefined} />
+      </div>
+      <div className="work-check-progress-meta">
+        {checkProgress ? (
+          <>
+            <span>Проверено {countRu(processed, siteForms)} из {checkProgress.total}</span>
+            <span>{remainingLabel}</span>
+          </>
+        ) : <span role="status">{stageLabel}</span>}
+      </div>
+      {checkedFile && activeCheckId && (
+        <button className="stop-button" disabled={stopping} onClick={() => {
+          setStopping(true);
+          void apiFetch(`/api/imports/work-check/${encodeURIComponent(activeCheckId)}/stop`, { method: "POST" })
+            .then(async (response) => { const data = await response.json() as { error?: string }; if (!response.ok) throw new Error(data.error ?? "Не удалось остановить проверку."); })
+            .catch((reason) => setError(errorMessage(reason)))
+            .finally(() => setStopping(false));
+        }}><OctagonX size={15} />{stopping ? "Останавливаем…" : "STOP"}</button>
+      )}
+    </div>
+  );
 
   return (
     <section className="section-view assignment-page work-check-page">
@@ -310,10 +347,10 @@ export default function XlsxWorkCheckPage() {
       {!checkedFile ? (
         <>
           <div className="removal-source-switch" role="tablist" aria-label="Источник XLSX">
-            <button className={source === "upload" ? "removal-source-active" : ""} role="tab" aria-selected={source === "upload"} onClick={() => { setSource("upload"); reset(); }}>
+            <button className={source === "upload" ? "removal-source-active" : ""} role="tab" aria-selected={source === "upload"} disabled={busy} onClick={() => { setSource("upload"); reset(); }}>
               <Upload size={15} /> Загрузить XLSX
             </button>
-            <button className={source === "history" ? "removal-source-active" : ""} role="tab" aria-selected={source === "history"} onClick={() => { setSource("history"); reset(); }}>
+            <button className={source === "history" ? "removal-source-active" : ""} role="tab" aria-selected={source === "history"} disabled={busy} onClick={() => { setSource("history"); reset(); }}>
               <Clock3 size={15} /> Выбрать из аудита
             </button>
           </div>
@@ -324,14 +361,15 @@ export default function XlsxWorkCheckPage() {
               <p>Для каждой площадки покажем последнее сообщение из чата её задачи в YouGile за выбранный период проверки (настраивается в «Конфигурации портала»).</p>
               <label className={`xlsx-dropzone ${busy ? "xlsx-dropzone-busy" : ""}`}>
                 <Upload size={20} />
-                <strong>{busy ? "Загружаем файл и проверяем работы…" : "Выберите файл .xlsx"}</strong>
-                <span>{busy ? "Пожалуйста, подождите" : "Номер площадки будет сопоставлен с задачей YouGile"}</span>
+                <strong>Выберите файл .xlsx</strong>
+                <span>Номер площадки будет сопоставлен с задачей YouGile</span>
                 <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = "";
                   if (file) void uploadWorkbook(file);
                 }} />
               </label>
+              {busy && loadingProgress}
             </div>
           ) : (
             <section className="panel removal-history-panel">
@@ -355,6 +393,7 @@ export default function XlsxWorkCheckPage() {
                     </div>
                     <div className="import-preview-action"><button className="btn-primary" disabled={busy || selectedBatchIds.length === 0} onClick={() => void selectBatches()}><RefreshCw size={15} />{busy ? "Проверяем файлы по очереди…" : `Проверить выбранные XLSX (${selectedBatchIds.length})`}</button></div>
                     </>}
+              {busy && loadingProgress}
             </section>
           )}
         </>
@@ -364,32 +403,7 @@ export default function XlsxWorkCheckPage() {
             <div><h2>Результаты проверки</h2><p>{checkedFile.fileName} · последние сообщения за выбранный период из чатов задач YouGile</p></div>
             <button className="text-button" disabled={busy} onClick={reset}>Выбрать другой XLSX</button>
           </div>
-          {busy ? (
-            progress && progress.total > 0 ? (
-              <div className="work-check-loading" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={Math.min(progress.processed, progress.total)}>
-                <div className="operation-progress"><span style={{ transform: `scaleX(${completedRatio})` }} /></div>
-                <div className="work-check-progress-meta">
-                  <span>Проверено {countRu(progress.processed, siteForms)} из {progress.total}</span>
-                  <span>{remainingLabel}</span>
-                </div>
-              <button className="stop-button" disabled={stopping} onClick={() => {
-                setStopping(true);
-                void apiFetch(`/api/imports/work-check/${encodeURIComponent(activeCheckId)}/stop`, { method: "POST" })
-                  .then(async (response) => { const data = await response.json() as { error?: string }; if (!response.ok) throw new Error(data.error ?? "Не удалось остановить проверку."); })
-                  .catch((reason) => setError(errorMessage(reason)))
-                  .finally(() => setStopping(false));
-              }}><OctagonX size={15} />{stopping ? "Останавливаем…" : "STOP"}</button>
-              </div>
-            ) : (
-              <div className="work-check-loading"><div className="import-audit-message"><RefreshCw size={15} className="audit-refreshing" /> Получаем последние комментарии из YouGile…</div><button className="stop-button" disabled={!activeCheckId || stopping} onClick={() => {
-                setStopping(true);
-                void apiFetch(`/api/imports/work-check/${encodeURIComponent(activeCheckId)}/stop`, { method: "POST" })
-                  .then(async (response) => { const data = await response.json() as { error?: string }; if (!response.ok) throw new Error(data.error ?? "Не удалось остановить проверку."); })
-                  .catch((reason) => setError(errorMessage(reason)))
-                  .finally(() => setStopping(false));
-              }}><OctagonX size={15} />{stopping ? "Останавливаем…" : "STOP"}</button></div>
-            )
-          ) : items.length > 0 ? (
+          {busy ? loadingProgress : items.length > 0 ? (
             <div className="work-check-table-wrap">
               <table className="work-check-table">
                 <thead><tr><th>Файл / площадка</th><th>Последний комментарий</th><th>Написано</th></tr></thead>
