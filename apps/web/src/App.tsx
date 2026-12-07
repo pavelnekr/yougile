@@ -822,7 +822,7 @@ function LtpLandingPage({ onOpenLog, onOpenResources, onOpenMetabase, onOpenShif
         <button type="button" className="action-card" onClick={onOpenLog}>
           <div className="action-card-top"><span className="action-icon green"><FileSpreadsheet size={19} /></span></div>
           <h3>Журнал блокировок 1ЛТП</h3>
-          <p>Поиск ресурса, обработка CSV и аналитика блокировок.</p>
+          <p>Поиск ресурса, обработка отчётов CSV и ZIP, аналитика блокировок.</p>
           <span className="action-link">Открыть журнал <ArrowRight size={15} /></span>
         </button>
         <button type="button" className="action-card" onClick={onOpenShiftReport}>

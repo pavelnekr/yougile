@@ -8,10 +8,11 @@ import { decryptMetabaseSecret } from "../../integrations/yougile/token-crypto.j
 import { requireWorkspaceAccess } from "../auth/service.js";
 import { getDapsDatabase } from "../daps/database.js";
 import { fetchNetboxCollection, findNetboxSite, getNetboxApiSettings, type NetboxSiteSummary } from "../daps/netbox.js";
+import { BlocksLogUploadError, readBlocksLogZip } from "./blocks-log-upload.js";
 
 const columns = ["siteCode", "eventTs", "filterIp", "localIp", "localPort", "remoteIp", "remotePort", "objectId", "behaviour", "type", "protocol", "extractedSNI"] as const;
+const maxBlocksLogRows = 100_000;
 const rowSchema = z.object(Object.fromEntries(columns.map((key) => [key, z.string().max(4000)])) as Record<typeof columns[number], z.ZodString>);
-type BlockRow = z.infer<typeof rowSchema>;
 
 function parseCsvLine(line: string) {
   const result: string[] = [];
@@ -564,19 +565,6 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
     return { token: `${unsignedToken}.${signature}`, instanceUrl };
   });
 
-  app.get<{ Querystring: { q?: string } }>("/api/ltp/blocks-log/resources", { preHandler: readAccess }, async (request, reply) => {
-    const query = z.string().trim().min(3).max(120).safeParse(request.query.q);
-    if (!query.success) return reply.code(400).send({ error: "Введите не менее трёх символов." });
-    try {
-      const db = await database();
-      const rows = await db.$queryRaw<{ resource: string }[]>(Prisma.sql`SELECT resource FROM ltp_1.resources WHERE resource ILIKE ${`%${query.data}%`} GROUP BY resource ORDER BY resource LIMIT 15`);
-      return rows;
-    } catch (error) {
-      request.log.error({ err: error }, "Could not search LTP resources");
-      return reply.code(503).send({ error: "Не удалось выполнить поиск ресурсов в PostgreSQL. Проверьте подключение DAPS." });
-    }
-  });
-
   app.post("/api/ltp/resources/import", { preHandler: writeAccess }, async (request, reply) => {
     if (!request.isMultipart()) return reply.code(406).send({ error: "Загрузите XLSX-файл." });
     try {
@@ -608,10 +596,20 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
         // Полная замена справочника должна сбрасывать и sequence ID,
         // чтобы новая загрузка начиналась с первого значения.
         await tx.$executeRaw`TRUNCATE TABLE ltp_1.resources RESTART IDENTITY`;
+        const [idColumn] = await tx.$queryRaw<{ generates_id: boolean }[]>`
+          SELECT atthasdef OR attidentity <> '' AS generates_id
+          FROM pg_catalog.pg_attribute
+          WHERE attrelid = 'ltp_1.resources'::regclass AND attname = 'id' AND NOT attisdropped
+        `;
         for (let offset = 0; offset < entries.length; offset += 500) {
           const batch = entries.slice(offset, offset + 500);
-          const values = Prisma.join(batch.map((entry) => Prisma.sql`(${entry.resource}, ${entry.sni})`));
-          await tx.$executeRaw(Prisma.sql`INSERT INTO ltp_1.resources (resource, sni) VALUES ${values}`);
+          if (idColumn?.generates_id) {
+            const values = Prisma.join(batch.map((entry) => Prisma.sql`(${entry.resource}, ${entry.sni})`));
+            await tx.$executeRaw(Prisma.sql`INSERT INTO ltp_1.resources (resource, sni) VALUES ${values}`);
+          } else {
+            const values = Prisma.join(batch.map((entry, index) => Prisma.sql`(${offset + index + 1}, ${entry.resource}, ${entry.sni})`));
+            await tx.$executeRaw(Prisma.sql`INSERT INTO ltp_1.resources (id, resource, sni) VALUES ${values}`);
+          }
         }
       });
       return { imported: entries.length };
@@ -621,43 +619,45 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
     }
   });
 
-  app.post<{ Querystring: { resource?: string } }>("/api/ltp/blocks-log/process", { preHandler: writeAccess }, async (request, reply) => {
-    const resource = z.string().trim().min(1).max(120).safeParse(request.query.resource);
-    if (!resource.success) return reply.code(400).send({ error: "Выберите ресурс." });
-    if (!request.isMultipart()) return reply.code(406).send({ error: "Загрузите CSV-файл." });
+  app.post("/api/ltp/blocks-log/process", { preHandler: writeAccess }, async (request, reply) => {
+    if (!request.isMultipart()) return reply.code(406).send({ error: "Загрузите CSV-файл или ZIP-архив." });
     try {
       const upload = await request.file();
-      if (!upload || !upload.filename.toLocaleLowerCase("ru").endsWith(".csv")) return reply.code(400).send({ error: "Поддерживаются файлы CSV." });
+      if (!upload) return reply.code(400).send({ error: "Выберите файл отчёта." });
+      const filename = upload.filename.toLowerCase();
+      const isZip = filename.endsWith(".zip");
+      if (!isZip && !filename.endsWith(".csv")) return reply.code(400).send({ error: "Поддерживаются файлы CSV и ZIP." });
       const buffer = await upload.toBuffer();
-      if (buffer.byteLength > config.UPLOAD_MAX_BYTES) return reply.code(413).send({ error: "Файл слишком большой." });
-      const records = parseCsv(buffer.toString("utf8"));
-      if (records.length > 100_000) return reply.code(413).send({ error: "В файле больше 100 000 строк." });
-      const db = await database();
-      const matches = await db.$queryRaw<{ sni: string | null }[]>(Prisma.sql`SELECT sni FROM ltp_1.resources WHERE resource = ${resource.data} LIMIT 1`);
-      if (!matches.length) return reply.code(404).send({ error: "Ресурс не найден в базе данных." });
-      const sni = matches.map((row) => row.sni).filter((value): value is string => Boolean(value));
-      if (!sni.length) return reply.code(422).send({ error: "Для выбранного ресурса не настроены SNI." });
-      const filtered = records.filter((row) => {
-        const protocol = row.protocol ?? "";
-        return protocol !== "HTTP" && protocol !== "HTTPS" && !protocol.startsWith("pa_");
-      }).filter((row) => sni.some((value) => (row.extractedSNI ?? "").includes(value)));
-      const distinct = new Map<string, BlockRow>();
-      for (const item of filtered) {
-        const row = Object.fromEntries(columns.map((key) => [key, item[key] ?? ""])) as BlockRow;
+      if (upload.file.truncated || buffer.byteLength > config.UPLOAD_MAX_BYTES) return reply.code(413).send({ error: "Файл слишком большой." });
+      const csv = isZip ? await readBlocksLogZip(buffer, config.UPLOAD_MAX_BYTES) : buffer;
+      const records = parseCsv(csv.toString("utf8"));
+      if (records.length > maxBlocksLogRows) return reply.code(413).send({ error: "В файле больше 100 000 строк." });
+      const uniqueRows = new Map<string, z.infer<typeof rowSchema>>();
+      for (const record of records) {
+        const row = Object.fromEntries(columns.map((key) => [key, record[key] ?? ""]));
         const parsed = rowSchema.safeParse(row);
-        if (!parsed.success) continue;
-        distinct.set(JSON.stringify(parsed.data), parsed.data);
+        if (!parsed.success) return reply.code(400).send({ error: "В CSV есть поле длиннее 4000 символов." });
+        uniqueRows.set(JSON.stringify(parsed.data), parsed.data);
       }
-      return { resource: resource.data, total: distinct.size, rows: [...distinct.values()] };
+      return { rows: [...uniqueRows.values()] };
     } catch (error) {
-      request.log.error({ err: error }, "Could not process LTP blocks log CSV");
-      const message = error instanceof Error && (error.message.startsWith("В CSV") || error.message.startsWith("Для выбранного")) ? error.message : "Не удалось обработать CSV. Проверьте формат файла и подключение PostgreSQL.";
+      if (error instanceof app.multipartErrors.RequestFileTooLargeError) {
+        return reply.code(413).send({ error: "Файл слишком большой." });
+      }
+      request.log.error({ err: error }, "Could not process LTP blocks log report");
+      if (error instanceof BlocksLogUploadError) return reply.code(error.statusCode).send({ error: error.message });
+      const message = error instanceof Error && error.message.startsWith("В CSV") ? error.message : "Не удалось обработать CSV. Проверьте формат файла.";
       return reply.code(400).send({ error: message });
     }
   });
 
-  app.post<{ Body: { rows?: unknown; resource?: string } }>("/api/ltp/blocks-log/export", { preHandler: readAccess }, async (request, reply) => {
-    const parsed = z.object({ resource: z.string().max(120), rows: z.array(rowSchema).max(100_000) }).safeParse(request.body);
+  // JSON can escape file content and repeats every column name for each row.
+  const rowJsonOverhead = columns.reduce((bytes, key) => bytes + key.length + 6, 0) + 2;
+  app.post<{ Body: { rows?: unknown; resource?: string } }>("/api/ltp/blocks-log/export", {
+    preHandler: readAccess,
+    bodyLimit: 6 * config.UPLOAD_MAX_BYTES + maxBlocksLogRows * rowJsonOverhead + 1024
+  }, async (request, reply) => {
+    const parsed = z.object({ resource: z.string().max(120), rows: z.array(rowSchema).max(maxBlocksLogRows) }).safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Данные для выгрузки некорректны." });
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("Журнал блокировок");
