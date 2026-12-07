@@ -254,11 +254,20 @@ button { color: inherit; }
 .ltp-shift-note { margin-top: 13px; }
 .ltp-shift-actions { justify-content: flex-end; }
 .ltp-blocks-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 12px; padding: 16px; }
+.ltp-blocks-page { container: blocks-log / inline-size; }
+.ltp-blocks-page .ltp-blocks-form > .field-label { min-width: 0; }
+.ltp-blocks-page .ltp-file-picker { min-width: 0; justify-content: flex-start; }
+.ltp-blocks-page .ltp-file-picker > .outline-button { flex: none; }
+.ltp-blocks-page .ltp-file-name { min-width: 0; max-width: none; }
+@container blocks-log (max-width: 560px) {
+  .ltp-blocks-page .ltp-blocks-form { grid-template-columns: minmax(0, 1fr); }
+  .ltp-blocks-page .ltp-blocks-form > .field-label > :is(input, select) { font-size: 16px; }
+}
 .ltp-resources-form { grid-template-columns: minmax(0, 1fr) auto; }
 .ltp-resources-intro { grid-column: 1 / -1; margin: 0 0 2px; color: #68758a; font-size: 11px; line-height: 1.55; }
 .ltp-resources-form > .field-label { min-width: 0; }
 .ltp-blocks-form .field-label { display: grid; gap: 6px; color: #737e92; font-size: 10px; }
-.ltp-blocks-form > .field-label > input { width: 100%; height: 38px; padding: 0 10px; border: 1px solid #e2e7ef; border-radius: 7px; color: #354056; background: #fff; font: inherit; font-size: 10px; }
+.ltp-blocks-form > .field-label > :is(input, select) { width: 100%; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid #e2e7ef; border-radius: 7px; color: #354056; background: #fff; font: inherit; font-size: 10px; }
 .ltp-file-picker { display: flex; box-sizing: border-box; height: 38px; align-items: center; justify-content: center; gap: 8px; padding: 3px 10px; border: 1px solid #e2e7ef; border-radius: 7px; background: #fff; }
 .ltp-file-picker > input[type="file"] { display: none; }
 .ltp-file-picker > .outline-button { min-height: 28px; height: 28px; align-items: center; justify-content: center; }
@@ -861,7 +870,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   .bottom-grid, .section-columns { grid-template-columns: 1fr; }
   .daps-daily-controls { align-items: stretch; flex-direction: column; }
   .site-generator-upload-form { grid-template-columns: 1fr; }
-  .ltp-blocks-form { grid-template-columns: 1fr; }
+  .ltp-blocks-form { grid-template-columns: minmax(0, 1fr); }
   .ltp-shift-meta-grid, .ltp-shift-summary-grid { grid-template-columns: 1fr; }
   .ltp-shift-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ltp-shift-error-entry-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
