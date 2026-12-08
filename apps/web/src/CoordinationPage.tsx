@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useStepScroll } from "./useStepScroll";
 import { apiFetch } from "./apiClient";
+import { insertLetterLineBreak } from "./coordinationEditor";
 import { countRu, equipmentForms, recipientForms, stepForms } from "./plural";
 import { PORTAL_VERSION } from "./version";
 
@@ -550,6 +551,7 @@ export default function CoordinationPage({ onBack }: { onBack?: () => void }) {
                     role="textbox"
                     aria-multiline="true"
                     aria-label="Текст письма"
+                    onKeyDown={insertLetterLineBreak}
                     onInput={(event) => updateBody(event.currentTarget.innerHTML)}
                     onMouseMove={handleLetterMouseMove}
                   />

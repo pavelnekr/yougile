@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import mammoth from "mammoth";
 import nodemailer from "nodemailer";
+import sanitizeHtml from "sanitize-html";
 import { config } from "../../config.js";
 import { decryptSmtpPassword, encryptSmtpPassword } from "../../integrations/yougile/token-crypto.js";
 import { buildLetter, defaultLetterTemplate, parseLetterSource, type BuiltLetter, type LetterTemplate } from "./letter.js";
@@ -11,6 +12,38 @@ import type { PreviewFields, SendLetter } from "./schema.js";
 export const mailRecipientsSettingKey = "coordination:mail-recipients";
 export const coordinationCcRecipientsSettingKey = "coordination:avr-cc-recipients";
 export const letterTemplateSettingKey = "coordination:letter-template";
+
+function sanitizeLetterTemplateBody(body: string): string {
+  return sanitizeHtml(body, {
+    allowedTags: [...sanitizeHtml.defaults.allowedTags, "font"],
+    allowedAttributes: {
+      "*": ["style"],
+      a: ["href"],
+      font: ["face", "size", "color", "style"],
+      table: ["border", "cellpadding", "cellspacing"],
+      td: ["align", "colspan", "rowspan"],
+      th: ["align", "colspan", "rowspan"]
+    },
+    allowedSchemes: ["http", "https", "mailto"],
+    allowProtocolRelative: false,
+    // Template variables may expand to HTML, so substitution is limited to text.
+    transformTags: {
+      "*": (tagName, attribs) => ({
+        tagName,
+        attribs: Object.fromEntries(Object.entries(attribs).filter(([, value]) => !value.includes("{{")))
+      })
+    },
+    allowedStyles: {
+      "*": {
+        "font-family": [/^[\w "'-]+(?:,\s*[\w "'-]+)*$/],
+        "font-size": [/^\d+(?:\.\d+)?(?:pt|px|em|rem|%)$/i],
+        "font-weight": [/^(?:normal|bold|[1-9]00)$/i],
+        "font-style": [/^(?:normal|italic|oblique)$/i],
+        "text-align": [/^(?:left|center|right|justify)$/i]
+      }
+    }
+  });
+}
 
 export async function loadCoordinationCcRecipients(prisma: PrismaClient): Promise<string[]> {
   try {
@@ -37,19 +70,25 @@ export async function loadLetterTemplate(prisma: PrismaClient): Promise<LetterTe
     const value = setting?.value as Partial<LetterTemplate> | null;
     return {
       subject: typeof value?.subject === "string" && value.subject !== "{{subject}}" ? value.subject : defaultLetterTemplate.subject,
-      body: typeof value?.body === "string" && value.body !== "{{body}}" ? value.body : defaultLetterTemplate.body
+      body: typeof value?.body === "string" && value.body !== "{{body}}"
+        ? sanitizeLetterTemplateBody(value.body) || defaultLetterTemplate.body
+        : defaultLetterTemplate.body
     };
   } catch {
     return { ...defaultLetterTemplate };
   }
 }
 
-export async function saveLetterTemplate(prisma: PrismaClient, template: LetterTemplate): Promise<void> {
+export async function saveLetterTemplate(prisma: PrismaClient, template: LetterTemplate): Promise<LetterTemplate | null> {
+  const body = sanitizeLetterTemplateBody(template.body).trim();
+  if (!body) return null;
+  const sanitized = { ...template, body };
   await prisma.appSetting.upsert({
     where: { key: letterTemplateSettingKey },
-    create: { key: letterTemplateSettingKey, value: template },
-    update: { value: template }
+    create: { key: letterTemplateSettingKey, value: sanitized },
+    update: { value: sanitized }
   });
+  return sanitized;
 }
 
 // Получатели по умолчанию — те же адреса, что были зашиты в n8n-воркфлоу.

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { ArrowLeft, Bold, CheckCircle2, Eye, Italic, List, LoaderCircle, Save, X } from "lucide-react";
 import { apiFetch } from "./apiClient";
+import { insertLetterLineBreak } from "./coordinationEditor";
 import OperatorContactsSettings from "./OperatorContactsSettings.js";
 import CoordinationCcDirectory from "./CoordinationCcDirectory.js";
 import { PORTAL_VERSION } from "./version";
@@ -57,7 +58,7 @@ function TemplateFieldPicker({ disabled, label, onInsert }: { disabled: boolean;
   );
 }
 
-export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { onBack: () => void; canEditTemplate: boolean }) {
+export default function CoordinationSettingsPage({ onBack, canManageCcDirectory }: { onBack: () => void; canManageCcDirectory: boolean }) {
   const [template, setTemplate] = useState(emptyTemplate);
   const [savedTemplate, setSavedTemplate] = useState(emptyTemplate);
   const [ccRecipients, setCcRecipients] = useState<string[]>([]);
@@ -117,8 +118,8 @@ export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { 
 
   const recipients = [...ccRecipients, ...parseAddresses(addressInput)];
   const ccChanged = JSON.stringify(recipients) !== JSON.stringify(savedCcRecipients);
-  const templateChanged = canEditTemplate && (template.subject !== savedTemplate.subject || template.body !== savedTemplate.body);
-  const templateDisabled = saving || !canEditTemplate;
+  const templateChanged = template.subject !== savedTemplate.subject || template.body !== savedTemplate.body;
+  const templateDisabled = saving;
 
   const commitAddresses = (value: string) => {
     const addresses = parseAddresses(value);
@@ -260,7 +261,7 @@ export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { 
       <div className="coordination-settings-tabs" aria-label="Настройки по сценариям">
         <button type="button" aria-pressed={activeTab === "avr"} aria-controls="coordination-settings-panel-avr" onClick={() => setActiveTab("avr")}>Согласование АВР</button>
         <button type="button" aria-pressed={activeTab === "operators"} aria-controls="coordination-settings-panel-operators" onClick={() => setActiveTab("operators")}>Email операторов</button>
-        {canEditTemplate && <button type="button" aria-pressed={activeTab === "cc"} aria-controls="coordination-settings-panel-cc" onClick={() => setActiveTab("cc")}>Копия писем АВР</button>}
+        {canManageCcDirectory && <button type="button" aria-pressed={activeTab === "cc"} aria-controls="coordination-settings-panel-cc" onClick={() => setActiveTab("cc")}>Копия писем АВР</button>}
       </div>
       <div id="coordination-settings-panel-avr" hidden={activeTab !== "avr"}>
         {loading ? <div className="portal-config-loading"><LoaderCircle size={16} className="template-spinner" /> Загружаем настройки…</div>
@@ -299,35 +300,34 @@ export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { 
 
                 <div className="coordination-settings-field-header">
                   <label htmlFor="coordination-settings-subject">Тема</label>
-                  {canEditTemplate && <TemplateFieldPicker disabled={saving} label="Вставить переменную в тему" onInsert={insertSubjectField} />}
+                  <TemplateFieldPicker disabled={saving} label="Вставить переменную в тему" onInsert={insertSubjectField} />
                 </div>
                 <input className="coordination-subject-input" id="coordination-settings-subject" ref={subjectRef} value={template.subject} maxLength={500}
                   readOnly={templateDisabled} onChange={(event) => setTemplate((current) => ({ ...current, subject: event.target.value }))} />
 
                 <div className="coordination-settings-field-header">
                   <span id="coordination-settings-body-label">Текст письма</span>
-                  {canEditTemplate && <TemplateFieldPicker disabled={saving} label="Вставить переменную в текст письма" onInsert={(token) => editBody("insertText", token)} />}
+                  <TemplateFieldPicker disabled={saving} label="Вставить переменную в текст письма" onInsert={(token) => editBody("insertText", token)} />
                 </div>
                 <div className="coordination-editor-box">
-                  {canEditTemplate && (
-                    <div className="coordination-editor-toolbar" role="group" aria-label="Форматирование текста">
-                      <button type="button" disabled={saving} aria-label="Полужирный" title="Полужирный" onClick={() => editBody("bold")}><Bold size={16} /></button>
-                      <button type="button" disabled={saving} aria-label="Курсив" title="Курсив" onClick={() => editBody("italic")}><Italic size={16} /></button>
-                      <button type="button" disabled={saving} aria-label="Маркированный список" title="Маркированный список" onClick={() => editBody("insertUnorderedList")}><List size={17} /></button>
-                      <select className="coordination-editor-select" aria-label="Размер текста в пунктах" disabled={saving} value={bodyFormatting.size} onChange={(event) => editBody("fontSize", event.target.value)}>
-                        <option value="" disabled>Размер текста</option>
-                        {bodyFormatting.size && !fontSizes.includes(Number(bodyFormatting.size)) && <option value={bodyFormatting.size}>{bodyFormatting.size}</option>}
-                        {fontSizes.map((size) => <option key={size} value={size}>{size}</option>)}
-                      </select>
-                      <select className="coordination-editor-select" aria-label="Шрифт" disabled={saving} value={bodyFormatting.family} onChange={(event) => editBody("fontName", event.target.value)}>
-                        <option value="" disabled>Шрифт</option>
-                        {bodyFormatting.family && !fontFamilies.includes(bodyFormatting.family) && <option value={bodyFormatting.family}>{bodyFormatting.family}</option>}
-                        {fontFamilies.map((family) => <option key={family} value={family}>{family}</option>)}
-                      </select>
-                    </div>
-                  )}
+                  <div className="coordination-editor-toolbar" role="group" aria-label="Форматирование текста">
+                    <button type="button" disabled={saving} aria-label="Полужирный" title="Полужирный" onClick={() => editBody("bold")}><Bold size={16} /></button>
+                    <button type="button" disabled={saving} aria-label="Курсив" title="Курсив" onClick={() => editBody("italic")}><Italic size={16} /></button>
+                    <button type="button" disabled={saving} aria-label="Маркированный список" title="Маркированный список" onClick={() => editBody("insertUnorderedList")}><List size={17} /></button>
+                    <select className="coordination-editor-select" aria-label="Размер текста в пунктах" disabled={saving} value={bodyFormatting.size} onChange={(event) => editBody("fontSize", event.target.value)}>
+                      <option value="" disabled>Размер текста</option>
+                      {bodyFormatting.size && !fontSizes.includes(Number(bodyFormatting.size)) && <option value={bodyFormatting.size}>{bodyFormatting.size}</option>}
+                      {fontSizes.map((size) => <option key={size} value={size}>{size}</option>)}
+                    </select>
+                    <select className="coordination-editor-select" aria-label="Шрифт" disabled={saving} value={bodyFormatting.family} onChange={(event) => editBody("fontName", event.target.value)}>
+                      <option value="" disabled>Шрифт</option>
+                      {bodyFormatting.family && !fontFamilies.includes(bodyFormatting.family) && <option value={bodyFormatting.family}>{bodyFormatting.family}</option>}
+                      {fontFamilies.map((family) => <option key={family} value={family}>{family}</option>)}
+                    </select>
+                  </div>
                   <div ref={bodyEditorRef} className="coordination-template-editor" contentEditable={!templateDisabled} suppressContentEditableWarning
                     role="textbox" aria-labelledby="coordination-settings-body-label" aria-multiline="true" aria-readonly={templateDisabled} tabIndex={0}
+                    onKeyDown={insertLetterLineBreak}
                     onInput={(event) => {
                       syncEditorBody(event.currentTarget);
                       const formatting = readBodyFormatting(event.currentTarget);
@@ -346,7 +346,6 @@ export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { 
                     }}
                   />
                 </div>
-                {!canEditTemplate && <p className="coordination-settings-hint">Шаблон письма может изменить администратор.</p>}
                 {error && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</div>}
                 {notice && <div className="portal-config-feedback portal-config-feedback-success" role="status"><CheckCircle2 size={15} />{notice}</div>}
                 <div className="coordination-settings-actions">
@@ -381,7 +380,7 @@ export default function CoordinationSettingsPage({ onBack, canEditTemplate }: { 
       <section className="panel portal-config-section operator-contacts-panel coordination-directory-panel" id="coordination-settings-panel-operators" hidden={activeTab !== "operators"}>
         {activeTab === "operators" && <OperatorContactsSettings />}
       </section>
-      {canEditTemplate && (
+      {canManageCcDirectory && (
         <section className="panel portal-config-section operator-contacts-panel coordination-directory-panel" id="coordination-settings-panel-cc" hidden={activeTab !== "cc"}>
           {activeTab === "cc" && <CoordinationCcDirectory />}
         </section>
