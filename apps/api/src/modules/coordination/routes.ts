@@ -72,13 +72,14 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
     }
   });
 
-  app.put("/api/coordination/template", { preHandler: adminOnly }, async (request, reply) => {
+  app.put("/api/coordination/template", { preHandler: readAccess }, async (request, reply) => {
     const parsed = letterTemplateSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Проверьте шаблон письма." });
     try {
-      await saveLetterTemplate(prisma, parsed.data);
+      const template = await saveLetterTemplate(prisma, parsed.data);
+      if (!template) return reply.code(400).send({ error: "Шаблон письма не может быть пустым." });
       app.log.warn({ actor: request.sessionUser?.login }, "Coordination letter template updated");
-      return { template: parsed.data };
+      return { template };
     } catch (error) {
       app.log.error({ err: error }, "Could not save coordination letter template");
       return reply.code(500).send({ error: "Не удалось сохранить шаблон письма." });
@@ -369,9 +370,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       return reply.code(409).send({ error: "Справочник адресатов обновился после предпросмотра. Пересоберите письмо и проверьте адресатов." });
     }
     const recipients = parsed.data.recipients;
-    const configuredCc = await loadCoordinationCcRecipients(prisma);
-    const cc = mergeCcRecipients(recipients, [...configuredCc, ...parsed.data.cc]);
-    if (cc.length > 50) return reply.code(400).send({ error: "В поле «Копия» можно указать не больше 50 адресов." });
+    const cc = mergeCcRecipients(recipients, parsed.data.cc);
     const smtpSettings = await loadSmtpSettings(prisma, (message) => app.log.warn({ module: "coordination" }, message));
     const actor = request.sessionUser;
     const logBase = {

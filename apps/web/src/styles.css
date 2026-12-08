@@ -1131,7 +1131,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-mode-switch { display: flex; gap: 7px; }
 .coordination-mode-switch button { display: inline-flex; min-height: 30px; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid #e5e9f0; border-radius: 7px; color: #758095; background: #fff; font-size: 9px; cursor: pointer; }
 .coordination-mode-switch .coordination-mode-active { border-color: #cfd8f8; color: #526bc6; background: #f4f6ff; }
-.coordination-letter-frame { position: relative; max-height: 430px; overflow: auto; border: 1px solid #e4e8f0; border-radius: 8px; background: #fff; overscroll-behavior: contain; }
+.coordination-letter-frame { position: relative; max-height: 430px; overflow: auto; border: 1px solid #e4e8f0; border-radius: 8px; background: #fff; overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
 .coordination-letter-frame:focus-within { border-color: #aab8ef; box-shadow: 0 0 0 3px #eef1ff; }
 .coordination-letter { padding: 16px; color: #1e2430; font-size: 11px; line-height: 1.55; }
 .coordination-letter table { max-width: 100%; }
