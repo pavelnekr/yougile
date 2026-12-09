@@ -69,8 +69,7 @@ export async function loadR7Works(token: string) {
       columnCount = Math.max(columnCount, cells.length);
       rows.push({ number: row.number, cells: Array.from(cells, (cell) => cell ?? "") });
     });
-    const first = rows[0];
-    const header = first?.number === 1 ? rows.shift() : undefined;
+    const header = rows.shift();
     const columns = Array.from({ length: columnCount }, (_, index) => header?.cells[index]?.trim() || `Столбец ${index + 1}`);
     return { name: sheet.name, columns, rows };
   });
