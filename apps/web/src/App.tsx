@@ -50,6 +50,7 @@ import CoordinationPage from "./CoordinationPage.js";
 import CoordinationLandingPage from "./CoordinationLandingPage.js";
 import CoordinationSettingsPage from "./CoordinationSettingsPage.js";
 import XlsxWorkCheckPage from "./XlsxWorkCheckPage.js";
+import R7WorksPage from "./R7WorksPage.js";
 import PlanningWorkPage from "./PlanningWorkPage.js";
 import DapsDailyKpiPage from "./DapsDailyKpiPage.js";
 import ErrorDiagnostics from "./ErrorDiagnostics.js";
@@ -158,6 +159,7 @@ const workspaceBySection: Partial<Record<Section, string>> = {
   "Проверить работы": "WORK_MANAGEMENT",
   "Аудит": "WORK_MANAGEMENT",
   "История": "WORK_MANAGEMENT",
+  "Таблица работ (Р7)": "WORK_MANAGEMENT",
   "Настройки": "WORK_MANAGEMENT",
   "Согласование/Оповещение": "COORDINATION",
   "Согласование АВР": "COORDINATION",
@@ -467,6 +469,7 @@ function App() {
     "Проверить работы": "Управление работами в YouGile",
     "Ежедневный отчет по KPI": "DAPS",
     "Netbox": "DAPS",
+    "Таблица работ (Р7)": "Управление работами в YouGile",
     "Генератор Площадок": "DAPS",
     "Журнал блокировок 1ЛТП": "1ЛТП",
     "Справочник ресурсов 1ЛТП": "1ЛТП",
@@ -682,6 +685,8 @@ function App() {
             <ImportAuditPage />
           ) : activeSection === "История" ? (
             <HistoryPage />
+          ) : activeSection === "Таблица работ (Р7)" ? (
+            <R7WorksPage onBack={() => chooseSection("Управление работами в YouGile")} />
           ) : activeSection === "Учётные записи" ? (
             // activeSection уже проверен на роль выше, поэтому сюда попадает только ADMIN.
             <AdminUsersPage
@@ -1577,7 +1582,7 @@ function Overview({
       </section>
 
       <section className="section-heading">
-        <div><h2>Инструменты</h2><p>Аудит загрузок, журнал операций и шаблоны комментариев.</p></div>
+        <div><h2>Инструменты</h2><p>Таблица работ, аудит загрузок, журнал операций и шаблоны комментариев.</p></div>
       </section>
 
       <section className="actions-grid overview-tools-grid" aria-label="Инструменты управления работами">
@@ -1592,6 +1597,12 @@ function Overview({
           <h3>История</h3>
           <p>Смотрите завершённые операции и статистику назначений.</p>
           <span className="action-link">Открыть историю <ArrowRight size={15} /></span>
+        </button>
+        <button className="action-card" type="button" onClick={() => onNavigate("Таблица работ (Р7)")}>
+          <div className="action-card-top"><span className="action-icon green"><FileSpreadsheet size={19} /></span></div>
+          <h3>Таблица работ (Р7)</h3>
+          <p>Просматривайте рабочую таблицу в Р7-Офис.</p>
+          <span className="action-link">Открыть таблицу <ArrowRight size={15} /></span>
         </button>
         <button className="action-card" onClick={() => onNavigate("Настройки")}>
           <div className="action-card-top"><span className="action-icon orange"><Settings2 size={19} /></span></div>
@@ -2208,7 +2219,7 @@ export function AssignmentPage({
   );
 }
 
-function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Настройки согласования" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
+function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Настройки согласования" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
   const content = {
     "Снять инженеров": {
       icon: UsersRound,

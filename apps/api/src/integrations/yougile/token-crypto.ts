@@ -87,8 +87,14 @@ export function decryptNetboxApiToken(value: string) {
   return decryptWithAad(value, "netbox-api-token:v1", "NetBox API token");
 }
 
+const r7ApiTokenAad = "r7-api-token:v1";
+
 export function encryptR7ApiToken(token: string) {
-  return encryptWithAad(token, "r7-api-token:v1");
+  return encryptWithAad(token, r7ApiTokenAad);
+}
+
+export function decryptR7ApiToken(value: string) {
+  return decryptWithAad(value, r7ApiTokenAad, "R7 API token");
 }
 
 export function encryptMetabaseSecret(value: string) {
