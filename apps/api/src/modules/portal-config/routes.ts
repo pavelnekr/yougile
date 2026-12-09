@@ -6,7 +6,7 @@ import type { YougileClient } from "../../integrations/yougile/client.js";
 import { siteSnapshotAdminKey, refreshSiteSnapshots } from "../sites/snapshot.js";
 import { annotateLog } from "../logs/service.js";
 import { avrColumnsSchema, planColumnSchema } from "./schema.js";
-import { decryptDapsDatabaseUrl, decryptNetboxApiToken, encryptDapsDatabaseUrl, encryptNetboxApiToken, encryptMetabaseSecret, encryptPortalColumnId } from "../../integrations/yougile/token-crypto.js";
+import { decryptDapsDatabaseUrl, decryptNetboxApiToken, encryptDapsDatabaseUrl, encryptNetboxApiToken, encryptMetabaseSecret, encryptPortalColumnId, encryptR7ApiToken } from "../../integrations/yougile/token-crypto.js";
 import {
   defaultDapsAggregateSchema,
   defaultDapsSourceSchema,
@@ -27,6 +27,9 @@ import {
   setPlanColumn
 } from "./service.js";
 
+const r7TokenSettingKey = "portal-config:r7-token";
+const r7TokenSchema = z.object({ token: z.string().trim().min(1).max(4000) }).strict();
+
 /**
  * Конфигурация портала: ID столбцов YouGile. Раздел доступен только роли ADMIN —
  * операторы не видят его ни в меню, ни через API (проверка в requireRole).
@@ -39,6 +42,36 @@ import {
  */
 export async function registerPortalConfigRoutes(app: FastifyInstance, prisma: PrismaClient) {
   const adminOnly = requireRole(PortalRole.ADMIN);
+  app.get("/api/portal-config/r7", { preHandler: adminOnly }, async () => {
+    const setting = await prisma.appSetting.findUnique({
+      where: { key: r7TokenSettingKey },
+      select: { value: true }
+    });
+    return { tokenConfigured: typeof setting?.value === "string" && setting.value.length > 0 };
+  });
+
+  app.put("/api/portal-config/r7", { preHandler: adminOnly }, async (request, reply) => {
+    annotateLog(request, { details: { configuration: "r7" } });
+    const parsed = r7TokenSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Введите API-токен Р7 длиной до 4000 символов." });
+    }
+
+    try {
+      const value = encryptR7ApiToken(parsed.data.token);
+      await prisma.appSetting.upsert({
+        where: { key: r7TokenSettingKey },
+        create: { key: r7TokenSettingKey, value },
+        update: { value }
+      });
+    } catch {
+      request.log.error("Could not save R7 API token");
+      return reply.code(500).send({ error: "Не удалось сохранить API-токен Р7." });
+    }
+
+    return { tokenConfigured: true };
+  });
+
   const postgresSchema = z.string().trim().min(1).max(63).regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Имя схемы: латинские буквы, цифры и _; первый символ — буква или _.");
 
   app.get("/api/portal-config/ltp", { preHandler: adminOnly }, async () => {
