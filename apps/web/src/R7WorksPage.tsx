@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, FileSpreadsheet, LoaderCircle, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeft, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, FileSpreadsheet, Filter, FilterX, LoaderCircle, RefreshCw } from "lucide-react";
 import { apiFetch } from "./apiClient";
+import { R7ColumnFilter } from "./R7ColumnFilter";
+import { distinctValues, filterRows, inferKind, sortRows, type ColumnFilter, type TableSort, type WorkRow } from "./r7TableFilters";
 
 type Sheet = {
   name: string;
   columns: string[];
-  rows: { number: number; cells: string[] }[];
+  rows: WorkRow[];
 };
 
 type LoadState =
@@ -20,6 +22,9 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
   const [revision, setRevision] = useState(0);
   const [sheetIndex, setSheetIndex] = useState(0);
   const [page, setPage] = useState(0);
+  const [filters, setFilters] = useState(new Map<number, ColumnFilter>());
+  const [sort, setSort] = useState<TableSort | null>(null);
+  const [openColumn, setOpenColumn] = useState<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -48,9 +53,25 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
 
   const sheets = data.state === "ready" ? data.sheets : [];
   const sheet = sheets[sheetIndex];
-  const pageCount = Math.ceil((sheet?.rows.length ?? 0) / pageSize);
+  const visibleRows = useMemo(() => {
+    if (!sheet) return [];
+    const rows = filterRows(sheet.rows, filters);
+    return sortRows(rows, sort, sort ? inferKind(distinctValues(sheet.rows, sort.column)) : "text");
+  }, [sheet, filters, sort]);
+  const columnValues = useMemo(() => sheet && openColumn !== null
+    ? distinctValues(filterRows(sheet.rows, filters, openColumn), openColumn)
+    : [], [sheet, filters, openColumn]);
+  const pageCount = Math.ceil(visibleRows.length / pageSize);
+
+  function resetFilters() {
+    setFilters(new Map());
+    setSort(null);
+    setOpenColumn(null);
+    setPage(0);
+  }
 
   function reload() {
+    resetFilters();
     setData({ state: "loading" });
     setRevision((current) => current + 1);
   }
@@ -70,7 +91,7 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
               <span>Лист</span>
               <select value={sheetIndex} onChange={(event) => {
                 setSheetIndex(Number(event.target.value));
-                setPage(0);
+                resetFilters();
               }}>
                 {sheets.map((item, index) => <option key={item.name} value={index}>{item.name}</option>)}
               </select>
@@ -79,6 +100,9 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
           <button className="outline-button" type="button" disabled={data.state === "loading"} onClick={reload}>
             <RefreshCw size={14} /> {data.state === "error" ? "Повторить" : "Обновить"}
           </button>
+          {(filters.size > 0 || sort) && (
+            <button className="outline-button" type="button" onClick={resetFilters}><FilterX size={14} /> Сбросить фильтры и сортировку</button>
+          )}
         </div>
         {data.state === "loading" && (
           <div className="planning-table-state" role="status"><LoaderCircle className="template-spinner" size={16} /> Загружаем таблицу из Р7…</div>
@@ -91,9 +115,26 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
           <>
             <div className="planning-table-scroll" role="region" aria-label="Работы на выбранном листе" tabIndex={0}>
               <table className="r7-works-table">
-                <thead><tr>{sheet.columns.map((column, index) => <th key={index} scope="col">{column}</th>)}</tr></thead>
+                <thead><tr>{sheet.columns.map((column, index) => {
+                  const direction = sort?.column === index ? sort.direction : undefined;
+                  const SortIcon = direction === "asc" ? ArrowUp : ArrowDown;
+                  return (
+                    <th key={index} scope="col" aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : undefined}>
+                      <button
+                        className={filters.has(index) ? "r7-filter-trigger r7-filter-trigger-active" : "r7-filter-trigger"}
+                        type="button" aria-haspopup="dialog" aria-expanded={openColumn === index}
+                        aria-label={`Фильтр столбца «${column}»${filters.has(index) ? ", активен" : ""}`}
+                        onClick={() => setOpenColumn(index)}
+                      >
+                        <span>{column}</span>
+                        {direction && <SortIcon size={13} aria-hidden="true" />}
+                        <Filter size={14} aria-hidden="true" />
+                      </button>
+                    </th>
+                  );
+                })}</tr></thead>
                 <tbody>
-                  {sheet.rows.slice(page * pageSize, (page + 1) * pageSize).map((row) => (
+                  {visibleRows.slice(page * pageSize, (page + 1) * pageSize).map((row) => (
                     <tr key={row.number}>
                       {sheet.columns.map((_, index) => <td key={index}>{row.cells[index] ?? ""}</td>)}
                     </tr>
@@ -101,8 +142,12 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
                 </tbody>
               </table>
             </div>
-            <div className="planning-table-footer r7-works-pagination">
-              <span>Строки {page * pageSize + 1}–{Math.min((page + 1) * pageSize, sheet.rows.length)} из {sheet.rows.length}</span>
+            {!visibleRows.length && <div className="planning-table-state">Нет работ по выбранным фильтрам.</div>}
+            <div className="planning-table-footer r7-works-pagination" aria-live="polite">
+              <span>
+                {visibleRows.length ? `Строки ${page * pageSize + 1}–${Math.min((page + 1) * pageSize, visibleRows.length)} из ${visibleRows.length}` : "Найдено 0 строк"}
+                {filters.size > 0 && ` · Всего на листе: ${sheet.rows.length}`}
+              </span>
               {pageCount > 1 && (
                 <div>
                   <button type="button" aria-label="Предыдущая страница" disabled={page === 0} onClick={() => setPage((current) => current - 1)}><ChevronLeft size={15} /></button>
@@ -114,6 +159,31 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
           </>
         )}
       </div>
+      {sheet && openColumn !== null && (
+        <R7ColumnFilter
+          key={openColumn}
+          title={sheet.columns[openColumn]}
+          values={columnValues}
+          inferredKind={inferKind(columnValues)}
+          current={filters.get(openColumn)}
+          onApply={(filter) => {
+            setFilters((previous) => {
+              const next = new Map(previous);
+              if (filter) next.set(openColumn, filter);
+              else next.delete(openColumn);
+              return next;
+            });
+            setPage(0);
+            setOpenColumn(null);
+          }}
+          onSort={(direction) => {
+            setSort({ column: openColumn, direction });
+            setPage(0);
+            setOpenColumn(null);
+          }}
+          onClose={() => setOpenColumn(null)}
+        />
+      )}
     </section>
   );
 }
