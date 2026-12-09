@@ -801,6 +801,14 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .planning-filter-reset { display: inline-flex; height: 35px; flex: 0 0 auto; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 1px solid #e3e7ef; border-radius: 6px; color: #707b8f; background: #fff; font-size: 8px; cursor: pointer; }
 .planning-table-panel { overflow: hidden; }
 .planning-table-scroll { overflow: auto; max-height: min(66vh, 720px); }
+.r7-works-page .section-hero > .text-button { margin-left: auto; flex-shrink: 0; }
+.r7-works-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 12px; }
+.r7-works-toolbar .field-label { min-width: min(220px, 100%); }
+.r7-works-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.r7-works-table th, .r7-works-table td { min-width: 90px; padding: 9px 12px; border-bottom: 1px solid #eef0f4; color: #465369; font-size: 12px; text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+.r7-works-table th { position: sticky; top: 0; background: #f8f9fc; }
+.r7-works-pagination { flex-wrap: wrap; padding: 8px 12px; font-size: 11px; }
+.r7-works-status { padding: 12px; }
 .planning-table { width: 100%; min-width: 1990px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 .planning-table th, .planning-table td { overflow: hidden; padding: 9px 10px; border-bottom: 1px solid #eef0f4; color: #596579; font-size: 9px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .planning-table th { position: sticky; z-index: 1; top: 0; color: #7f899b; background: #f8f9fc; font-size: 8px; font-weight: 650; }

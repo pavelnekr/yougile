@@ -17,6 +17,7 @@ import { PrismaClient as DapsPrismaClient } from "@prisma/client";
 import { config } from "../../config.js";
 import { defaultNetboxBypassRoles, netboxSettingKey, normalizeNetboxBypassRoles } from "../daps/netbox.js";
 import { z } from "zod";
+import { r7TokenSettingKey } from "../r7/service.js";
 import {
   avrColumnsSettingKey,
   checkColumnInYougile,
@@ -27,7 +28,6 @@ import {
   setPlanColumn
 } from "./service.js";
 
-const r7TokenSettingKey = "portal-config:r7-token";
 const r7TokenSchema = z.object({ token: z.string().trim().min(1).max(4000) }).strict();
 
 /**
