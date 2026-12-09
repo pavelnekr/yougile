@@ -4,6 +4,7 @@ import { config } from "../../config.js";
 export const r7TokenSettingKey = "portal-config:r7-token";
 const r7Origin = "https://r7.dcoa.ru";
 const worksLinkEndpoint = new URL("/api/2.0/files/file/29/presigneduri", r7Origin);
+const worksHeaderRow = 2;
 
 export class R7DownloadError extends Error {
   constructor(public readonly status: number) {
@@ -58,8 +59,10 @@ export async function loadR7Works(token: string) {
   const workbook = await readWorkbook(download);
   return workbook.worksheets.map((sheet) => {
     const rows: { number: number; cells: string[] }[] = [];
+    let header: string[] = [];
     let columnCount = 0;
     sheet.eachRow((row) => {
+      if (row.number < worksHeaderRow) return;
       const cells: string[] = [];
       row.eachCell((cell, column) => {
         if (cell.type === ExcelJS.ValueType.Merge || !cell.text.trim()) return;
@@ -67,10 +70,13 @@ export async function loadR7Works(token: string) {
       });
       if (!cells.length) return;
       columnCount = Math.max(columnCount, cells.length);
-      rows.push({ number: row.number, cells: Array.from(cells, (cell) => cell ?? "") });
+      if (row.number === worksHeaderRow) {
+        header = cells;
+      } else {
+        rows.push({ number: row.number, cells: Array.from(cells, (cell) => cell ?? "") });
+      }
     });
-    const header = rows.shift();
-    const columns = Array.from({ length: columnCount }, (_, index) => header?.cells[index]?.trim() || `Столбец ${index + 1}`);
+    const columns = Array.from({ length: columnCount }, (_, index) => header[index]?.trim() || `Столбец ${index + 1}`);
     return { name: sheet.name, columns, rows };
   });
 }

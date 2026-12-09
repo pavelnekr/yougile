@@ -809,6 +809,22 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .r7-works-table th { position: sticky; top: 0; background: #f8f9fc; }
 .r7-works-pagination { flex-wrap: wrap; padding: 8px 12px; font-size: 11px; }
 .r7-works-status { padding: 12px; }
+.r7-filter-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 30px; padding: 3px 5px; border: 0; border-radius: 5px; color: inherit; background: none; font: inherit; text-align: left; cursor: pointer; }
+.r7-filter-trigger svg { flex-shrink: 0; }
+.r7-filter-trigger:is(:hover, :focus-visible, .r7-filter-trigger-active) { color: #244e9b; background: #e8effb; }
+.r7-filter-dialog { width: min(420px, calc(100% - 28px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid #dce5ef; border-radius: 12px; color: #24354b; background: #fff; }
+.r7-filter-dialog::backdrop { background: #13243d66; }
+.r7-filter-form { display: grid; gap: 12px; padding: 16px; }
+.r7-filter-heading, .r7-filter-actions { display: flex; align-items: center; gap: 8px; }
+.r7-filter-heading { justify-content: space-between; }
+.r7-filter-heading h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.r7-filter-actions { flex-wrap: wrap; }
+.r7-filter-form .field-label { font-size: 12px; min-width: 0; }
+.r7-filter-form .field-label :is(input, select) { font-size: 14px; }
+.r7-filter-values { max-height: min(210px, 30dvh); overflow: auto; border: 1px solid #e5e9f0; border-radius: 7px; }
+.r7-filter-option { display: flex; align-items: flex-start; gap: 8px; min-height: 28px; padding: 5px 8px; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.r7-filter-option input { flex-shrink: 0; margin: 0; accent-color: #4568cc; }
+.r7-filter-rule { display: grid; gap: 8px; }
 .planning-table { width: 100%; min-width: 1990px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 .planning-table th, .planning-table td { overflow: hidden; padding: 9px 10px; border-bottom: 1px solid #eef0f4; color: #596579; font-size: 9px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .planning-table th { position: sticky; z-index: 1; top: 0; color: #7f899b; background: #f8f9fc; font-size: 8px; font-weight: 650; }
