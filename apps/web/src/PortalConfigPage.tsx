@@ -1,12 +1,32 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Eye, EyeOff, Info, LoaderCircle, Plus, Save, SlidersHorizontal, Trash2, XCircle } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ChartNoAxesCombined, CheckCircle2, ChevronRight, Columns3, Database, FileSpreadsheet, Filter, Mail, Network, Timer, Eye, EyeOff, Info, LoaderCircle, Plus, Save, SlidersHorizontal, Trash2, XCircle } from "lucide-react";
 import { apiFetch } from "./apiClient";
+import { R7ConfigPanel } from "./R7ConfigPanel";
 import { columnForms, countRu, recipientForms } from "./plural";
 import { PORTAL_VERSION } from "./version";
 
 type PortalColumn = { id: string; name: string };
 type LoadState = "loading" | "ready" | "error";
-type TabKey = "filter" | "avr" | "mail" | "workcheck" | "daps" | "netbox" | "ltp";
+type TabKey = "filter" | "avr" | "mail" | "workcheck" | "daps" | "netbox" | "ltp" | "r7";
+
+const configGroups = [
+  { label: "YouGile", items: [
+    { id: "filter", label: "Фильтрация", icon: Filter },
+    { id: "avr", label: "Столбцы АВР", icon: Columns3 },
+    { id: "workcheck", label: "Проверка работ", icon: Timer }
+  ] },
+  { label: "Оповещения", items: [
+    { id: "mail", label: "Почта и SMTP", icon: Mail }
+  ] },
+  { label: "Интеграции", items: [
+    { id: "daps", label: "База данных DAPS", icon: Database },
+    { id: "netbox", label: "NetBox", icon: Network },
+    { id: "ltp", label: "Metabase", icon: ChartNoAxesCombined },
+    { id: "r7", label: "Р7", icon: FileSpreadsheet }
+  ] }
+] as const;
+
+const configTabs: TabKey[] = configGroups.flatMap(({ items }) => items.map(({ id }) => id));
 
 // Состояние проверки ID столбца в YouGile. «none» — проверка ещё не запускалась
 // (пустой ID), «invalid» — фронтовая проверка формата, остальное — ответ API.
@@ -472,6 +492,22 @@ export default function PortalConfigPage({
     setLtpNotice("");
   };
 
+  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, id: TabKey) {
+    const index = configTabs.indexOf(id);
+    const last = configTabs.length - 1;
+    const targets: Record<string, number> = {
+      ArrowDown: (index + 1) % configTabs.length,
+      ArrowUp: (index + last) % configTabs.length,
+      Home: 0,
+      End: last
+    };
+    const next = configTabs[targets[event.key]];
+    if (!next) return;
+    event.preventDefault();
+    switchTab(next);
+    document.getElementById("portal-config-tab-" + next)?.focus();
+  }
+
   const saveNetbox = async () => {
     if (netboxSaving || !netboxChanged) return;
     setNetboxSaving(true);
@@ -822,14 +858,13 @@ export default function PortalConfigPage({
 
   return (
     <section className="section-view portal-config-page">
-      <div className="eyebrow"><span className="eyebrow-line" /> ТОЛЬКО ДЛЯ АДМИНИСТРАТОРА</div>
-      <div className="section-hero">
-        <span className="section-hero-icon"><SlidersHorizontal size={22} /></span>
+      <header className="section-hero portal-config-hero">
+        <span className="section-hero-icon" aria-hidden="true"><SlidersHorizontal size={24} /></span>
         <div>
           <h1>Конфигурация портала</h1>
-          <p>Столбцы YouGile («Фильтрация» и АВР), период «Проверки работ» и параметры SMTP. Изменения вступают в силу после сохранения.</p>
+          <p>Настройки YouGile, почты и внешних интеграций</p>
         </div>
-      </div>
+      </header>
 
       {loadState === "loading" ? (
         <div className="panel portal-config-panel">
@@ -843,106 +878,49 @@ export default function PortalConfigPage({
           </div>
         </div>
       ) : (
-        <div className="panel portal-config-panel">
-          <div className="portal-config-tabs" aria-label="Разделы конфигурации">
-            <div className="portal-config-tab-group" role="tablist" aria-label="YouGile">
-              <span className="portal-config-tab-group-label" role="presentation">YouGile</span>
-            <button
-              id="portal-config-tab-filter"
-              type="button"
-              role="tab"
-              aria-selected={tab === "filter"}
-              aria-controls="portal-config-panel-filter"
-              className={`portal-config-tab ${tab === "filter" ? "portal-config-tab-active" : ""}`}
-              onClick={() => switchTab("filter")}
-            >
-              Фильтрация
-            </button>
-            <button
-              id="portal-config-tab-avr"
-              type="button"
-              role="tab"
-              aria-selected={tab === "avr"}
-              aria-controls="portal-config-panel-avr"
-              className={`portal-config-tab ${tab === "avr" ? "portal-config-tab-active" : ""}`}
-              onClick={() => switchTab("avr")}
-            >
-              АВР <span className="portal-config-tab-count">{avr.length}</span>
-            </button>
-            <button
-              id="portal-config-tab-workcheck"
-              type="button"
-              role="tab"
-              aria-selected={tab === "workcheck"}
-              aria-controls="portal-config-panel-workcheck"
-              className={`portal-config-tab ${tab === "workcheck" ? "portal-config-tab-active" : ""}`}
-              onClick={() => switchTab("workcheck")}
-            >
-              Проверка работ
-            </button>
-            </div>
-            <div className="portal-config-tab-group" role="tablist" aria-label="Согласование/Оповещение">
-              <span className="portal-config-tab-group-label" role="presentation">Согласование/Оповещение</span>
-              <button
-                id="portal-config-tab-mail"
-                type="button"
-                role="tab"
-                aria-selected={tab === "mail"}
-                aria-controls="portal-config-panel-mail"
-                className={`portal-config-tab ${tab === "mail" ? "portal-config-tab-active" : ""}`}
-                onClick={() => switchTab("mail")}
-              >
-                SMTP
-              </button>
-            </div>
-            <div className="portal-config-tab-group" role="tablist" aria-label="DAPS">
-              <span className="portal-config-tab-group-label" role="presentation">DAPS</span>
-              <button
-                id="portal-config-tab-daps"
-                type="button"
-                role="tab"
-                aria-selected={tab === "daps"}
-                aria-controls="portal-config-panel-daps"
-                className={`portal-config-tab ${tab === "daps" ? "portal-config-tab-active" : ""}`}
-                onClick={() => switchTab("daps")}
-              >
-                PostgreSQL
-              </button>
-            </div>
-            <div className="portal-config-tab-group" role="tablist" aria-label="NetBox">
-              <span className="portal-config-tab-group-label" role="presentation">NetBox</span>
-              <button
-                id="portal-config-tab-netbox"
-                type="button"
-                role="tab"
-                aria-selected={tab === "netbox"}
-                aria-controls="portal-config-panel-netbox"
-                className={`portal-config-tab ${tab === "netbox" ? "portal-config-tab-active" : ""}`}
-                onClick={() => switchTab("netbox")}
-              >
-                NetBox
-              </button>
-            </div>
-            <div className="portal-config-tab-group" role="tablist" aria-label="1ЛТП">
-              <span className="portal-config-tab-group-label" role="presentation">1ЛТП</span>
-              <button
-                id="portal-config-tab-ltp"
-                type="button"
-                role="tab"
-                aria-selected={tab === "ltp"}
-                aria-controls="portal-config-panel-ltp"
-                className={`portal-config-tab ${tab === "ltp" ? "portal-config-tab-active" : ""}`}
-                onClick={() => switchTab("ltp")}
-              >
-                Metabase
-              </button>
-            </div>
+        <div className="portal-config-layout">
+          <div className="portal-config-tabs" role="tablist" aria-label="Разделы конфигурации" aria-orientation="vertical">
+            {configGroups.map(({ label, items }) => (
+              <div className="portal-config-tab-group" role="presentation" key={label}>
+                <div className="portal-config-tab-group-label" aria-hidden="true">{label}</div>
+                {items.map(({ id, label: title, icon: Icon }) => (
+                  <button
+                    key={id}
+                    id={"portal-config-tab-" + id}
+                    type="button"
+                    role="tab"
+                    tabIndex={tab === id ? 0 : -1}
+                    aria-selected={tab === id}
+                    aria-controls={"portal-config-panel-" + id}
+                    className={tab === id ? "portal-config-tab portal-config-tab-active" : "portal-config-tab"}
+                    onClick={() => switchTab(id)}
+                    onKeyDown={(event) => onTabKeyDown(event, id)}
+                  >
+                    <Icon size={17} aria-hidden="true" />
+                    <span>{title}</span>
+                    {tab === id && <ChevronRight className="portal-config-tab-arrow" size={16} aria-hidden="true" />}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+
+          <div
+            className="portal-config-section"
+            id="portal-config-panel-r7"
+            role="tabpanel"
+            tabIndex={0}
+            aria-labelledby="portal-config-tab-r7"
+            hidden={tab !== "r7"}
+          >
+            {tab === "r7" && <R7ConfigPanel />}
           </div>
 
           <div
             className="portal-config-section"
             id="portal-config-panel-filter"
             role="tabpanel"
+            tabIndex={0}
             aria-labelledby="portal-config-tab-filter"
             hidden={tab !== "filter"}
           >
@@ -1030,6 +1008,7 @@ export default function PortalConfigPage({
             className="portal-config-section"
             id="portal-config-panel-avr"
             role="tabpanel"
+            tabIndex={0}
             aria-labelledby="portal-config-tab-avr"
             hidden={tab !== "avr"}
           >
@@ -1153,6 +1132,7 @@ export default function PortalConfigPage({
             className="portal-config-section"
             id="portal-config-panel-mail"
             role="tabpanel"
+            tabIndex={0}
             aria-labelledby="portal-config-tab-mail"
             hidden={tab !== "mail"}
           >
@@ -1361,6 +1341,7 @@ export default function PortalConfigPage({
             className="portal-config-section"
             id="portal-config-panel-workcheck"
             role="tabpanel"
+            tabIndex={0}
             aria-labelledby="portal-config-tab-workcheck"
             hidden={tab !== "workcheck"}
           >
@@ -1430,6 +1411,7 @@ export default function PortalConfigPage({
             className="portal-config-section"
             id="portal-config-panel-daps"
             role="tabpanel"
+            tabIndex={0}
             aria-labelledby="portal-config-tab-daps"
             hidden={tab !== "daps"}
           >
@@ -1499,6 +1481,7 @@ export default function PortalConfigPage({
             className="portal-config-section"
             id="portal-config-panel-netbox"
             role="tabpanel"
+            tabIndex={0}
             aria-labelledby="portal-config-tab-netbox"
             hidden={tab !== "netbox"}
           >
@@ -1568,6 +1551,7 @@ export default function PortalConfigPage({
             className="portal-config-section"
             id="portal-config-panel-ltp"
             role="tabpanel"
+            tabIndex={0}
             aria-labelledby="portal-config-tab-ltp"
             hidden={tab !== "ltp"}
           >
