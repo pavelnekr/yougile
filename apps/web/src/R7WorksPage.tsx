@@ -17,6 +17,22 @@ type LoadState =
 
 const pageSize = 100;
 
+const hiddenColumns = new Set([
+  "пм",
+  "результат работ",
+  "статус актуализирован (заполняет pmo)",
+  "статус пнр",
+  "значение для условного форматирования",
+  "площадка в списке обновления на по тспу 2.0",
+  "объем работ по заявке смр",
+  "номер этапа (0 - если нужна поддержка рдп)"
+]);
+
+function normalizeColumnName(name: string) {
+  return name.normalize("NFKC").toLocaleLowerCase("ru").replace(/ё/g, "е")
+    .replace(/\s*[‐‑–—−-]\s*/g, " - ").replace(/\s+/g, " ").trim();
+}
+
 export default function R7WorksPage({ onBack }: { onBack: () => void }) {
   const [data, setData] = useState<LoadState>({ state: "loading" });
   const [revision, setRevision] = useState(0);
@@ -53,6 +69,9 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
 
   const sheets = data.state === "ready" ? data.sheets : [];
   const sheet = sheets[sheetIndex];
+  const visibleColumns = useMemo(() => sheet?.columns
+    .map((label, index) => ({ label, index }))
+    .filter(({ label }) => !hiddenColumns.has(normalizeColumnName(label))) ?? [], [sheet]);
   const visibleRows = useMemo(() => {
     if (!sheet) return [];
     const rows = filterRows(sheet.rows, filters);
@@ -111,11 +130,14 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
         {data.state === "ready" && (!sheet || sheet.rows.length === 0) && (
           <div className="planning-table-state">Нет строк с работами.</div>
         )}
-        {sheet && sheet.rows.length > 0 && (
+        {sheet && sheet.rows.length > 0 && visibleColumns.length === 0 && (
+          <div className="planning-table-state">На листе нет столбцов для отображения.</div>
+        )}
+        {sheet && sheet.rows.length > 0 && visibleColumns.length > 0 && (
           <>
             <div className="planning-table-scroll" role="region" aria-label="Работы на выбранном листе" tabIndex={0}>
               <table className="r7-works-table">
-                <thead><tr>{sheet.columns.map((column, index) => {
+                <thead><tr>{visibleColumns.map(({ label: column, index }) => {
                   const direction = sort?.column === index ? sort.direction : undefined;
                   const SortIcon = direction === "asc" ? ArrowUp : ArrowDown;
                   return (
@@ -136,7 +158,7 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
                 <tbody>
                   {visibleRows.slice(page * pageSize, (page + 1) * pageSize).map((row) => (
                     <tr key={row.number}>
-                      {sheet.columns.map((_, index) => <td key={index}>{row.cells[index] ?? ""}</td>)}
+                      {visibleColumns.map(({ index }) => <td key={index}>{row.cells[index] ?? ""}</td>)}
                     </tr>
                   ))}
                 </tbody>
