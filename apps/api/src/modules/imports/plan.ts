@@ -5,7 +5,7 @@ import { getPlanSitesSnapshot, indexPlanTasksBySite } from "../sites/snapshot.js
 import { getAssignmentUsers } from "../users/service.js";
 import type { ParsedPlan } from "./xlsx.js";
 
-export const maxStoredImports = 5;
+export const maxStoredImports = 10;
 const importRetentionLockId = 847201563;
 
 export function hasUncheckedImportSites(metadata: ImportBatch["metadata"]) {

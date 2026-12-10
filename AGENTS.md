@@ -187,7 +187,7 @@ PortalLog (журнал действий, админ-раздел «Логиро
 Ключевые связи и их смысл:
 
 - **`ImportBatch`** — одна загрузка XLSX. Хранит `checksum` (SHA-256), имя файла и статус
-  `PREVIEW → ASSIGNING → COMPLETE`. Система хранит **только 5 последних загрузок**,
+  `PREVIEW → ASSIGNING → COMPLETE`. Система хранит **только 10 последних загрузок**,
   старые удаляются, а их строки каскадно. Очистка защищена advisory-блокировкой Postgres
   (`pg_advisory_xact_lock`), чтобы два параллельных запроса не сработали одновременно.
 - **`ImportRow`** — строка XLSX. `rowNumber` уникален в пределах батча.
@@ -258,7 +258,7 @@ POST /api/imports/preview              загрузка файла
   → getPlannedSites() + getAssignmentUsers()   сверка с YouGile
   → ImportRow.status по каждой строке
   → ImportBatch в статусе PREVIEW
-  → лишние батчи сверх 5 удаляются
+  → лишние батчи сверх 10 удаляются
 
 POST /api/imports/:id/assignment-preview
   → повторная проверка, что инженер и площадка ещё актуальны в YouGile
