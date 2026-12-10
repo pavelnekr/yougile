@@ -158,9 +158,9 @@ const workspaceBySection: Partial<Record<Section, string>> = {
   "Снять инженеров": "WORK_MANAGEMENT",
   "Написать комментарий": "WORK_MANAGEMENT",
   "Проверить работы": "WORK_MANAGEMENT",
+  "Таблица работ (Р7)": "WORK_MANAGEMENT",
   "Аудит": "WORK_MANAGEMENT",
   "История": "WORK_MANAGEMENT",
-  "Таблица работ (Р7)": "WORK_MANAGEMENT",
   "Настройки": "WORK_MANAGEMENT",
   "Согласование/Оповещение": "COORDINATION",
   "Согласование АВР": "COORDINATION",
@@ -247,6 +247,15 @@ function App() {
   // null = проверяем, false = гость, true = вход выполнен.
   const [sessionChecked, setSessionChecked] = useState(false);
   const [section, navigate] = useSectionUrl();
+  const [auditScenario, setAuditScenario] = useState<{
+    section: "Массовое назначение инженеров" | "Снять инженеров";
+    importId: string;
+  } | null>(null);
+  const scenarioImportId = auditScenario?.section === section ? auditScenario.importId : undefined;
+
+  useEffect(() => {
+    setAuditScenario((current) => current?.section === section ? current : null);
+  }, [section]);
   const [health, setHealth] = useState<Health>("loading");
   const yougileConnected = sessionUser?.yougileTokenConfigured ?? false;
   const [sites, setSites] = useState<PlannedSite[]>([]);
@@ -432,6 +441,7 @@ function App() {
   }, [avrRefreshKey]);
 
   const chooseSection = (label: Section) => {
+    setAuditScenario(null);
     navigate(label);
     setMobileNavOpen(false);
   };
@@ -468,9 +478,9 @@ function App() {
     "Снять инженеров": "Управление работами в YouGile",
     "Написать комментарий": "Управление работами в YouGile",
     "Проверить работы": "Управление работами в YouGile",
+    "Таблица работ (Р7)": "Управление работами в YouGile",
     "Ежедневный отчет по KPI": "DAPS",
     "Netbox": "DAPS",
-    "Таблица работ (Р7)": "Управление работами в YouGile",
     "Генератор Площадок": "DAPS",
     "Журнал блокировок 1ЛТП": "1ЛТП",
     "Справочник ресурсов 1ЛТП": "1ЛТП",
@@ -664,11 +674,11 @@ function App() {
           ) : activeSection === "Площадки АВР" ? (
             <AvrSitesPage avrSites={avrSites} loadState={avrLoadState} error={avrError} paused={avrPaused} />
           ) : activeSection === "Массовое назначение инженеров" ? (
-            <XlsxAssignmentPage onComplete={refreshSites} />
+            <XlsxAssignmentPage key={scenarioImportId ?? "assign"} initialImportId={scenarioImportId} onComplete={refreshSites} />
           ) : activeSection === "Точечное назначение инженера" ? (
             <AssignmentPage sites={sites} loadState={siteLoadState} avrSites={avrSites} avrLoadState={avrLoadState} onComplete={refreshSites} pointMode />
           ) : activeSection === "Снять инженеров" ? (
-            <XlsxRemovalPage onComplete={refreshSites} />
+            <XlsxRemovalPage key={scenarioImportId ?? "remove"} initialImportId={scenarioImportId} onComplete={refreshSites} />
           ) : activeSection === "Написать комментарий" ? (
             <CommentPage
               sites={sites}
@@ -680,14 +690,23 @@ function App() {
             />
           ) : activeSection === "Проверить работы" ? (
             <XlsxWorkCheckPage />
+          ) : activeSection === "Таблица работ (Р7)" ? (
+            <R7WorksPage
+              onBack={() => chooseSection("Управление работами в YouGile")}
+              onOpenAudit={() => chooseSection("Аудит")}
+              onOpenScenario={(scenario, importId) => {
+                const destination = scenario === "assign" ? "Массовое назначение инженеров" : "Снять инженеров";
+                chooseSection(destination);
+                setAuditScenario({ section: destination, importId });
+              }}
+              canSave={sessionUser.role !== "VIEWER"}
+            />
           ) : activeSection === "Настройки" ? (
             <CommentTemplatesPage />
           ) : activeSection === "Аудит" ? (
             <ImportAuditPage />
           ) : activeSection === "История" ? (
             <HistoryPage />
-          ) : activeSection === "Таблица работ (Р7)" ? (
-            <R7WorksPage onBack={() => chooseSection("Управление работами в YouGile")} />
           ) : activeSection === "Учётные записи" ? (
             // activeSection уже проверен на роль выше, поэтому сюда попадает только ADMIN.
             <AdminUsersPage
@@ -1587,6 +1606,12 @@ function Overview({
       </section>
 
       <section className="actions-grid overview-tools-grid" aria-label="Инструменты управления работами">
+        <button className="action-card" type="button" onClick={() => onNavigate("Таблица работ (Р7)")}>
+          <div className="action-card-top"><span className="action-icon green"><FileSpreadsheet size={19} /></span></div>
+          <h3>Таблица работ (Р7)</h3>
+          <p>Просматривайте рабочую таблицу в Р7-Офис.</p>
+          <span className="action-link">Открыть таблицу <ArrowRight size={15} /></span>
+        </button>
         <button className="action-card" onClick={() => onNavigate("Аудит")}>
           <div className="action-card-top"><span className="action-icon violet"><ClipboardCheck size={19} /></span></div>
           <h3>Аудит</h3>
@@ -1598,12 +1623,6 @@ function Overview({
           <h3>История</h3>
           <p>Смотрите завершённые операции и статистику назначений.</p>
           <span className="action-link">Открыть историю <ArrowRight size={15} /></span>
-        </button>
-        <button className="action-card" type="button" onClick={() => onNavigate("Таблица работ (Р7)")}>
-          <div className="action-card-top"><span className="action-icon green"><FileSpreadsheet size={19} /></span></div>
-          <h3>Таблица работ (Р7)</h3>
-          <p>Просматривайте рабочую таблицу в Р7-Офис.</p>
-          <span className="action-link">Открыть таблицу <ArrowRight size={15} /></span>
         </button>
         <button className="action-card" onClick={() => onNavigate("Настройки")}>
           <div className="action-card-top"><span className="action-icon orange"><Settings2 size={19} /></span></div>

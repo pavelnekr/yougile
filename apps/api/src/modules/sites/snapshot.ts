@@ -191,6 +191,14 @@ function refreshIsAllowed(): boolean {
   return Date.now() - lastRefreshFailedAt >= refreshFailureCooldownMs;
 }
 
+export function indexPlanTasksBySite(sites: PlannedSite[]) {
+  const index = new Map<string, PlannedSite>();
+  for (const site of sites) {
+    if (!index.has(site.siteNumber)) index.set(site.siteNumber, site);
+  }
+  return index;
+}
+
 export async function getPlanSitesSnapshot(
   prisma: PrismaClient,
   options: { requireCurrentConfig?: boolean } = {}

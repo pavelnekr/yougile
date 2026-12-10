@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ArrowLeft, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, FileSpreadsheet, Filter, FilterX, LoaderCircle, RefreshCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, FileSpreadsheet, Filter, FilterX, LoaderCircle, RefreshCw, Save } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import { R7ColumnFilter } from "./R7ColumnFilter";
 import { distinctValues, filterRows, inferKind, sortRows, type ColumnFilter, type TableSort, type WorkRow } from "./r7TableFilters";
@@ -18,6 +18,7 @@ type LoadState =
 const pageSize = 500;
 const minColumnWidth = 88;
 const maxColumnWidth = 1200;
+const maxAuditNameLength = 255;
 
 const hiddenColumns = new Set([
   "пм",
@@ -42,7 +43,12 @@ function normalizeColumnName(name: string) {
     .replace(/\s*[‐‑–—−-]\s*/g, " - ").replace(/\s+/g, " ").trim();
 }
 
-export default function R7WorksPage({ onBack }: { onBack: () => void }) {
+export default function R7WorksPage({ onBack, onOpenAudit, onOpenScenario, canSave }: {
+  onBack: () => void;
+  onOpenAudit: () => void;
+  onOpenScenario: (scenario: "assign" | "remove", importId: string) => void;
+  canSave: boolean;
+}) {
   const [data, setData] = useState<LoadState>({ state: "loading" });
   const [revision, setRevision] = useState(0);
   const [sheetIndex, setSheetIndex] = useState(0);
@@ -51,6 +57,11 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
   const [sort, setSort] = useState<TableSort | null>(null);
   const [openColumn, setOpenColumn] = useState<number | null>(null);
   const [selectedRowNumbers, setSelectedRowNumbers] = useState(() => new Set<number>());
+  const [saving, setSaving] = useState(false);
+  const [auditName, setAuditName] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [saved, setSaved] = useState<{ importId: string; fileName: string; rowCount: number } | null>(null);
+  const saveDialogRef = useRef<HTMLDialogElement>(null);
   const [columnWidths, setColumnWidths] = useState(() => new Map<string, number[]>());
   const tableRef = useRef<HTMLTableElement>(null);
   const drag = useRef<{ pointerId: number; startX: number; widths: number[] } | null>(null);
@@ -103,6 +114,8 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
   const pageSelected = pageRows.length > 0 && selectedOnPage === pageRows.length;
 
   const updateSelection = useCallback((rows: WorkRow[], checked: boolean) => {
+    setSaveError("");
+    setSaved(null);
     setSelectedRowNumbers((previous) => {
       const next = new Set(previous);
       for (const { number } of rows) {
@@ -124,6 +137,7 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
                 type="checkbox"
                 aria-label={`Выбрать строку ${row.number} из XLSX`}
                 checked={selected}
+                disabled={saving}
                 onChange={(event) => updateSelection([row], event.target.checked)}
               />
             </td>
@@ -132,7 +146,52 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
         );
       })}
     </tbody>
-  ), [pageRows, selectedRowNumbers, updateSelection, visibleColumns]);
+  ), [pageRows, saving, selectedRowNumbers, updateSelection, visibleColumns]);
+
+  function openSaveDialog() {
+    if (!sheet) return;
+    const resultColumn = sheet.columns.findIndex((label) =>
+      /^результат работ(?:\s*\([^)]*\))?$/.test(normalizeColumnName(label))
+    );
+    const firstResult = sheet.rows.find((row) =>
+      selectedRowNumbers.has(row.number) && row.cells[resultColumn]?.trim()
+    );
+    const suggestedName = firstResult?.cells[resultColumn]?.replace(/\s+/g, " ").trim() ?? "";
+    setAuditName(suggestedName.slice(0, maxAuditNameLength).trimEnd());
+    setSaveError("");
+    setSaved(null);
+    saveDialogRef.current?.showModal();
+  }
+
+  async function saveSelection() {
+    const fileName = auditName.replace(/\s*\r?\n\s*/g, " ").trim();
+    if (!sheet || !canSave || saving || !selectedRowNumbers.size || !fileName) return;
+    setSaving(true);
+    setSaveError("");
+    setSaved(null);
+    try {
+      const response = await apiFetch("/api/imports/r7", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fileName,
+          sheetName: sheet.name,
+          columns: sheet.columns,
+          rows: sheet.rows.filter(({ number }) => selectedRowNumbers.has(number))
+        })
+      });
+      const result = await response.json() as { importId?: string; fileName?: string; rowCount?: number; error?: string };
+      if (!response.ok || !result.importId || !result.fileName || result.rowCount === undefined) {
+        throw new Error(result.error ?? "Не удалось сохранить работы в аудит.");
+      }
+      setSaved({ importId: result.importId, fileName: result.fileName, rowCount: result.rowCount });
+      setSelectedRowNumbers(new Set());
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Не удалось сохранить работы в аудит.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   function measureWidths() {
     return Array.from(tableRef.current?.tHead?.rows[0]?.cells ?? [], (cell) => cell.getBoundingClientRect().width);
@@ -164,6 +223,8 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
 
   function reload() {
     resetFilters();
+    setSaveError("");
+    setSaved(null);
     setSelectedRowNumbers(new Set());
     setData({ state: "loading" });
     setRevision((current) => current + 1);
@@ -182,23 +243,39 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
           {sheets.length > 0 && (
             <label className="field-label">
               <span>Лист</span>
-              <select value={sheetIndex} onChange={(event) => {
+              <select value={sheetIndex} disabled={saving} onChange={(event) => {
                 setSheetIndex(Number(event.target.value));
                 resetFilters();
                 setSelectedRowNumbers(new Set());
+                setSaveError("");
+                setSaved(null);
               }}>
                 {sheets.map((item, index) => <option key={item.name} value={index}>{item.name}</option>)}
               </select>
             </label>
           )}
-          <button className="outline-button" type="button" disabled={data.state === "loading"} onClick={reload}>
+          <button className="outline-button" type="button" disabled={data.state === "loading" || saving} onClick={reload}>
             <RefreshCw size={14} /> {data.state === "error" ? "Повторить" : "Обновить"}
           </button>
           {(filters.size > 0 || sort) && (
             <button className="outline-button" type="button" onClick={resetFilters}><FilterX size={14} /> Сбросить фильтры и сортировку</button>
           )}
           {selectedRowNumbers.size > 0 && (
-            <button className="text-button" type="button" onClick={() => setSelectedRowNumbers(new Set())}>Снять выделение</button>
+            <button className="text-button" type="button" disabled={saving} onClick={() => {
+              setSelectedRowNumbers(new Set());
+              setSaveError("");
+            }}>Снять выделение</button>
+          )}
+          {canSave && selectedRowNumbers.size > 0 && (
+            <button className="btn-primary" type="button" aria-haspopup="dialog" disabled={saving} onClick={openSaveDialog}>
+              <Save size={15} /> Сохранить работы в Аудит
+            </button>
+          )}
+          {saved && (
+            <div className="r7-works-audit-result" role="status">
+              <span>«{saved.fileName}» сохранено. Строк: {saved.rowCount}.</span>
+              <button className="text-button" type="button" onClick={onOpenAudit}>Открыть аудит <ArrowRight size={14} /></button>
+            </div>
           )}
         </div>
         {data.state === "loading" && (
@@ -234,7 +311,7 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
                       aria-label="Выбрать все строки на текущей странице"
                       title="Выбрать все строки на текущей странице"
                       checked={pageSelected}
-                      disabled={!pageRows.length}
+                      disabled={!pageRows.length || saving}
                       onChange={(event) => updateSelection(pageRows, event.target.checked)}
                     />
                   </th>
@@ -307,6 +384,59 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
           </>
         )}
       </div>
+      <dialog ref={saveDialogRef} className="r7-audit-dialog" aria-labelledby="r7-audit-title" onCancel={(event) => {
+        if (saving) event.preventDefault();
+      }}>
+        {saved ? (
+          <div className="r7-audit-next">
+            <h2 id="r7-audit-title">Выборка сохранена</h2>
+            <p>«{saved.fileName}»</p>
+            <div className="r7-audit-scenarios">
+              <button className="outline-button" type="button" autoFocus onClick={() => onOpenScenario("assign", saved.importId)}>
+                Назначить инженеров <ArrowRight size={14} />
+              </button>
+              <button className="outline-button" type="button" onClick={() => onOpenScenario("remove", saved.importId)}>
+                Снять инженеров <ArrowRight size={14} />
+              </button>
+            </div>
+            <div className="modal-actions r7-audit-footer">
+              <button className="text-button" type="button" onClick={() => saveDialogRef.current?.close()}>Готово</button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            void saveSelection();
+          }}>
+            <h2 id="r7-audit-title">Сохранить в аудит</h2>
+            <label className="field-label">
+              <span>Название выборки</span>
+              <textarea
+                required
+                rows={2}
+                maxLength={maxAuditNameLength}
+                value={auditName}
+                disabled={saving}
+                placeholder="Например, Ночные работы · 10 декабря"
+                onChange={(event) => { setAuditName(event.target.value); setSaveError(""); }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }}
+              />
+            </label>
+            {saveError && <div className="assignment-error" role="alert">{saveError}</div>}
+            <div className="modal-actions r7-audit-footer">
+              <button className="outline-button" type="button" disabled={saving} onClick={() => saveDialogRef.current?.close()}>Отмена</button>
+              <button className="btn-primary" type="submit" disabled={saving || !auditName.trim()}>
+                {saving && <LoaderCircle size={13} className="template-spinner" />}
+                {saving ? "Сохраняем…" : "Сохранить"}
+              </button>
+            </div>
+          </form>
+        )}
+      </dialog>
       {sheet && openColumn !== null && (
         <R7ColumnFilter
           key={openColumn}

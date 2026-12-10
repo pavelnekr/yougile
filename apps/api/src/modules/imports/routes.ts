@@ -25,9 +25,11 @@ import {
   tooManySitesError
 } from "../assignments/service.js";
 import { importRemovalSchema, prepareImportRemoval } from "../assignments/removal.js";
-import { getPlanSitesSnapshot } from "../sites/snapshot.js";
+import { getPlanSitesSnapshot, indexPlanTasksBySite } from "../sites/snapshot.js";
 import { renderCommentTemplate, getRawField } from "./comment-template.js";
 import { parsePlanWorkbook } from "./xlsx.js";
+import { describePlanImport, hasUncheckedImportSites, maxStoredImports, savePlanImport } from "./plan.js";
+import { parseR7Selection, r7SelectionSchema } from "./r7-plan.js";
 import {
   defaultWorkCheckWindowHours,
   loadWorkCheckWindowHours,
@@ -36,8 +38,6 @@ import {
   saveWorkCheckWindowHours
 } from "./settings.js";
 
-const maxStoredImports = 5;
-const importRetentionLockId = 847201563;
 // Пауза перед повтором чтения чата и общее число попыток в «Проверке работ».
 // YouGile редко, но отвечает HTTP 429 на чтение чата: одна площадка тогда
 // падает без видимой причины. Один повтор через 5 секунд сглаживает разовые
@@ -150,10 +150,10 @@ function describeImportRowProblems(row: {
   engineerUserId: string | null;
   yougileTaskId?: string | null;
   status: ImportRowStatus;
-}) {
+}, sitesUnchecked: boolean) {
   const problems: string[] = [];
   if (!row.siteId) problems.push("В строке не указан номер площадки.");
-  else if (!row.yougileTaskId) problems.push("Площадка не найдена в активном плане YouGile.");
+  else if (!sitesUnchecked && !row.yougileTaskId) problems.push("Площадка не найдена в активном плане YouGile.");
   if (row.status === ImportRowStatus.DUPLICATE_SITE) problems.push("Площадка указана в XLSX больше одного раза.");
   if (!row.engineerName) problems.push("В строке не указан инженер.");
   else if (!row.engineerUserId) problems.push("Инженер с таким именем не найден в YouGile или совпадение неоднозначно.");
@@ -283,6 +283,52 @@ export async function registerImportRoutes(
     }
   });
 
+  app.get<{ Params: { id: string } }>("/api/imports/:id/plan", { preHandler: readAccess }, async (request, reply) => {
+    const batch = await prisma.importBatch.findUnique({
+      where: { id: request.params.id },
+      include: { rows: { orderBy: { rowNumber: "asc" } } }
+    });
+    if (!batch) return reply.code(404).send({ error: "Загрузка не найдена." });
+    const metadata = batch.metadata;
+    const sheetName = metadata && typeof metadata === "object" && "sheetName" in metadata && typeof metadata.sheetName === "string"
+      ? metadata.sheetName : "План работ";
+    return describePlanImport(batch, sheetName, batch.rows);
+  });
+
+  app.post("/api/imports/r7", {
+    bodyLimit: config.UPLOAD_MAX_BYTES,
+    onRequest: async (request) => {
+      annotateLog(request, { details: { source: "r7" } });
+    },
+    preHandler: [writeAccess, rateLimitPerUser(previewRateLimit)]
+  }, async (request, reply) => {
+    const parsed = r7SelectionSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Некорректная выборка работ Р7." });
+    }
+    const plan = parseR7Selection(parsed.data);
+    if (!plan?.rows.some((row) => row.siteId)) {
+      return reply.code(400).send({ error: "В выбранных строках нет номеров площадок в столбце «УС»." });
+    }
+    try {
+      const yougile = await getUserYougileClient(prisma, request.sessionUser?.id, { retryOnRateLimit: true });
+      const checksum = createHash("sha256").update(JSON.stringify(plan)).digest("hex");
+      const batch = await savePlanImport(prisma, yougile, plan, parsed.data.fileName, checksum,
+        request.sessionUser?.id ?? null, { skipSiteCheck: true });
+      annotateLog(request, {
+        message: `Сохранены работы из Р7: строк ${batch.rowCount}`,
+        entityId: batch.importId
+      });
+      return reply.code(201).send({ importId: batch.importId, fileName: batch.fileName, rowCount: batch.rowCount });
+    } catch (error) {
+      if (error instanceof UserYougileCredentialError) {
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
+      request.log.error({ err: error }, "Could not save R7 selection to audit");
+      return reply.code(502).send({ error: "Не удалось сохранить работы Р7 в аудит. Проверьте подключение к YouGile и повторите попытку." });
+    }
+  });
+
   app.post<{ Params: { id: string } }>("/api/imports/:id/work-check", { preHandler: [readAccess, rateLimitPerUser(workCheckRateLimit)] }, async (request, reply) => {
     const parsed = workCheckSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Выберите строки XLSX для проверки комментариев." });
@@ -290,7 +336,7 @@ export async function registerImportRoutes(
     // Пока идёт проверка, списки площадок не перечитываются из YouGile: чтение
     // чатов и так идёт по площадке с паузой 4 секунды, а параллельный обход
     // колонок плана/АВР добавляет запросы и провоцирует HTTP 429.
-    beginWorkCheck();
+    let workCheckStarted = false;
     const operationStartedAt = new Date();
     const activeCheckId = parsed.data.checkId ?? `wc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
     registerActiveWorkCheck({
@@ -318,7 +364,17 @@ export async function registerImportRoutes(
         return reply.code(400).send({ error: "Часть строк не относится к выбранному файлу XLSX." });
       }
 
-      const uniqueTaskIds = [...new Set(batch.rows.flatMap((row) => row.yougileTaskId ? [row.yougileTaskId] : []))];
+      const taskBySite = hasUncheckedImportSites(batch.metadata)
+        ? indexPlanTasksBySite((await getPlanSitesSnapshot(prisma, { requireCurrentConfig: true })).items)
+        : null;
+      const rows = taskBySite ? batch.rows.map((row) => ({
+        ...row,
+        yougileTaskId: row.siteId ? taskBySite.get(row.siteId)?.taskId ?? null : null
+      })) : batch.rows;
+      beginWorkCheck();
+      workCheckStarted = true;
+
+      const uniqueTaskIds = [...new Set(rows.flatMap((row) => row.yougileTaskId ? [row.yougileTaskId] : []))];
       updateActiveWorkCheck(activeCheckId, { fileName: batch.fileName, total: uniqueTaskIds.length });
       // Нижняя граница окна берётся из настройки и считается один раз на запуск,
       // чтобы все площадки проверялись по одному и тому же интервалу времени.
@@ -500,7 +556,7 @@ export async function registerImportRoutes(
       let noComments = 0;
       let errors = 0;
       const errorBreakdown = new Map<string, number>();
-      for (const row of batch.rows) {
+      for (const row of rows) {
         const result = row.yougileTaskId ? latestByTaskId.get(row.yougileTaskId) : undefined;
         if (result?.text) foundComments += 1;
         else if (result?.error) {
@@ -513,7 +569,7 @@ export async function registerImportRoutes(
       app.log.info({
         importId: batch.id,
         fileName: batch.fileName,
-        rows: batch.rows.length,
+        rows: rows.length,
         uniqueTasks: uniqueTaskIds.length,
         foundComments,
         noComments,
@@ -530,7 +586,7 @@ export async function registerImportRoutes(
         entityId: batch.id
       });
 
-      const resultItems = batch.rows.map((row) => {
+      const resultItems = rows.map((row) => {
         const result = row.yougileTaskId ? latestByTaskId.get(row.yougileTaskId) : undefined;
         return {
           rowNumber: row.rowNumber,
@@ -543,22 +599,22 @@ export async function registerImportRoutes(
         };
       });
       const finishedAt = new Date();
-      const workCheckFailures = batch.rows.filter((row) => row.yougileTaskId && latestByTaskId.get(row.yougileTaskId)?.error).length;
-      const completedRows = batch.rows.filter((row) => !row.yougileTaskId || latestByTaskId.has(row.yougileTaskId)).length;
+      const workCheckFailures = rows.filter((row) => row.yougileTaskId && latestByTaskId.get(row.yougileTaskId)?.error).length;
+      const completedRows = rows.filter((row) => !row.yougileTaskId || latestByTaskId.has(row.yougileTaskId)).length;
       const operation = await prisma.operation.create({
         data: {
           type: OperationType.WORK_CHECK,
           status: stopped ? OperationStatus.CANCELLED : workCheckFailures > 0 ? OperationStatus.PARTIAL : OperationStatus.SUCCEEDED,
           createdById: request.sessionUser?.id ?? null,
-          total: batch.rows.length,
-          completed: stopped ? completedRows : batch.rows.length - workCheckFailures,
+          total: rows.length,
+          completed: stopped ? completedRows : rows.length - workCheckFailures,
           failed: workCheckFailures,
           message: stopped ? `Проверка работ остановлена пользователем: обработано площадок ${latestByTaskId.size} из ${uniqueTaskIds.length}.` : `Проверка работ «${batch.fileName}»: комментариев найдено ${foundComments}, без комментариев ${noComments}, ошибок ${errors}.`,
           startedAt: operationStartedAt,
           finishedAt,
           metadata: { importBatchId: batch.id, fileName: batch.fileName },
           items: {
-            create: batch.rows.map((row, index) => {
+            create: rows.map((row, index) => {
               const result = row.yougileTaskId ? latestByTaskId.get(row.yougileTaskId) : undefined;
               const item = resultItems[index]!;
               return {
@@ -592,7 +648,7 @@ export async function registerImportRoutes(
       app.log.error({ err: error, importId: request.params.id }, "Could not check latest comments for XLSX rows");
       return reply.code(502).send({ error: "Не удалось проверить комментарии по выбранному XLSX." });
     } finally {
-      endWorkCheck();
+      if (workCheckStarted) endWorkCheck();
       finishActiveWorkCheck(activeCheckId);
     }
   });
@@ -628,125 +684,13 @@ export async function registerImportRoutes(
 
       const buffer = await upload.toBuffer();
       const parsedPlan = await parsePlanWorkbook(buffer);
-      const sites = (await getPlanSitesSnapshot(prisma, { requireCurrentConfig: true })).items;
-      const users = await getAssignmentUsers(yougile);
-      const taskBySiteId = new Map<string, typeof sites[number]>();
-      for (const site of sites) {
-        if (!taskBySiteId.has(site.siteNumber)) taskBySiteId.set(site.siteNumber, site);
-      }
-
-      const usersByName = new Map<string, (typeof users)[number][]>();
-      for (const user of users) {
-        const normalizedName = normalizeEngineerName(user.name);
-        const matches = usersByName.get(normalizedName) ?? [];
-        matches.push(user);
-        usersByName.set(normalizedName, matches);
-      }
-
-      const rowCounts = new Map<string, number>();
-      for (const row of parsedPlan.rows) {
-        if (row.siteId) rowCounts.set(row.siteId, (rowCounts.get(row.siteId) ?? 0) + 1);
-      }
-
-      const rows = parsedPlan.rows.map((row) => {
-        const duplicate = row.siteId ? (rowCounts.get(row.siteId) ?? 0) > 1 : false;
-        const site = row.siteId ? taskBySiteId.get(row.siteId) : undefined;
-        const engineerMatches = row.engineerName
-          ? usersByName.get(normalizeEngineerName(row.engineerName)) ?? []
-          : [];
-        const engineer = engineerMatches.length === 1 ? engineerMatches[0] : undefined;
-        const status = !row.siteId || !row.engineerName
-          ? ImportRowStatus.INVALID_ROW
-          : duplicate
-            ? ImportRowStatus.DUPLICATE_SITE
-            : !site
-              ? ImportRowStatus.SITE_NOT_FOUND
-              : !engineer
-                ? ImportRowStatus.ENGINEER_NOT_FOUND
-                : ImportRowStatus.READY;
-        return {
-          ...row,
-          engineerUserId: engineer?.id ?? null,
-          yougileTaskId: site?.taskId ?? null,
-          status,
-          rawData: row.rawData
-        };
-      });
-
       const checksum = createHash("sha256").update(buffer).digest("hex");
-      const batch = await prisma.$transaction(async (transaction) => {
-        await transaction.$queryRaw`SELECT pg_advisory_xact_lock(${importRetentionLockId})::text AS locked`;
-        const createdBatch = await transaction.importBatch.create({
-          data: {
-            fileName: filename.slice(0, 255),
-            checksum,
-            rowCount: rows.length,
-            // Загрузивший: по нему считается статистика сотрудников в админке.
-            createdById: request.sessionUser?.id ?? null,
-            metadata: {
-              sheetName: parsedPlan.sheetName,
-              importedAt: new Date().toISOString()
-            },
-            rows: {
-              create: rows.map((row) => ({
-                rowNumber: row.rowNumber,
-                siteId: row.siteId,
-                address: row.address,
-                engineerName: row.engineerName,
-                engineerUserId: row.engineerUserId,
-                yougileTaskId: row.yougileTaskId,
-                status: row.status,
-                rawData: row.rawData
-              }))
-            }
-          }
-        });
-        const storedBatches = await transaction.importBatch.findMany({
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          select: { id: true, status: true }
-        });
-        const excessCount = Math.max(0, storedBatches.length - maxStoredImports);
-        const expiredBatchIds = storedBatches
-          .slice()
-          .reverse()
-          .slice(0, excessCount)
-          .map((storedBatch) => storedBatch.id);
-        if (expiredBatchIds.length > 0) {
-          await transaction.importBatch.deleteMany({ where: { id: { in: expiredBatchIds } } });
-        }
-        return createdBatch;
-      });
-
-      const readyCount = rows.filter((row) => row.status === ImportRowStatus.READY).length;
-      // multipart не попадает в request.body, поэтому без этой строки в журнале
-      // остался бы один «POST /api/imports/preview» без имени файла и чисел.
+      const batch = await savePlanImport(prisma, yougile, parsedPlan, filename, checksum, request.sessionUser?.id ?? null);
       annotateLog(request, {
-        message: `Загружен файл «${batch.fileName}»: строк в файле ${rows.length}, к назначению ${readyCount}`,
-        entityId: batch.id
+        message: `Загружен файл «${batch.fileName}»: строк в файле ${batch.rowCount}, к назначению ${batch.counts.ready}`,
+        entityId: batch.importId
       });
-
-      return {
-        importId: batch.id,
-        fileName: batch.fileName,
-        sheetName: parsedPlan.sheetName,
-        rowCount: rows.length,
-        counts: {
-          ready: rows.filter((row) => row.status === ImportRowStatus.READY).length,
-          siteNotFound: rows.filter((row) => row.status === ImportRowStatus.SITE_NOT_FOUND).length,
-          engineerNotFound: rows.filter((row) => Boolean(row.engineerName) && !row.engineerUserId).length,
-          invalid: rows.filter((row) => row.status === ImportRowStatus.INVALID_ROW).length,
-          duplicate: rows.filter((row) => row.status === ImportRowStatus.DUPLICATE_SITE).length
-        },
-        rows: rows.map((row) => ({
-          rowNumber: row.rowNumber,
-          siteId: row.siteId,
-          address: row.address,
-          engineerName: row.engineerName,
-          engineerUserId: row.engineerUserId,
-          yougileTaskId: row.yougileTaskId,
-          status: row.status
-        }))
-      };
+      return batch;
     } catch (error) {
       if (error instanceof UserYougileCredentialError) {
         return reply.code(error.statusCode).send({ error: error.message });
@@ -792,13 +736,14 @@ export async function registerImportRoutes(
         }
       });
 
+      const sitesUnchecked = hasUncheckedImportSites(batch.metadata);
       const problemRows = [
         ...batch.rows.map((row) => ({
           rowNumber: row.rowNumber,
           siteId: row.siteId,
           address: row.address,
           engineerName: row.engineerName,
-          problem: describeImportRowProblems(row),
+          problem: describeImportRowProblems(row, sitesUnchecked),
           source: "Ошибка строки XLSX"
         })),
         ...operations.flatMap((operation) => operation.items.map((item) => ({
@@ -860,6 +805,7 @@ export async function registerImportRoutes(
     const items = [];
     const allTasks = (await getPlanSitesSnapshot(prisma, { requireCurrentConfig: true })).items;
     const taskById = new Map(allTasks.map((site) => [site.taskId, site]));
+    const taskBySite = hasUncheckedImportSites(batch.metadata) ? indexPlanTasksBySite(allTasks) : null;
 
     for (const row of batch.rows) {
       if (
@@ -867,7 +813,7 @@ export async function registerImportRoutes(
         !row.siteId ||
         !row.engineerName ||
         !row.engineerUserId ||
-        !row.yougileTaskId
+        (!row.yougileTaskId && !taskBySite)
       ) {
         throw new AssignmentValidationError(`Строка ${row.rowNumber}: площадка не найдена или строка отмечена ошибкой.`);
       }
@@ -883,17 +829,17 @@ export async function registerImportRoutes(
       if (normalizeEngineerName(user.name) !== normalizeEngineerName(row.engineerName)) {
         throw new AssignmentValidationError(`Имя инженера в строке ${row.rowNumber} изменилось в YouGile. Загрузите XLSX ещё раз.`);
       }
-      const plannedTask = taskById.get(row.yougileTaskId);
+      const plannedTask = taskBySite ? taskBySite.get(row.siteId) : taskById.get(row.yougileTaskId ?? "");
       if (!plannedTask || plannedTask.siteNumber !== row.siteId) {
         throw new AssignmentValidationError(`Строка ${row.rowNumber}: площадка больше не находится в активном плане YouGile.`);
       }
-      items.push({ row, user });
+      items.push({ row, user, taskId: plannedTask.taskId });
     }
 
     const grouped = new Map<string, string[]>();
-    for (const { row, user } of items) {
+    for (const { taskId, user } of items) {
       const taskIds = grouped.get(user.id) ?? [];
-      taskIds.push(row.yougileTaskId!);
+      taskIds.push(taskId);
       grouped.set(user.id, taskIds);
     }
 
@@ -910,8 +856,8 @@ export async function registerImportRoutes(
       batchId: batch.id,
       fileName: batch.fileName,
       employees,
-      items: items.map(({ row, user }) => {
-        const preview = previews.get(row.yougileTaskId!);
+      items: items.map(({ row, user, taskId }) => {
+        const preview = previews.get(taskId);
         if (!preview) throw new Error(`Preview missing for imported row ${row.rowNumber}`);
         return {
           rowNumber: row.rowNumber,
@@ -919,7 +865,7 @@ export async function registerImportRoutes(
           siteId: row.siteId!,
           address: row.address,
           engineerName: row.engineerName!,
-          taskId: row.yougileTaskId!,
+          taskId,
           userId: user.id,
           currentUserIds: preview.currentUserIds,
           alreadyAssigned: preview.alreadyAssigned,
