@@ -1921,6 +1921,8 @@ export function AssignmentPage({
   const [targetUserId, setTargetUserId] = useState("");
   const [userQuery, setUserQuery] = useState("");
   const [comment, setComment] = useState("");
+  const [selectedCommentTemplate, setSelectedCommentTemplate] = useState("");
+  const commentTemplates = useSavedCommentTemplates(pointMode);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<AssignmentPreview | null>(null);
@@ -1933,8 +1935,6 @@ export function AssignmentPage({
   const previewStepRef = useRef<HTMLDivElement>(null);
   const operationStepRef = useRef<HTMLDivElement>(null);
   const stepKey = operationId ? "operation" : preview ? "preview" : null;
-  const [selectedCommentTemplate, setSelectedCommentTemplate] = useState("");
-  const commentTemplates = useSavedCommentTemplates(pointMode);
   const stepRef = stepKey === "operation" ? operationStepRef : previewStepRef;
   useStepScroll(stepKey, stepRef);
 
@@ -2033,6 +2033,14 @@ export function AssignmentPage({
   const userNameById = new Map(users.map((user) => [user.id, user.name]));
   const alreadyAssignedCount = preview?.items.filter((item) => item.alreadyAssigned).length ?? 0;
   const operationPending = operationId !== "" && (!operation || operation.status === "QUEUED" || operation.status === "RUNNING");
+  const pointCommentLimit = 4000;
+  const commentTooLong = comment.trim().length > pointCommentLimit;
+
+  function updateComment(text: string) {
+    setComment(text);
+    setPreview(null);
+    setNotice("");
+  }
 
   const updateSelection = (taskId: string, checked: boolean) => {
     setSelectedTaskIds((current) => {
@@ -2045,14 +2053,6 @@ export function AssignmentPage({
 
   const previewChanges = async () => {
     setBusy(true);
-  const pointCommentLimit = 4000;
-  const commentTooLong = comment.trim().length > pointCommentLimit;
-
-  function updateComment(text: string) {
-    setComment(text);
-    setPreview(null);
-    setNotice("");
-  }
     setNotice("");
     setPreview(null);
     try {
@@ -2104,6 +2104,7 @@ export function AssignmentPage({
     setTargetUserId("");
     setUserQuery("");
     setComment("");
+    setSelectedCommentTemplate("");
     setPreview(null);
     setOperationId("");
     setOperation(null);
@@ -2116,7 +2117,6 @@ export function AssignmentPage({
       <div className="eyebrow"><span className="eyebrow-line" /> ИЗМЕНЕНИЯ ПРИМЕНЯЮТСЯ ТОЛЬКО ПОСЛЕ ПОДТВЕРЖДЕНИЯ</div>
       <div className="sites-page-heading">
         <div><h1>{pointMode ? "Точечное назначение инженера" : "Массовое назначение инженеров"}</h1><p>{pointMode ? "Введите ФИО инженера, выберите одну площадку и напишите комментарий." : "Выберите инженера и площадки. Перед записью сверим текущих ответственных в YouGile."}</p></div>
-    setSelectedCommentTemplate("");
         <span className="sites-total">{selectedTaskIds.length.toLocaleString("ru-RU")} выбрано</span>
       </div>
 
