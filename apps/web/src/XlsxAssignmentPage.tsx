@@ -14,6 +14,7 @@ import OperationSites from "./OperationSites";
 import ErrorDiagnostics from "./ErrorDiagnostics";
 import { operationDiagnosticsPayload, type ErrorDetail } from "./diagnostics";
 import { useStepScroll } from "./useStepScroll";
+import { SavedCommentTemplatePicker, useSavedCommentTemplates } from "./SavedCommentTemplatePicker";
 import { apiFetch } from "./apiClient";
 import { findActiveOperation, stopOperation } from "./activeOperations";
 import { countRu, rowForms, siteForms } from "./plural";
@@ -28,13 +29,6 @@ type ImportRow = {
   engineerUserId: string | null;
   yougileTaskId: string | null;
   status: "READY" | "SITE_NOT_FOUND" | "ENGINEER_NOT_FOUND" | "INVALID_ROW" | "DUPLICATE_SITE";
-};
-type CommentTemplateOption = {
-  type: string;
-  label: string;
-  workType: string;
-  isCustom: boolean;
-  value: string;
 };
 type PlanImport = {
   importId: string;
@@ -94,11 +88,9 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
   const [preview, setPreview] = useState<AssignmentPreview | null>(null);
   const [comment, setComment] = useState("");
-  const [commentTemplates, setCommentTemplates] = useState<CommentTemplateOption[]>([]);
+  const commentTemplates = useSavedCommentTemplates();
   const [selectedCommentTemplate, setSelectedCommentTemplate] = useState("");
-  const selectedTemplate = commentTemplates.find((template) => template.type === selectedCommentTemplate);
-  const [templatesLoading, setTemplatesLoading] = useState(true);
-  const [templatesError, setTemplatesError] = useState("");
+  const selectedTemplate = commentTemplates.templates.find((template) => template.type === selectedCommentTemplate);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [operationId, setOperationId] = useState("");
   const [stopping, setStopping] = useState(false);
@@ -114,26 +106,6 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
   const stepKey = operationId ? "operation" : preview ? "preview" : planImport ? "rows" : null;
   const stepRef = stepKey === "operation" ? operationStepRef : stepKey === "preview" ? previewStepRef : rowsStepRef;
   useStepScroll(stepKey, stepRef);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const loadTemplates = async () => {
-      try {
-        const response = await apiFetch("/api/settings/comment-templates", { signal: controller.signal });
-        const data = await response.json() as { templates?: CommentTemplateOption[]; error?: string };
-        if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить шаблоны комментариев.");
-        if (!data.templates) throw new Error("Сервер не вернул шаблоны комментариев.");
-        setCommentTemplates(data.templates);
-        setTemplatesError("");
-      } catch (reason) {
-        if (!controller.signal.aborted) setTemplatesError(errorMessage(reason));
-      } finally {
-        if (!controller.signal.aborted) setTemplatesLoading(false);
-      }
-    };
-    void loadTemplates();
-    return () => controller.abort();
-  }, []);
 
   useEffect(() => {
     if (!operationId) return;
@@ -442,36 +414,13 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
 
           <div className="panel import-comment-panel">
             <div className="assignment-panel-heading"><div><h2>2. Комментарий (необязательно)</h2><p>Оставьте поле пустым, напишите свой текст или вставьте шаблон. Переменные шаблона подставятся из XLSX.</p></div></div>
-            <div className="saved-template-picker">
-              <label className="field-label" htmlFor="saved-comment-template">
-                <span>Шаблон комментария</span>
-                <select
-                  id="saved-comment-template"
-                  value={selectedCommentTemplate}
-                  disabled={templatesLoading || operationPending}
-                  onChange={(event) => setSelectedCommentTemplate(event.target.value)}
-                >
-                  <option value="">{templatesLoading ? "Загружаем шаблоны…" : "Без шаблона"}</option>
-                  {commentTemplates.map((template) => (
-                    <option key={template.type} value={template.type}>
-                      {template.label}{template.isCustom ? " · Другое" : ""}{template.value.trim() ? "" : " · пустой"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                className="text-button"
-                disabled={!selectedCommentTemplate || templatesLoading || operationPending || !selectedTemplate?.value.trim()}
-                onClick={() => {
-                  if (!selectedTemplate) return;
-                  setComment(selectedTemplate.value);
-                  setPreview(null);
-                }}
-              >
-                Вставить шаблон
-              </button>
-            </div>
-            {templatesError && <p className="saved-template-error">{templatesError} Можно ввести текст вручную.</p>}
+            <SavedCommentTemplatePicker
+              {...commentTemplates}
+              selectedId={selectedCommentTemplate}
+              disabled={operationPending}
+              onSelect={setSelectedCommentTemplate}
+              onInsert={(text) => { setComment(text); setPreview(null); }}
+            />
             <label className="field-label import-comment-field">
               <span>Текст комментария</span>
               <textarea
