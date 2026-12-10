@@ -801,6 +801,14 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .planning-filter-reset { display: inline-flex; height: 35px; flex: 0 0 auto; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 1px solid #e3e7ef; border-radius: 6px; color: #707b8f; background: #fff; font-size: 8px; cursor: pointer; }
 .planning-table-panel { overflow: hidden; }
 .planning-table-scroll { overflow: auto; max-height: min(66vh, 720px); }
+.r7-works-page .planning-table-scroll { max-height: none; }
+@media (min-height: 421px) {
+  .page-content:has(> .r7-works-page) { overflow: hidden; }
+  .r7-works-page { display: flex; height: 100%; min-height: 0; flex-direction: column; }
+  .r7-works-page .planning-table-panel { display: flex; min-height: 0; flex-direction: column; }
+  .r7-works-page :is(.section-hero, .r7-works-toolbar, .r7-works-pagination) { flex-shrink: 0; }
+  .r7-works-page .planning-table-scroll { min-height: 0; }
+}
 .r7-works-page .section-hero > .text-button { margin-left: auto; flex-shrink: 0; }
 .r7-works-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 12px; }
 .r7-works-toolbar .field-label { min-width: min(220px, 100%); }

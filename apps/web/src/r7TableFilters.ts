@@ -32,7 +32,7 @@ export const needsValue = (operator: string) => !["today", "yesterday", "tomorro
 
 function timestamp(value: string) {
   const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/.exec(value.trim());
-  const local = /^(\d{1,2})[./](\d{1,2})[./](\d{4})$/.exec(value.trim());
+  const local = /^(\d{1,2})[./](\d{1,2})[./](\d{4})(?: \d{2}:\d{2}(?::\d{2})?)?$/.exec(value.trim());
   if (!iso && !local) return null;
   const [year, month, day] = iso ? iso.slice(1, 4) : local!.slice(1, 4).reverse();
   const date = new Date(0);
