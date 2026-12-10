@@ -42,6 +42,7 @@ import {
   UserRound
 } from "lucide-react";
 import XlsxAssignmentPage from "./XlsxAssignmentPage.js";
+import { SavedCommentTemplatePicker, useSavedCommentTemplates } from "./SavedCommentTemplatePicker";
 import CommentTemplatesPage from "./CommentTemplatesPage.js";
 import ImportAuditPage from "./ImportAuditPage.js";
 import XlsxRemovalPage from "./XlsxRemovalPage.js";
@@ -1932,6 +1933,8 @@ export function AssignmentPage({
   const previewStepRef = useRef<HTMLDivElement>(null);
   const operationStepRef = useRef<HTMLDivElement>(null);
   const stepKey = operationId ? "operation" : preview ? "preview" : null;
+  const [selectedCommentTemplate, setSelectedCommentTemplate] = useState("");
+  const commentTemplates = useSavedCommentTemplates(pointMode);
   const stepRef = stepKey === "operation" ? operationStepRef : previewStepRef;
   useStepScroll(stepKey, stepRef);
 
@@ -2042,6 +2045,14 @@ export function AssignmentPage({
 
   const previewChanges = async () => {
     setBusy(true);
+  const pointCommentLimit = 4000;
+  const commentTooLong = comment.trim().length > pointCommentLimit;
+
+  function updateComment(text: string) {
+    setComment(text);
+    setPreview(null);
+    setNotice("");
+  }
     setNotice("");
     setPreview(null);
     try {
@@ -2105,6 +2116,7 @@ export function AssignmentPage({
       <div className="eyebrow"><span className="eyebrow-line" /> ИЗМЕНЕНИЯ ПРИМЕНЯЮТСЯ ТОЛЬКО ПОСЛЕ ПОДТВЕРЖДЕНИЯ</div>
       <div className="sites-page-heading">
         <div><h1>{pointMode ? "Точечное назначение инженера" : "Массовое назначение инженеров"}</h1><p>{pointMode ? "Введите ФИО инженера, выберите одну площадку и напишите комментарий." : "Выберите инженера и площадки. Перед записью сверим текущих ответственных в YouGile."}</p></div>
+    setSelectedCommentTemplate("");
         <span className="sites-total">{selectedTaskIds.length.toLocaleString("ru-RU")} выбрано</span>
       </div>
 
@@ -2159,8 +2171,33 @@ export function AssignmentPage({
                   }} /><datalist id="point-assignment-users">{users.map((user) => <option key={user.id} value={user.name} />)}</datalist></> : <select value={targetUserId} onChange={(event) => { setTargetUserId(event.target.value); setPreview(null); setNotice(""); }}><option value="">Выберите сотрудника</option>{users.map((user) => <option key={user.id} value={user.id}>{user.name}{user.status === "offline" ? " · не в сети" : ""}</option>)}</select>}
                 </label>
               )}
-            {pointMode && <label className="field-label">Комментарий к назначению<textarea rows={4} maxLength={4000} value={comment} placeholder="Напишите комментарий, который появится в чате задачи" onChange={(event) => { setComment(event.target.value); setPreview(null); }} /></label>}
-            <button className="btn-primary assignment-preview-button" disabled={busy || selectedTaskIds.length === 0 || !targetUserId || (pointMode && !comment.trim()) || usersState !== "ready" || loadState !== "ready"} onClick={() => void previewChanges()}>
+            {pointMode && (
+              <>
+                <SavedCommentTemplatePicker
+                  {...commentTemplates}
+                  selectedId={selectedCommentTemplate}
+                  disabled={busy || operationPending}
+                  onSelect={setSelectedCommentTemplate}
+                  onInsert={updateComment}
+                />
+                <label className="field-label">
+                  Комментарий к назначению
+                  <textarea
+                    rows={4}
+                    maxLength={pointCommentLimit}
+                    value={comment}
+                    disabled={busy || operationPending}
+                    placeholder="Напишите комментарий, который появится в чате задачи"
+                    onChange={(event) => updateComment(event.target.value)}
+                  />
+                </label>
+                {(comment.includes("${data}") || comment.includes("${time}")) && (
+                  <p className="comment-template-hint">Для точечного назначения подставьте дату <code>{"${data}"}</code> и время <code>{"${time}"}</code> вручную.</p>
+                )}
+                {commentTooLong && <p className="assignment-error" role="alert">Сократите комментарий до 4 000 символов.</p>}
+              </>
+            )}
+            <button className="btn-primary assignment-preview-button" disabled={busy || selectedTaskIds.length === 0 || !targetUserId || (pointMode && (!comment.trim() || commentTooLong)) || usersState !== "ready" || loadState !== "ready"} onClick={() => void previewChanges()}>
               {busy ? "Проверяем…" : <><ShieldCheck size={16} /> Проверить изменения</>}
             </button>
             {notice && <div className="assignment-error">{notice}</div>}
