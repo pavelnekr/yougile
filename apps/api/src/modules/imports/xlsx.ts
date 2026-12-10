@@ -30,7 +30,7 @@ function getCellText(cell: ExcelJS.Cell): string {
   return cell.text.trim();
 }
 
-function findColumn(headers: string[], aliases: string[]) {
+export function findColumn(headers: string[], aliases: string[]) {
   const normalizedAliases = new Set(aliases.map(normalizeHeader));
   return headers.findIndex((header) => normalizedAliases.has(normalizeHeader(header)));
 }

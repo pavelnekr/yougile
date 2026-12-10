@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, Clock3, FileSpreadsheet, OctagonX, RefreshCw, ShieldCheck, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, FileSpreadsheet, OctagonX, ShieldCheck } from "lucide-react";
 import BulkWarningDialog, { largeSelectionThreshold } from "./BulkWarningDialog";
 import OperationSites from "./OperationSites";
 import ErrorDiagnostics from "./ErrorDiagnostics";
 import { operationDiagnosticsPayload, type ErrorDetail } from "./diagnostics";
 import { useStepScroll } from "./useStepScroll";
+import XlsxPlanSourcePicker, { type AuditBatch, type XlsxPlanSource } from "./XlsxPlanSourcePicker";
 import { apiFetch } from "./apiClient";
 import { findActiveOperation, stopOperation } from "./activeOperations";
 import { countRu, rowForms } from "./plural";
@@ -16,14 +17,6 @@ type ImportRow = {
   address: string | null;
   engineerName: string | null;
   status: string;
-};
-type ImportBatch = {
-  id: string;
-  fileName: string;
-  rowCount: number;
-  uploadedBy: string;
-  createdAt: string;
-  status: "PREVIEW" | "ASSIGNING" | "COMPLETE";
 };
 type PlanImport = {
   id: string;
@@ -61,34 +54,28 @@ type Operation = {
   items: { siteId: string; status: string; errorMessage: string | null; label: string | null; details?: ErrorDetail | null; retryableTimeout?: boolean }[];
   errorDetails?: ErrorDetail | null;
 };
-type Source = "upload" | "history";
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Не удалось выполнить снятие инженеров.";
 }
 
-function formatDate(value: string) {
-  const date = new Date(value);
-  return Number.isFinite(date.getTime())
-    ? date.toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" })
-    : "Дата неизвестна";
-}
+const readyRowsOf = (workbook: PlanImport) =>
+  workbook.rows.filter((row) => row.status === "READY" && row.siteId && row.engineerName);
 
-export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void }) {
-  const [source, setSource] = useState<Source>("upload");
-  const [batches, setBatches] = useState<ImportBatch[]>([]);
-  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
+export default function XlsxRemovalPage({ onComplete, initialImportId }: {
+  onComplete: () => void;
+  initialImportId?: string;
+}) {
+  const [source, setSource] = useState<XlsxPlanSource>(initialImportId ? "history" : "upload");
   const [multiSelections, setMultiSelections] = useState<{ importId: string; rowNumbers: number[] }[] | null>(null);
   const [invalidMultiRows, setInvalidMultiRows] = useState<{ fileName: string; row: ImportRow }[]>([]);
-  const [loadingBatches, setLoadingBatches] = useState(true);
-  const [batchError, setBatchError] = useState("");
   const [planImport, setPlanImport] = useState<PlanImport | null>(null);
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
   const [preview, setPreview] = useState<RemovalPreview | null>(null);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [operationId, setOperationId] = useState("");
   const [stopping, setStopping] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(Boolean(initialImportId));
   const [error, setError] = useState("");
   const [bulkWarning, setBulkWarning] = useState<PlanImport | null>(null);
   const rowsStepRef = useRef<HTMLDivElement>(null);
@@ -97,28 +84,6 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
   const stepKey = operationId ? "operation" : preview ? "preview" : planImport ? "rows" : null;
   const stepRef = stepKey === "operation" ? operationStepRef : stepKey === "preview" ? previewStepRef : rowsStepRef;
   useStepScroll(stepKey, stepRef);
-
-  const loadBatches = async (signal?: AbortSignal) => {
-    setLoadingBatches(true);
-    setBatchError("");
-    try {
-      const response = await apiFetch("/api/imports", { signal });
-      const data = await response.json() as { items?: ImportBatch[]; error?: string };
-      if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить историю XLSX.");
-      if (!data.items) throw new Error("Сервер не вернул историю XLSX.");
-      setBatches(data.items);
-    } catch (reason) {
-      if (!signal?.aborted) setBatchError(errorMessage(reason));
-    } finally {
-      if (!signal?.aborted) setLoadingBatches(false);
-    }
-  };
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadBatches(controller.signal);
-    return () => controller.abort();
-  }, []);
 
   useEffect(() => {
     if (!operationId) return;
@@ -156,7 +121,7 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
   // перезагрузки), подхватываем активную операцию этого типа и продолжаем
   // показывать её ход.
   useEffect(() => {
-    if (operationId) return;
+    if (operationId || initialImportId) return;
     const controller = new AbortController();
     void findActiveOperation("REMOVE", controller.signal)
       .then((operation) => {
@@ -164,7 +129,7 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [operationId]);
+  }, [initialImportId, operationId]);
 
   const readyRows = useMemo(
     () => planImport?.rows.filter((row) => row.status === "READY" && row.siteId && row.engineerName) ?? [],
@@ -198,26 +163,42 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
     setInvalidMultiRows([]);
   };
 
-  const readyRowsOf = (workbook: PlanImport) =>
-    workbook.rows.filter((row) => row.status === "READY" && row.siteId && row.engineerName);
-
-  const applyWorkbook = (workbook: PlanImport) => {
+  const applyWorkbook = useCallback((workbook: PlanImport) => {
     setPlanImport(workbook);
     setSelectedRows(readyRowsOf(workbook).map((row) => row.rowNumber));
     setPreview(null);
     setOperation(null);
     setOperationId("");
     setError("");
-  };
+  }, []);
 
   // Лимита площадок нет, поэтому большой файл предупреждаем, а не обрезаем.
-  const setWorkbook = (workbook: PlanImport) => {
+  const setWorkbook = useCallback((workbook: PlanImport) => {
     if (readyRowsOf(workbook).length > largeSelectionThreshold) {
       setBulkWarning(workbook);
       return;
     }
     applyWorkbook(workbook);
-  };
+  }, [applyWorkbook]);
+
+  useEffect(() => {
+    if (!initialImportId) return;
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const response = await apiFetch(`/api/imports/${encodeURIComponent(initialImportId)}/plan`, { signal: controller.signal });
+        const { importId, error, ...workbook } = await response.json() as Omit<PlanImport, "id"> & { importId?: string; error?: string };
+        if (!response.ok || !importId || !workbook.rows) throw new Error(error ?? "Не удалось открыть план из аудита.");
+        if (!controller.signal.aborted) setWorkbook({ ...workbook, id: importId });
+      } catch (reason) {
+        if (!controller.signal.aborted) setError(errorMessage(reason));
+      } finally {
+        if (!controller.signal.aborted) setBusy(false);
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [initialImportId, setWorkbook]);
 
   const uploadWorkbook = async (file: File) => {
     setBusy(true);
@@ -244,7 +225,6 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
         rowCount: data.rowCount ?? data.rows.length,
         rows: data.rows
       });
-      void loadBatches();
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -331,20 +311,19 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
     }
   };
 
-  const prepareSelectedBatches = async () => {
-    const selected = batches.filter((batch) => selectedBatchIds.includes(batch.id));
+  const prepareSelectedBatches = async (selected: AuditBatch[]) => {
     if (!selected.length) return;
     setBusy(true); setError("");
     try {
       const next: { importId: string; rowNumbers: number[] }[] = [];
       const invalid: { fileName: string; row: ImportRow }[] = [];
       for (const batch of selected) {
-        const response = await apiFetch(`/api/imports/${encodeURIComponent(batch.id)}`);
-        const data = await response.json() as { id?: string; rows?: ImportRow[]; error?: string };
-        if (!response.ok || !data.id || !data.rows) throw new Error(data.error ?? `Не удалось загрузить «${batch.fileName}».`);
+        const response = await apiFetch(`/api/imports/${encodeURIComponent(batch.id)}/plan`);
+        const data = await response.json() as { importId?: string; rows?: ImportRow[]; error?: string };
+        if (!response.ok || !data.importId || !data.rows) throw new Error(data.error ?? `Не удалось загрузить «${batch.fileName}».`);
         const rowNumbers = data.rows.filter((row) => row.status === "READY" && row.siteId && row.engineerName).map((row) => row.rowNumber);
         invalid.push(...data.rows.filter((row) => row.status !== "READY" || !row.siteId || !row.engineerName).map((row) => ({ fileName: batch.fileName, row })));
-        if (rowNumbers.length) next.push({ importId: data.id, rowNumbers });
+        if (rowNumbers.length) next.push({ importId: data.importId, rowNumbers });
       }
       if (!next.length) throw new Error("В выбранных XLSX нет строк с найденными площадками и инженерами.");
       setMultiSelections(next); setInvalidMultiRows(invalid); setPlanImport(null); setSelectedRows([]); setPreview(null); setOperation(null); setOperationId("");
@@ -392,56 +371,14 @@ export default function XlsxRemovalPage({ onComplete }: { onComplete: () => void
       {error && <div className="assignment-error"><AlertCircle size={15} />{error}</div>}
 
       {!planImport && !multiSelections && !operationId ? (
-        <>
-          <div className="removal-source-switch" role="tablist" aria-label="Источник XLSX">
-            <button className={source === "upload" ? "removal-source-active" : ""} role="tab" aria-selected={source === "upload"} onClick={() => { setSource("upload"); resetSelection(); }}>
-              <Upload size={15} /> Загрузить XLSX
-            </button>
-            <button className={source === "history" ? "removal-source-active" : ""} role="tab" aria-selected={source === "history"} onClick={() => { setSource("history"); resetSelection(); }}>
-              <Clock3 size={15} /> Выбрать из аудита
-            </button>
-          </div>
-          {source === "upload" ? (
-            <div className="panel xlsx-upload-panel removal-upload-panel">
-              <div className="xlsx-upload-icon"><FileSpreadsheet size={23} /></div>
-              <h2>Загрузите XLSX-план</h2>
-              <p>Сверим площадки и инженеров, а затем покажем, какие назначения будут сняты.</p>
-              <label className={`xlsx-dropzone ${busy ? "xlsx-dropzone-busy" : ""}`}>
-                <Upload size={20} />
-                <strong>{busy ? "Проверяем XLSX…" : "Выберите файл .xlsx"}</strong>
-                <span>{busy ? "Пожалуйста, подождите" : "Только строки этого файла попадут в операцию"}</span>
-                <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  if (file) void uploadWorkbook(file);
-                }} />
-              </label>
-            </div>
-          ) : (
-            <section className="panel removal-history-panel">
-              <div className="panel-heading">
-                <div><h2>Файлы из аудита</h2><p>Отметьте несколько XLSX. Они будут сверены по очереди.</p></div>
-                <button className="text-button" disabled={loadingBatches} onClick={() => void loadBatches()}><RefreshCw size={13} /> Обновить</button>
-              </div>
-              {batchError ? <div className="import-audit-message import-audit-message-error"><AlertCircle size={15} />{batchError}</div>
-                : loadingBatches ? <div className="import-audit-message">Загружаем историю XLSX…</div>
-                  : batches.length === 0 ? <div className="import-audit-empty"><FileSpreadsheet size={22} /><strong>Загрузок пока нет</strong><span>Сначала загрузите файл XLSX в аудите или здесь.</span></div>
-                    : <>
-                    <div className="removal-history-list">
-                      {batches.map((batch) => (
-                        <label className="removal-history-item" key={batch.id}>
-                          <input type="checkbox" disabled={busy} checked={selectedBatchIds.includes(batch.id)} onChange={() => setSelectedBatchIds((current) => current.includes(batch.id) ? current.filter((id) => id !== batch.id) : [...current, batch.id])} />
-                          <span className="xlsx-file-icon"><FileSpreadsheet size={17} /></span>
-                          <span className="removal-history-file"><strong title={batch.fileName}>{batch.fileName}</strong><small>{countRu(batch.rowCount, rowForms)} · {formatDate(batch.createdAt)} · {batch.uploadedBy}</small></span>
-                          <span className={`import-audit-status import-audit-status-${batch.status.toLowerCase()}`}>{batch.status === "COMPLETE" ? "Завершена" : batch.status === "ASSIGNING" ? "В обработке" : "Загружена"}</span>
-                        </label>
-                      ))}
-                    </div>
-                    <div className="import-preview-action"><button className="btn-primary" disabled={busy || selectedBatchIds.length === 0} onClick={() => void prepareSelectedBatches()}><ShieldCheck size={16} />{busy ? "Проверяем файлы по очереди…" : `Подготовить снятие (${selectedBatchIds.length} XLSX)`}</button></div>
-                    </>}
-            </section>
-          )}
-        </>
+        <XlsxPlanSourcePicker
+          mode="remove"
+          source={source}
+          busy={busy}
+          onSourceChange={(next) => { setSource(next); resetSelection(); }}
+          onUpload={(file) => void uploadWorkbook(file)}
+          onOpenAudit={(selected) => void prepareSelectedBatches(selected)}
+        />
       ) : multiSelections ? (
         <>
           <div className="panel import-summary-panel"><div className="import-file-heading"><span className="xlsx-file-icon"><FileSpreadsheet size={19} /></span><div><strong>{multiSelections.length} XLSX-файла из аудита</strong><small>{multiSelections.reduce((sum, batch) => sum + batch.rowNumbers.length, 0)} строк выбрано для проверки</small></div><button className="text-button" disabled={busy || operationPending} onClick={resetSelection}>Выбрать другие XLSX</button></div><p className="removal-scope-note">Площадки будут проверены в YouGile. Дубли одной площадки между файлами не допускаются.</p></div>

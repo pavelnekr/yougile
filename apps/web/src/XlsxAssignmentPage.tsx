@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownToLine,
+  AlertCircle,
   AlertTriangle,
   CheckCircle2,
   FileSpreadsheet,
   Search,
   ShieldCheck,
-  Upload,
   OctagonX
 } from "lucide-react";
 import BulkWarningDialog, { largeSelectionThreshold } from "./BulkWarningDialog";
@@ -15,6 +15,7 @@ import ErrorDiagnostics from "./ErrorDiagnostics";
 import { operationDiagnosticsPayload, type ErrorDetail } from "./diagnostics";
 import { useStepScroll } from "./useStepScroll";
 import { SavedCommentTemplatePicker, useSavedCommentTemplates } from "./SavedCommentTemplatePicker";
+import XlsxPlanSourcePicker, { type XlsxPlanSource } from "./XlsxPlanSourcePicker";
 import { apiFetch } from "./apiClient";
 import { findActiveOperation, stopOperation } from "./activeOperations";
 import { countRu, rowForms, siteForms } from "./plural";
@@ -35,6 +36,7 @@ type PlanImport = {
   fileName: string;
   sheetName: string;
   rowCount: number;
+  sitesUnchecked?: boolean;
   counts: { ready: number; siteNotFound: number; engineerNotFound: number; invalid: number; duplicate: number };
   rows: ImportRow[];
 };
@@ -73,18 +75,22 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Не удалось выполнить операцию.";
 }
 
-function importRowProblem(row: ImportRow) {
+function importRowProblem(row: ImportRow, sitesUnchecked?: boolean) {
   const problems: string[] = [];
   if (!row.siteId) problems.push("Не указан номер площадки.");
-  else if (!row.yougileTaskId) problems.push("Площадка не найдена в активном плане YouGile.");
+  else if (!sitesUnchecked && !row.yougileTaskId) problems.push("Площадка не найдена в активном плане YouGile.");
   if (row.status === "DUPLICATE_SITE") problems.push("Площадка указана в XLSX больше одного раза.");
   if (!row.engineerName) problems.push("Не указано имя инженера.");
   else if (!row.engineerUserId) problems.push(`Инженер «${row.engineerName}» не найден в YouGile.`);
   return problems.join(" ");
 }
 
-export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => void }) {
+export default function XlsxAssignmentPage({ onComplete, initialImportId }: {
+  onComplete: () => void;
+  initialImportId?: string;
+}) {
   const [planImport, setPlanImport] = useState<PlanImport | null>(null);
+  const [source, setSource] = useState<XlsxPlanSource>(initialImportId ? "history" : "upload");
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
   const [preview, setPreview] = useState<AssignmentPreview | null>(null);
   const [comment, setComment] = useState("");
@@ -96,7 +102,7 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
   const [stopping, setStopping] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(Boolean(initialImportId));
   const [downloadingProblems, setDownloadingProblems] = useState(false);
   const [error, setError] = useState("");
   const [bulkWarning, setBulkWarning] = useState<PlanImport | null>(null);
@@ -143,7 +149,7 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
   // перезагрузки), подхватываем активную операцию этого типа и продолжаем
   // показывать её ход, как будто страницу не закрывали.
   useEffect(() => {
-    if (operationId) return;
+    if (operationId || initialImportId) return;
     const controller = new AbortController();
     void findActiveOperation("ASSIGN", controller.signal)
       .then((operation) => {
@@ -151,7 +157,7 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [operationId]);
+  }, [initialImportId, operationId]);
 
   const filteredRows = useMemo(() => {
     const rows = planImport?.rows ?? [];
@@ -208,12 +214,39 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
     }
   };
 
-  const applyWorkbook = (data: PlanImport) => {
+  const applyWorkbook = useCallback((data: PlanImport) => {
     setPlanImport(data);
     setSelectedRows(data.rows.filter((row) => row.status === "READY").map((row) => row.rowNumber));
     setPage(1);
     setQuery("");
-  };
+  }, []);
+
+  const openAuditPlan = useCallback(async (importId: string, signal?: AbortSignal) => {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await apiFetch(`/api/imports/${encodeURIComponent(importId)}/plan`, { signal });
+      const data = await response.json() as PlanImport & { error?: string };
+      if (!response.ok) throw new Error(data.error ?? "Не удалось открыть план из аудита.");
+      if (signal?.aborted) return;
+      if (data.counts.ready > largeSelectionThreshold) {
+        setBulkWarning(data);
+      } else {
+        applyWorkbook(data);
+      }
+    } catch (reason) {
+      if (!signal?.aborted) setError(errorMessage(reason));
+    } finally {
+      if (!signal?.aborted) setBusy(false);
+    }
+  }, [applyWorkbook]);
+
+  useEffect(() => {
+    if (!initialImportId) return;
+    const controller = new AbortController();
+    void openAuditPlan(initialImportId, controller.signal);
+    return () => controller.abort();
+  }, [initialImportId, openAuditPlan]);
 
   const toggleRow = (row: ImportRow) => {
     if (row.status !== "READY") return;
@@ -329,7 +362,7 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
       siteId: row.siteId,
       address: row.address,
       engineerName: row.engineerName,
-      problem: importRowProblem(row)
+      problem: importRowProblem(row, planImport.sitesUnchecked)
     })) ?? []),
     ...(operation?.items.filter((item) => item.status === "FAILED").map((item) => {
       const sourceRow = planImport?.rows.find((row) => row.siteId === item.siteId);
@@ -345,30 +378,23 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
 
   return (
     <section className="section-view assignment-page">
-      <div className="eyebrow"><span className="eyebrow-line" /> АВТОМАТИЧЕСКАЯ ПРОВЕРКА ПЛОЩАДОК И СОТРУДНИКОВ</div>
+      <div className="eyebrow"><span className="eyebrow-line" /> НАЗНАЧЕНИЕ ИНЖЕНЕРОВ ПО XLSX</div>
       <div className="sites-page-heading">
-        <div><h1>Назначить инженеров по XLSX</h1><p>Площадки и сотрудники сверяются с YouGile автоматически; для найденных строк можно добавить комментарий.</p></div>
-        {planImport && <span className="sites-total">{selectedReadyRows.length} из {planImport.counts.ready} совпавших строк</span>}
+        <div><h1>Массовое назначение инженеров</h1><p>Площадки и сотрудники сверяются с YouGile автоматически; для найденных строк можно добавить комментарий.</p></div>
+        {planImport && <span className="sites-total">{selectedReadyRows.length} из {planImport.counts.ready} {planImport.sitesUnchecked ? "строк для проверки" : "совпавших строк"}</span>}
       </div>
 
-      {error && <div className="assignment-error">{error}</div>}
+      {error && <div className="assignment-error"><AlertCircle size={15} />{error}</div>}
 
       {!planImport && !operationId ? (
-        <div className="panel xlsx-upload-panel">
-          <div className="xlsx-upload-icon"><FileSpreadsheet size={23} /></div>
-          <h2>Загрузите XLSX-план</h2>
-          <p>Автоматически проверим площадки и имена инженеров по актуальным данным YouGile.</p>
-          <label className={`xlsx-dropzone ${busy ? "xlsx-dropzone-busy" : ""}`}>
-            <Upload size={20} />
-            <strong>{busy ? "Проверяем площадки и инженеров…" : "Выберите файл .xlsx"}</strong>
-            <span>{busy ? "Пожалуйста, подождите" : "Файл обрабатывается локальным API сервера"}</span>
-            <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) void uploadWorkbook(file);
-            }} />
-          </label>
-        </div>
+        <XlsxPlanSourcePicker
+          mode="assign"
+          source={source}
+          busy={busy}
+          onSourceChange={(next) => { setSource(next); setError(""); }}
+          onUpload={(file) => void uploadWorkbook(file)}
+          onOpenAudit={([batch]) => { if (batch) void openAuditPlan(batch.id); }}
+        />
       ) : planImport ? (
         <>
           <div className="panel import-summary-panel">
@@ -378,8 +404,8 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
               <button className="text-button" disabled={operationPending} onClick={clearImport}>Загрузить другой XLSX</button>
             </div>
             <div className="import-counts">
-              <span className="import-count-ready"><CheckCircle2 size={15} /> Совпали с YouGile <strong>{planImport.counts.ready}</strong></span>
-              <span className="import-count-error"><AlertTriangle size={15} /> Площадка не найдена <strong>{planImport.counts.siteNotFound}</strong></span>
+              <span className="import-count-ready"><CheckCircle2 size={15} /> {planImport.sitesUnchecked ? "Готовы к проверке" : "Совпали с YouGile"} <strong>{planImport.counts.ready}</strong></span>
+              {!planImport.sitesUnchecked && <span className="import-count-error"><AlertTriangle size={15} /> Площадка не найдена <strong>{planImport.counts.siteNotFound}</strong></span>}
               {planImport.counts.engineerNotFound > 0 && <span className="import-count-error"><AlertTriangle size={15} /> Инженер не найден <strong>{planImport.counts.engineerNotFound}</strong></span>}
               {planImport.counts.duplicate > 0 && <span className="import-count-error"><AlertTriangle size={15} /> Дубликаты <strong>{planImport.counts.duplicate}</strong></span>}
               {planImport.counts.invalid > 0 && <span className="import-count-error"><AlertTriangle size={15} /> Некорректные строки <strong>{planImport.counts.invalid}</strong></span>}
@@ -402,7 +428,7 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
                   </span>
                   <span className="import-address" title={row.address ?? ""}>{row.address ?? "Адрес не указан"}</span>
                   <span className="import-engineer" title={row.engineerName ?? ""}>{row.engineerName ?? "Инженер не указан"}</span>
-                  <span><ImportRowBadge status={row.status} /></span>
+                  <span><ImportRowBadge status={row.status} sitesUnchecked={planImport.sitesUnchecked} /></span>
                 </label>
               ))}
             </div>
@@ -528,9 +554,9 @@ export default function XlsxAssignmentPage({ onComplete }: { onComplete: () => v
   );
 }
 
-function ImportRowBadge({ status }: { status: ImportRow["status"] }) {
+function ImportRowBadge({ status, sitesUnchecked }: { status: ImportRow["status"]; sitesUnchecked?: boolean }) {
   const label = {
-    READY: "Совпала",
+    READY: sitesUnchecked ? "К проверке" : "Совпала",
     SITE_NOT_FOUND: "Нет в YouGile",
     ENGINEER_NOT_FOUND: "Инженер не найден",
     INVALID_ROW: "Проверьте строку",

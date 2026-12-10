@@ -272,11 +272,11 @@ export default function XlsxWorkCheckPage() {
     try {
       const allItems: WorkCheckItem[] = [];
       for (const batch of selected) {
-        const response = await apiFetch(`/api/imports/${encodeURIComponent(batch.id)}`);
-        const data = await response.json() as { id?: string; fileName?: string; rowCount?: number; rows?: { rowNumber: number }[]; error?: string };
+        const response = await apiFetch(`/api/imports/${encodeURIComponent(batch.id)}/plan`);
+        const data = await response.json() as { importId?: string; fileName?: string; rowCount?: number; rows?: { rowNumber: number }[]; error?: string };
         if (!response.ok) throw new Error(data.error ?? `Не удалось загрузить XLSX «${batch.fileName}».`);
-        if (!data.id || !data.fileName || !data.rows) throw new Error(`Сервер вернул неполные данные XLSX «${batch.fileName}».`);
-        const part = await runCheckFile({ id: data.id, fileName: data.fileName, rowCount: data.rowCount ?? data.rows.length }, data.rows.map((row) => row.rowNumber));
+        if (!data.importId || !data.fileName || !data.rows) throw new Error(`Сервер вернул неполные данные XLSX «${batch.fileName}».`);
+        const part = await runCheckFile({ id: data.importId, fileName: data.fileName, rowCount: data.rowCount ?? data.rows.length }, data.rows.map((row) => row.rowNumber));
         allItems.push(...part.map((item) => ({ ...item, fileName: batch.fileName })));
       }
       setCheckedFile({ id: selected[0]!.id, fileName: `${selected.length} XLSX-файла`, rowCount: allItems.length });

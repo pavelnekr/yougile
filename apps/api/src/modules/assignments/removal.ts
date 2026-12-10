@@ -5,7 +5,9 @@ import type { OperationJob } from "../../jobs/queue.js";
 import { delayBetweenYougileActions } from "../../lib/action-delay.js";
 import { normalizeEngineerName } from "../../lib/engineer-name.js";
 import { describeError } from "../../lib/error-details.js";
+import { hasUncheckedImportSites } from "../imports/plan.js";
 import { getPlanColumn } from "../portal-config/service.js";
+import { getPlanSitesSnapshot, indexPlanTasksBySite } from "../sites/snapshot.js";
 import { getAssignmentUsers } from "../users/service.js";
 import { AssignmentValidationError, maxSitesPerOperation, readTask, tooManySitesError } from "./service.js";
 
@@ -60,6 +62,9 @@ export async function prepareImportRemoval(
 
   const employees = await getAssignmentUsers(client);
   const usersById = new Map(employees.map((user) => [user.id, user]));
+  const taskBySite = hasUncheckedImportSites(batch.metadata)
+    ? indexPlanTasksBySite((await getPlanSitesSnapshot(prisma, { requireCurrentConfig: true })).items)
+    : null;
   const siteIds = new Set<string>();
   const items = [];
   const excludedRows = [];
@@ -70,7 +75,7 @@ export async function prepareImportRemoval(
       !row.siteId ||
       !row.engineerName ||
       !row.engineerUserId ||
-      !row.yougileTaskId
+      (!row.yougileTaskId && !taskBySite)
     ) {
       throw new AssignmentValidationError(`Строка ${row.rowNumber}: площадка или инженер не сопоставлены с YouGile.`);
     }
@@ -84,11 +89,12 @@ export async function prepareImportRemoval(
       throw new AssignmentValidationError(`Инженер из строки ${row.rowNumber} больше не найден в YouGile. Загрузите XLSX ещё раз.`);
     }
 
-    const task = await readRemovalTask(client, row.yougileTaskId);
-    if (!task || !isActivePlanSite(task, row.siteId)) {
-      const reason = task
-        ? "Задача вышла из активного плана YouGile или её номер изменился."
-        : "YouGile не вернул задачу по сохранённому ID.";
+    const taskId = taskBySite ? taskBySite.get(row.siteId)?.taskId : row.yougileTaskId;
+    const task = taskId ? await readRemovalTask(client, taskId) : null;
+    if (!taskId || !task || !isActivePlanSite(task, row.siteId)) {
+      const reason = !taskId ? "Площадка не найдена в активном плане YouGile."
+        : task ? "Задача вышла из активного плана YouGile или её номер изменился."
+          : "YouGile не вернул задачу по сохранённому ID.";
       if (options.preview) {
         excludedRows.push({
           importId: batch.id, fileName: batch.fileName, rowNumber: row.rowNumber, siteId: row.siteId,
@@ -105,7 +111,7 @@ export async function prepareImportRemoval(
       importRowId: row.id,
       siteId: row.siteId,
       address: row.address,
-      taskId: row.yougileTaskId,
+      taskId,
       title: task.title,
       engineerName: user.name,
       userId: user.id,
