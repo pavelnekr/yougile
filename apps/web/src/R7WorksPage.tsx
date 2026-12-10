@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { ArrowLeft, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, FileSpreadsheet, Filter, FilterX, LoaderCircle, RefreshCw } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import { R7ColumnFilter } from "./R7ColumnFilter";
@@ -15,7 +15,9 @@ type LoadState =
   | { state: "error"; message: string }
   | { state: "ready"; sheets: Sheet[] };
 
-const pageSize = 100;
+const pageSize = 500;
+const minColumnWidth = 88;
+const maxColumnWidth = 1200;
 
 const hiddenColumns = new Set([
   "пм",
@@ -26,6 +28,13 @@ const hiddenColumns = new Set([
   "площадка в списке обновления на по тспу 2.0",
   "объем работ по заявке смр",
   "номер этапа (0 - если нужна поддержка рдп)"
+]);
+
+const shortColumnLabels = new Map([
+  ["день/ночь", "День / ночь"],
+  ["время начала/период проведения работ по мск", "Время работ (МСК)"],
+  ["результат работ (заполняет pmo)", "Результат работ"],
+  ["кластер с (заполняется автоматически)", "Кластер С"]
 ]);
 
 function normalizeColumnName(name: string) {
@@ -41,6 +50,10 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
   const [filters, setFilters] = useState(new Map<number, ColumnFilter>());
   const [sort, setSort] = useState<TableSort | null>(null);
   const [openColumn, setOpenColumn] = useState<number | null>(null);
+  const [selectedRowNumbers, setSelectedRowNumbers] = useState(() => new Set<number>());
+  const [columnWidths, setColumnWidths] = useState(() => new Map<string, number[]>());
+  const tableRef = useRef<HTMLTableElement>(null);
+  const drag = useRef<{ pointerId: number; startX: number; widths: number[] } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,9 +82,13 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
 
   const sheets = data.state === "ready" ? data.sheets : [];
   const sheet = sheets[sheetIndex];
-  const visibleColumns = useMemo(() => sheet?.columns
-    .map((label, index) => ({ label, index }))
-    .filter(({ label }) => !hiddenColumns.has(normalizeColumnName(label))) ?? [], [sheet]);
+  const visibleColumns = useMemo(() => sheet?.columns.flatMap((label, index) => {
+    const normalized = normalizeColumnName(label).replace(/\s*\/\s*/g, "/");
+    if (hiddenColumns.has(normalized)) return [];
+    return [{ label, displayLabel: shortColumnLabels.get(normalized) ?? label, index }];
+  }) ?? [], [sheet]);
+  const layoutKey = useMemo(() => JSON.stringify([sheet?.name, visibleColumns.map(({ label }) => label)]), [sheet, visibleColumns]);
+  const widths = columnWidths.get(layoutKey);
   const visibleRows = useMemo(() => {
     if (!sheet) return [];
     const rows = filterRows(sheet.rows, filters);
@@ -81,6 +98,62 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
     ? distinctValues(filterRows(sheet.rows, filters, openColumn), openColumn)
     : [], [sheet, filters, openColumn]);
   const pageCount = Math.ceil(visibleRows.length / pageSize);
+  const pageRows = useMemo(() => visibleRows.slice(page * pageSize, (page + 1) * pageSize), [visibleRows, page]);
+  const selectedOnPage = pageRows.filter((row) => selectedRowNumbers.has(row.number)).length;
+  const pageSelected = pageRows.length > 0 && selectedOnPage === pageRows.length;
+
+  const updateSelection = useCallback((rows: WorkRow[], checked: boolean) => {
+    setSelectedRowNumbers((previous) => {
+      const next = new Set(previous);
+      for (const { number } of rows) {
+        if (checked) next.add(number);
+        else next.delete(number);
+      }
+      return next;
+    });
+  }, []);
+
+  const tableBody = useMemo(() => (
+    <tbody>
+      {pageRows.map((row) => {
+        const selected = selectedRowNumbers.has(row.number);
+        return (
+          <tr key={row.number} className={selected ? "r7-works-row-selected" : undefined}>
+            <td className="r7-works-selection-cell">
+              <input
+                type="checkbox"
+                aria-label={`Выбрать строку ${row.number} из XLSX`}
+                checked={selected}
+                onChange={(event) => updateSelection([row], event.target.checked)}
+              />
+            </td>
+            {visibleColumns.map(({ index }) => <td key={index}>{row.cells[index] ?? ""}</td>)}
+          </tr>
+        );
+      })}
+    </tbody>
+  ), [pageRows, selectedRowNumbers, updateSelection, visibleColumns]);
+
+  function measureWidths() {
+    return Array.from(tableRef.current?.tHead?.rows[0]?.cells ?? [], (cell) => cell.getBoundingClientRect().width);
+  }
+
+  function resizeColumn(position: number, startWidths: number[], delta: number) {
+    if (startWidths[position] === undefined || (!widths && delta === 0)) return;
+    const next = [...startWidths];
+    next[position] = Math.max(minColumnWidth, Math.min(maxColumnWidth, Math.round(startWidths[position] + delta)));
+    setColumnWidths((previous) => new Map(previous).set(layoutKey, next));
+  }
+
+  function beginResize(event: PointerEvent<HTMLSpanElement>) {
+    if (event.button !== 0 || drag.current) return;
+    const startWidths = widths ?? measureWidths();
+    if (!startWidths.length) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, widths: startWidths };
+  }
 
   function resetFilters() {
     setFilters(new Map());
@@ -91,6 +164,7 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
 
   function reload() {
     resetFilters();
+    setSelectedRowNumbers(new Set());
     setData({ state: "loading" });
     setRevision((current) => current + 1);
   }
@@ -111,6 +185,7 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
               <select value={sheetIndex} onChange={(event) => {
                 setSheetIndex(Number(event.target.value));
                 resetFilters();
+                setSelectedRowNumbers(new Set());
               }}>
                 {sheets.map((item, index) => <option key={item.name} value={index}>{item.name}</option>)}
               </select>
@@ -121,6 +196,9 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
           </button>
           {(filters.size > 0 || sort) && (
             <button className="outline-button" type="button" onClick={resetFilters}><FilterX size={14} /> Сбросить фильтры и сортировку</button>
+          )}
+          {selectedRowNumbers.size > 0 && (
+            <button className="text-button" type="button" onClick={() => setSelectedRowNumbers(new Set())}>Снять выделение</button>
           )}
         </div>
         {data.state === "loading" && (
@@ -136,32 +214,79 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
         {sheet && sheet.rows.length > 0 && visibleColumns.length > 0 && (
           <>
             <div className="planning-table-scroll" role="region" aria-label="Работы на выбранном листе" tabIndex={0}>
-              <table className="r7-works-table">
-                <thead><tr>{visibleColumns.map(({ label: column, index }) => {
-                  const direction = sort?.column === index ? sort.direction : undefined;
-                  const SortIcon = direction === "asc" ? ArrowUp : ArrowDown;
-                  return (
-                    <th key={index} scope="col" aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : undefined}>
-                      <button
-                        className={filters.has(index) ? "r7-filter-trigger r7-filter-trigger-active" : "r7-filter-trigger"}
-                        type="button" aria-haspopup="dialog" aria-expanded={openColumn === index}
-                        aria-label={`Фильтр столбца «${column}»${filters.has(index) ? ", активен" : ""}`}
-                        onClick={() => setOpenColumn(index)}
-                      >
-                        <span>{column}</span>
-                        {direction && <SortIcon size={13} aria-hidden="true" />}
-                        <Filter size={14} aria-hidden="true" />
-                      </button>
-                    </th>
-                  );
-                })}</tr></thead>
-                <tbody>
-                  {visibleRows.slice(page * pageSize, (page + 1) * pageSize).map((row) => (
-                    <tr key={row.number}>
-                      {visibleColumns.map(({ index }) => <td key={index}>{row.cells[index] ?? ""}</td>)}
-                    </tr>
-                  ))}
-                </tbody>
+              <table
+                className={widths ? "r7-works-table r7-works-table-sized" : "r7-works-table"}
+                ref={tableRef}
+                style={widths ? { width: widths.reduce((total, width) => total + width, 0) } : undefined}
+              >
+                {widths && (
+                  <colgroup>
+                    {widths.map((width, position) => <col key={position} style={{ width }} />)}
+                  </colgroup>
+                )}
+                <thead><tr>
+                  <th className="r7-works-selection-cell" scope="col">
+                    <input
+                      ref={(input) => {
+                        if (input) input.indeterminate = selectedOnPage > 0 && !pageSelected;
+                      }}
+                      type="checkbox"
+                      aria-label="Выбрать все строки на текущей странице"
+                      title="Выбрать все строки на текущей странице"
+                      checked={pageSelected}
+                      disabled={!pageRows.length}
+                      onChange={(event) => updateSelection(pageRows, event.target.checked)}
+                    />
+                  </th>
+                  {visibleColumns.map(({ label: column, displayLabel, index }, position) => {
+                    const direction = sort?.column === index ? sort.direction : undefined;
+                    const SortIcon = direction === "asc" ? ArrowUp : ArrowDown;
+                    return (
+                      <th key={index} scope="col" aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : undefined}>
+                        <button
+                          className={filters.has(index) ? "r7-filter-trigger r7-filter-trigger-active" : "r7-filter-trigger"}
+                          type="button" aria-haspopup="dialog" aria-expanded={openColumn === index}
+                          aria-label={`Фильтр столбца «${column}»${filters.has(index) ? ", активен" : ""}`}
+                          title={column}
+                          onClick={() => setOpenColumn(index)}
+                        >
+                          <span className="r7-filter-label">{displayLabel}</span>
+                          <span className="r7-filter-icons" aria-hidden="true">
+                            {direction && <SortIcon size={12} />}
+                            <Filter size={14} />
+                          </span>
+                        </button>
+                        <span
+                          className="r7-column-resize"
+                          role="separator"
+                          tabIndex={0}
+                          aria-orientation="vertical"
+                          aria-label={`Ширина столбца «${column}»`}
+                          aria-valuemin={minColumnWidth}
+                          aria-valuemax={maxColumnWidth}
+                          aria-valuenow={widths ? Math.round(widths[position + 1]) : undefined}
+                          title="Перетащите границу, чтобы изменить ширину"
+                          onPointerDown={beginResize}
+                          onPointerMove={(event) => {
+                            const active = drag.current;
+                            if (active?.pointerId === event.pointerId) {
+                              resizeColumn(position + 1, active.widths, event.clientX - active.startX);
+                            }
+                          }}
+                          onLostPointerCapture={(event) => {
+                            if (drag.current?.pointerId === event.pointerId) drag.current = null;
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                            event.preventDefault();
+                            resizeColumn(position + 1, widths ?? measureWidths(), event.key === "ArrowLeft" ? -16 : 16);
+                          }}
+                        />
+                      </th>
+                    );
+                  })}
+                </tr></thead>
+                {tableBody}
               </table>
             </div>
             {!visibleRows.length && <div className="planning-table-state">Нет работ по выбранным фильтрам.</div>}
@@ -169,6 +294,7 @@ export default function R7WorksPage({ onBack }: { onBack: () => void }) {
               <span>
                 {visibleRows.length ? `Строки ${page * pageSize + 1}–${Math.min((page + 1) * pageSize, visibleRows.length)} из ${visibleRows.length}` : "Найдено 0 строк"}
                 {filters.size > 0 && ` · Всего на листе: ${sheet.rows.length}`}
+                {selectedRowNumbers.size > 0 && ` · Выбрано на листе: ${selectedRowNumbers.size}`}
               </span>
               {pageCount > 1 && (
                 <div>

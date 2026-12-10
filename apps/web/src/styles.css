@@ -813,12 +813,30 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .r7-works-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 12px; }
 .r7-works-toolbar .field-label { min-width: min(220px, 100%); }
 .r7-works-table { width: 100%; border-collapse: separate; border-spacing: 0; }
-.r7-works-table th, .r7-works-table td { min-width: 90px; padding: 9px 12px; border-bottom: 1px solid #eef0f4; color: #465369; font-size: 12px; text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
-.r7-works-table th { position: sticky; top: 0; background: #f8f9fc; }
+.r7-works-table th, .r7-works-table td { border-bottom: 1px solid #eef0f4; color: #465369; font-size: 12px; text-align: left; vertical-align: middle; }
+.r7-works-table td { min-width: 90px; padding: 9px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.r7-works-table th { position: sticky; z-index: 1; top: 0; min-width: 108px; padding: 5px 7px; background: #f3f6fb; border-bottom-color: #dce4ef; }
+.r7-works-table th:has(.r7-column-resize) { padding-right: 14px; }
+.r7-works-table-sized { table-layout: fixed; }
+.r7-works-table-sized :is(th, td) { min-width: 0; }
+.r7-column-resize { position: absolute; z-index: 1; inset: 0 0 0 auto; width: 13px; cursor: col-resize; touch-action: pan-y; user-select: none; }
+.r7-column-resize::after { position: absolute; inset: 8px 4px; border-right: 1px solid #a5b5ce; content: ""; pointer-events: none; }
+.r7-column-resize:focus-visible { outline: 2px solid #4568cc; outline-offset: -2px; }
+.r7-column-resize:is(:focus-visible, :active)::after { border-color: #4568cc; }
+@media (hover: hover) {
+  .r7-column-resize:hover::after { border-color: #4568cc; }
+}
+.r7-works-table .r7-works-selection-cell { position: sticky; left: 0; width: 40px; min-width: 40px; padding-inline: 6px; text-align: center; border-right: 1px solid #eef0f4; }
+.r7-works-table th.r7-works-selection-cell { z-index: 2; }
+.r7-works-table td.r7-works-selection-cell { background: #fff; }
+.r7-works-table .r7-works-row-selected td { background: #edf4ff; }
+.r7-works-selection-cell input { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: #4568cc; cursor: pointer; }
 .r7-works-pagination { flex-wrap: wrap; padding: 8px 12px; font-size: 11px; }
 .r7-works-status { padding: 12px; }
-.r7-filter-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 30px; padding: 3px 5px; border: 0; border-radius: 5px; color: inherit; background: none; font: inherit; text-align: left; cursor: pointer; }
-.r7-filter-trigger svg { flex-shrink: 0; }
+.r7-filter-trigger { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 34px; padding: 4px 5px; border: 0; border-radius: 5px; color: inherit; background: none; font: inherit; line-height: 1.25; text-align: left; cursor: pointer; }
+.r7-filter-label { display: -webkit-box; min-width: 0; max-width: 22ch; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.r7-filter-icons { display: flex; flex: 0 0 auto; align-items: center; gap: 3px; color: #64758c; }
+.r7-filter-trigger-active .r7-filter-icons { color: inherit; }
 .r7-filter-trigger:is(:hover, :focus-visible, .r7-filter-trigger-active) { color: #244e9b; background: #e8effb; }
 .r7-filter-dialog { width: min(420px, calc(100% - 28px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid #dce5ef; border-radius: 12px; color: #24354b; background: #fff; }
 .r7-filter-dialog::backdrop { background: #13243d66; }
