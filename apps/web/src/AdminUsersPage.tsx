@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  Activity,
   AlertCircle,
   Ban,
   CheckCircle2,
-  Clock3,
-  FileSpreadsheet,
   KeyRound,
   LoaderCircle,
   RefreshCw,
@@ -18,24 +15,9 @@ import { apiFetch } from "./apiClient";
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
 import type { PortalUser } from "./LoginPage";
-import { activeForms, adminForms, blockedForms, countRu } from "./plural";
 import { PORTAL_VERSION } from "./version";
 
 type Period = "30" | "90" | "all";
-
-type AdminUserStats = {
-  operations: number;
-  succeeded: number;
-  partial: number;
-  failed: number;
-  inProgress: number;
-  sitesTotal: number;
-  sitesSucceeded: number;
-  sitesFailed: number;
-  imports: number;
-  byType: { ASSIGN: number; REMOVE: number; COMMENT: number; WORK_CHECK: number };
-  lastOperationAt: string | null;
-};
 
 type AdminUser = {
   id: string;
@@ -48,19 +30,7 @@ type AdminUser = {
   createdAt: string;
   activeSessions: number;
   lastSeenAt: string | null;
-  stats: AdminUserStats;
-};
-
-type AdminTotals = {
-  users: number;
-  active: number;
-  blocked: number;
-  admins: number;
-  operations: number;
-  failedOperations: number;
-  sitesSucceeded: number;
-  sitesFailed: number;
-  imports: number;
+  stats: { lastOperationAt: string | null };
 };
 
 // Подписи ролей для выпадающих списков. Значения совпадают с enum PortalRole.
@@ -77,13 +47,6 @@ const workspaces = [
   { value: "DAPS", label: "DAPS" },
   { value: "LTP", label: "1ЛТП" }
 ] as const;
-
-const operationTypeLabels: Record<string, string> = {
-  ASSIGN: "назначений",
-  REMOVE: "снятий",
-  COMMENT: "комментариев",
-  WORK_CHECK: "проверок работ"
-};
 
 const minPasswordLength = 8;
 
@@ -366,7 +329,6 @@ export default function AdminUsersPage({
 }) {
   const [period, setPeriod] = useState<Period>("30");
   const [items, setItems] = useState<AdminUser[]>([]);
-  const [totals, setTotals] = useState<AdminTotals | null>(null);
   const [loading, setLoading] = useState(true);
   const [pendingId, setPendingId] = useState("");
   const [passwordTarget, setPasswordTarget] = useState<AdminUser | null>(null);
@@ -378,12 +340,11 @@ export default function AdminUsersPage({
 
   const load = useCallback(async (days: Period, signal?: AbortSignal) => {
     const response = await apiFetch(`/api/admin/users?days=${days}`, signal ? { signal } : undefined);
-    const data = await response.json() as { items?: AdminUser[]; totals?: AdminTotals; error?: string };
-    if (!response.ok || !data.items || !data.totals) {
+    const data = await response.json() as { items?: AdminUser[]; error?: string };
+    if (!response.ok || !data.items) {
       throw new Error(data.error ?? "Не удалось загрузить учётные записи.");
     }
     setItems(data.items);
-    setTotals(data.totals);
   }, []);
 
   useEffect(() => {
@@ -507,8 +468,6 @@ export default function AdminUsersPage({
     }
   };
 
-  const periodLabel = period === "all" ? "за всё время" : `за ${period} дней`;
-
   return (
     <section className="section-view admin-page">
       <div className="eyebrow"><span className="eyebrow-line" /> АДМИНИСТРИРОВАНИЕ ПОРТАЛА</div>
@@ -517,10 +476,10 @@ export default function AdminUsersPage({
         <span className="section-hero-icon"><UsersRound size={22} /></span>
         <div>
           <h1>Учётные записи</h1>
-          <p>Кто работает в портале, с какими правами, и что сотрудники запускали {periodLabel}.</p>
+          <p>Учётные записи сотрудников, роли и доступ к разделам портала.</p>
         </div>
         <div className="admin-hero-actions">
-          <div className="history-period" role="group" aria-label="Период статистики">
+          <div className="history-period" role="group" aria-label="Период поиска последней операции">
             {(["30", "90", "all"] as Period[]).map((value) => (
               <button
                 key={value}
@@ -537,37 +496,6 @@ export default function AdminUsersPage({
           </button>
         </div>
       </div>
-
-      {totals && (
-        <div className="history-stat-grid admin-stat-grid">
-          <div className="panel history-stat-card">
-            <span className="history-stat-icon"><UsersRound size={16} /></span>
-            <span className="history-stat-label">Учётных записей</span>
-            <strong>{formatNumber(totals.users)}</strong>
-            <small>
-              {countRu(totals.active, activeForms)} · {countRu(totals.blocked, blockedForms)} · {countRu(totals.admins, adminForms)}
-            </small>
-          </div>
-          <div className="panel history-stat-card history-stat-blue">
-            <span className="history-stat-icon"><Activity size={16} /></span>
-            <span className="history-stat-label">Операций {periodLabel}</span>
-            <strong>{formatNumber(totals.operations)}</strong>
-            <small>ошибок: {formatNumber(totals.failedOperations)}</small>
-          </div>
-          <div className="panel history-stat-card history-stat-green">
-            <span className="history-stat-icon"><CheckCircle2 size={16} /></span>
-            <span className="history-stat-label">Площадок обработано</span>
-            <strong>{formatNumber(totals.sitesSucceeded)}</strong>
-            <small>с ошибкой: {formatNumber(totals.sitesFailed)}</small>
-          </div>
-          <div className="panel history-stat-card history-stat-violet">
-            <span className="history-stat-icon"><FileSpreadsheet size={16} /></span>
-            <span className="history-stat-label">Загрузок XLSX {periodLabel}</span>
-            <strong>{formatNumber(totals.imports)}</strong>
-            <small>файлов в плане работ</small>
-          </div>
-        </div>
-      )}
 
       {error && <div className="admin-feedback admin-feedback-error" role="alert"><AlertCircle size={15} />{error}</div>}
       {notice && <div className="admin-feedback admin-feedback-success" role="status"><CheckCircle2 size={15} />{notice}</div>}
@@ -589,9 +517,6 @@ export default function AdminUsersPage({
                   <th>Разделы</th>
                   <th>Доступ</th>
                   <th>Активность</th>
-                  <th>Операции {periodLabel}</th>
-                  <th>Площадки</th>
-                  <th>XLSX</th>
                   <th>Действия</th>
                 </tr>
               </thead>
@@ -655,20 +580,6 @@ export default function AdminUsersPage({
                         <span className="admin-cell-note">операция: {formatDateTime(user.stats.lastOperationAt)}</span>
                       </td>
                       <td>
-                        <strong>{formatNumber(user.stats.operations)}</strong>
-                        <span className="admin-cell-note">
-                          успешно {formatNumber(user.stats.succeeded + user.stats.partial)} · ошибок {formatNumber(user.stats.failed)}
-                        </span>
-                        <span className="admin-cell-note">
-                          {user.stats.byType.ASSIGN} {operationTypeLabels.ASSIGN} · {user.stats.byType.REMOVE} {operationTypeLabels.REMOVE} · {user.stats.byType.COMMENT} {operationTypeLabels.COMMENT} · {user.stats.byType.WORK_CHECK} {operationTypeLabels.WORK_CHECK}
-                        </span>
-                      </td>
-                      <td>
-                        <strong>{formatNumber(user.stats.sitesSucceeded)}</strong>
-                        <span className="admin-cell-note">из {formatNumber(user.stats.sitesTotal)} · ошибок {formatNumber(user.stats.sitesFailed)}</span>
-                      </td>
-                      <td>{formatNumber(user.stats.imports)}</td>
-                      <td>
                         <div className="admin-row-actions">
                           <button
                             className="admin-action-button"
@@ -715,11 +626,6 @@ export default function AdminUsersPage({
             {!items.length && <div className="admin-loading">Учётных записей нет.</div>}
           </div>
         )}
-
-        <p className="admin-panel-note">
-          <Clock3 size={13} /> Статистика собирается по операциям, у которых записан автор. Операции, запущенные до появления
-          автора в базе, остаются без владельца и здесь не видны.
-        </p>
       </div>
 
       {passwordTarget && (

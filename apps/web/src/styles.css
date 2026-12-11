@@ -1637,15 +1637,13 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .admin-hero { flex-wrap: wrap; }
 .admin-hero > div { min-width: 0; flex: 1 1 320px; }
 .admin-hero-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 8px; }
-.admin-stat-grid { margin-bottom: 15px; }
 .admin-feedback { display: flex; align-items: center; gap: 7px; margin-bottom: 11px; padding: 9px 11px; border-radius: 7px; font-size: 8px; }
 .admin-feedback-error { border: 1px solid #f0cfc4; color: #ad5f4a; background: #fbefec; }
 .admin-feedback-success { border: 1px solid #c9e6d8; color: #3f8163; background: #eaf6ef; }
 .admin-users-panel { display: grid; gap: 11px; margin-top: 15px; padding: 15px; }
 .admin-table-wrap { max-height: 520px; }
-.admin-users-table { min-width: 1080px; }
+.admin-users-table { min-width: 720px; }
 .admin-users-table td { max-width: 300px; white-space: normal; vertical-align: top; }
-.admin-users-table td > strong { display: block; color: #4a566c; font-size: 10px; }
 .admin-row-blocked td { opacity: .7; }
 /* .history-user-name > span красит любой вложенный span как кружок-аватар,
    поэтому для блока «имя + логин» переопределяем всё перечисленное. */
@@ -1668,7 +1666,6 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .admin-action-button { display: inline-flex; min-height: 26px; align-items: center; gap: 5px; padding: 0 8px; border: 1px solid #e6eaf1; border-radius: 5px; color: #66728a; background: #fff; font-size: 7px; cursor: pointer; }
 .admin-action-button:disabled { opacity: .45; cursor: not-allowed; }
 .admin-loading { display: flex; min-height: 95px; align-items: center; justify-content: center; gap: 8px; color: #9aa2b0; font-size: 8px; }
-.admin-panel-note { display: flex; align-items: center; gap: 6px; color: #a0a7b3; font-size: 7px; }
 
 /* Модальные окна админки: смена пароля и создание записи. */
 .modal-overlay { position: fixed; z-index: 60; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(33, 41, 56, .38); }
