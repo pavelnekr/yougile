@@ -67,6 +67,7 @@ import MetabaseDashboardPage from "./MetabaseDashboardPage.js";
 import LtpShiftReportPage from "./LtpShiftReportPage.js";
 import Ltp2CalendarPage from "./Ltp2CalendarPage.js";
 import Ltp2VacationSettingsPage from "./Ltp2VacationSettingsPage.js";
+import LtpShiftSummaryPage from "./LtpShiftSummaryPage.js";
 import { syncSectionUrl, useSectionUrl, type Section } from "./router.js";
 import LoginPage, { type PortalUser } from "./LoginPage.js";
 import { apiFetch, onSessionExpired } from "./apiClient.js";
@@ -134,7 +135,7 @@ type AvrSitesList = {
 const navigation: { label: Section; icon: typeof LayoutDashboard; number?: 1 | 2; adminOnly?: boolean }[] = [
   { label: "Управление работами в YouGile", icon: LayoutDashboard },
   { label: "DAPS", icon: Sparkles },
-  { label: "1ЛТП", icon: LayoutDashboard },
+  { label: "1ЛТП", icon: Square, number: 1 },
   { label: "2ЛТП", icon: Square, number: 2 },
   { label: "Согласование/Оповещение", icon: BellRing },
   { label: "Планирование Работ", icon: CalendarDays },
@@ -155,6 +156,7 @@ const workspaceBySection: Partial<Record<Section, string>> = {
   "Справочник ресурсов 1ЛТП": "LTP",
   "Дашборды Metabase": "LTP",
   "Передача смены 1ЛТП": "LTP",
+  "Сводный отчет по смене": "LTP",
   "Ежедневный отчет по KPI": "DAPS",
   "Netbox": "DAPS",
   "Генератор Площадок": "DAPS",
@@ -494,6 +496,7 @@ function App() {
     "Справочник ресурсов 1ЛТП": "1ЛТП",
     "Дашборды Metabase": "1ЛТП",
     "Передача смены 1ЛТП": "1ЛТП",
+    "Сводный отчет по смене": "1ЛТП",
     "Календарь": "2ЛТП",
     "Настройки 2ЛТП": "2ЛТП",
     "Согласование АВР": "Согласование/Оповещение",
@@ -567,7 +570,8 @@ function App() {
                         { title: "Журнал блокировок", section: "Журнал блокировок 1ЛТП" as Section },
                         { title: "Справочник ресурсов", section: "Справочник ресурсов 1ЛТП" as Section },
                         { title: "Дашборды Metabase", section: "Дашборды Metabase" as Section },
-                        { title: "Передача смены", section: "Передача смены 1ЛТП" as Section }
+                        { title: "Передача смены", section: "Передача смены 1ЛТП" as Section },
+                        { title: "Сводный отчет по смене", section: "Сводный отчет по смене" as Section }
                       ]
                       : label === "2ЛТП"
                         ? [
@@ -666,7 +670,7 @@ function App() {
           ) : activeSection === "DAPS" ? (
             <DapsLandingPage onNavigate={chooseSection} />
           ) : activeSection === "1ЛТП" ? (
-            <LtpLandingPage onOpenLog={() => chooseSection("Журнал блокировок 1ЛТП")} onOpenResources={() => chooseSection("Справочник ресурсов 1ЛТП")} onOpenMetabase={() => chooseSection("Дашборды Metabase")} onOpenShiftReport={() => chooseSection("Передача смены 1ЛТП")} />
+            <LtpLandingPage onOpenLog={() => chooseSection("Журнал блокировок 1ЛТП")} onOpenResources={() => chooseSection("Справочник ресурсов 1ЛТП")} onOpenMetabase={() => chooseSection("Дашборды Metabase")} onOpenShiftReport={() => chooseSection("Передача смены 1ЛТП")} onOpenShiftSummary={() => chooseSection("Сводный отчет по смене")} />
           ) : activeSection === "2ЛТП" ? (
             <section className="section-view">
               <div className="section-hero">
@@ -708,6 +712,8 @@ function App() {
             <MetabaseDashboardPage onBack={() => chooseSection("1ЛТП")} />
           ) : activeSection === "Передача смены 1ЛТП" ? (
             <LtpShiftReportPage onBack={() => chooseSection("1ЛТП")} canEdit={sessionUser.role !== "VIEWER"} />
+          ) : activeSection === "Сводный отчет по смене" ? (
+            <LtpShiftSummaryPage onBack={() => chooseSection("1ЛТП")} />
           ) : activeSection === "Ежедневный отчет по KPI" ? (
             <DapsDailyKpiPage canEdit={sessionUser.role !== "VIEWER"} onBack={() => chooseSection("DAPS")} />
           ) : activeSection === "Netbox" ? (
@@ -889,7 +895,7 @@ function ProfilePage({ user, onBack, onUserUpdated }: { user: PortalUser; onBack
   );
 }
 
-function LtpLandingPage({ onOpenLog, onOpenResources, onOpenMetabase, onOpenShiftReport }: { onOpenLog: () => void; onOpenResources: () => void; onOpenMetabase: () => void; onOpenShiftReport: () => void }) {
+function LtpLandingPage({ onOpenLog, onOpenResources, onOpenMetabase, onOpenShiftReport, onOpenShiftSummary }: { onOpenLog: () => void; onOpenResources: () => void; onOpenMetabase: () => void; onOpenShiftReport: () => void; onOpenShiftSummary: () => void }) {
   return (
     <section className="section-view">
       <div className="eyebrow"><span className="eyebrow-line" /> 1ЛТП</div>
@@ -907,8 +913,14 @@ function LtpLandingPage({ onOpenLog, onOpenResources, onOpenMetabase, onOpenShif
         <button type="button" className="action-card" onClick={onOpenShiftReport}>
           <div className="action-card-top"><span className="action-icon green"><ClipboardList size={19} /></span></div>
           <h3>Передача смены</h3>
-          <p>Сводный отчёт по ключевым показателям и событиям смены.</p>
+          <p>Заполнение показателей и событий для передачи следующей смене.</p>
           <span className="action-link">Открыть отчёт <ArrowRight size={15} /></span>
+        </button>
+        <button type="button" className="action-card" onClick={onOpenShiftSummary}>
+          <div className="action-card-top"><span className="action-icon green"><BarChart3 size={19} /></span></div>
+          <h3>Сводный отчет по смене</h3>
+          <p>Показатели всех сохранённых смен в одной таблице.</p>
+          <span className="action-link">Открыть сводку <ArrowRight size={15} /></span>
         </button>
       </section>
       <section className="section-heading">

@@ -21,6 +21,7 @@ export type Section =
   | "Справочник ресурсов 1ЛТП"
   | "Дашборды Metabase"
   | "Передача смены 1ЛТП"
+  | "Сводный отчет по смене"
   | "Ежедневный отчет по KPI"
   | "Netbox"
   | "Генератор Площадок"
@@ -55,6 +56,7 @@ export const sectionSlugs: Record<Section, string> = {
   "Справочник ресурсов 1ЛТП": "1ltp/resources",
   "Дашборды Metabase": "1ltp/metabase",
   "Передача смены 1ЛТП": "1ltp/shift-report",
+  "Сводный отчет по смене": "1ltp/shift-summary",
   "Ежедневный отчет по KPI": "daps/daily-kpi",
   "Netbox": "daps/netbox",
   "Генератор Площадок": "daps/site-generator",

@@ -234,9 +234,17 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
   const [metrics, setMetrics] = useState<ShiftMetrics>(initialMetrics);
   const [errorEntries, setErrorEntries] = useState<ErrorEntry[]>([createErrorEntry()]);
   const [tapEntries, setTapEntries] = useState<TapEntry[]>([createTapEntry()]);
+  const filledTapEntries = tapEntries.filter(isFilledTapEntry);
   const [tapDeviceLookups, setTapDeviceLookups] = useState<Record<number, TapDeviceLookup>>({});
   const [szrEntries, setSzrEntries] = useState<SzrEntry[]>([createSzrEntry()]);
+  const filledSzrEntries = szrEntries.filter(isFilledSzrEntry);
   const [asbiEntries, setAsbiEntries] = useState<AsbiEntry[]>([createAsbiEntry()]);
+  const filledAsbiEntries = asbiEntries.filter(isFilledAsbiEntry);
+  const asbiCounts: Partial<ShiftMetrics> = {
+    asbiP1: filledAsbiEntries.filter(({ priority }) => priority === "P1").length,
+    asbiP2: filledAsbiEntries.filter(({ priority }) => priority === "P2").length,
+    asbiNotComplP1P2: filledAsbiEntries.length
+  };
   const [naumenEntries, setNaumenEntries] = useState<NaumenEntry[]>([createNaumenEntry()]);
   const [importantEvents, setImportantEvents] = useState<ImportantEventEntry[]>([createImportantEvent()]);
   const [politicsEntries, setPoliticsEntries] = useState<PoliticsEntry[]>([createPoliticsEntry()]);
@@ -339,9 +347,6 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
           setMetrics({
             ...initialMetrics,
             ...data.metrics,
-            tapAll: data.tapRows?.length || data.metrics.tapAll,
-            szrAll: data.szrRows?.length || data.metrics.szrAll,
-            asbiAll: data.asbiRows?.length || data.metrics.asbiAll,
             naumenLongTt: data.naumenRows?.length || data.metrics.naumenLongTt,
             events: data.importantEventRows?.length || data.metrics.events,
             politics: data.politicsRows?.length || data.metrics.politics,
@@ -415,7 +420,6 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
       ? { ...entry, [key]: value, ...(key === "area" && entry.area.trim() !== value.trim() ? { device: "" } : {}) }
       : entry);
     setTapEntries(updated);
-    setMetrics((current) => ({ ...current, tapAll: updated.filter(isFilledTapEntry).length }));
     setError("");
     setNotice("");
   };
@@ -423,7 +427,6 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
   const removeTapEntry = (id: number) => {
     const updated = tapEntries.filter((entry) => entry.id !== id);
     setTapEntries(updated.length ? updated : [createTapEntry()]);
-    setMetrics((current) => ({ ...current, tapAll: updated.filter(isFilledTapEntry).length }));
     setError("");
     setNotice("");
   };
@@ -433,7 +436,6 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
   const updateSzrEntry = (id: number, key: keyof Omit<SzrEntry, "id">, value: string) => {
     const updated = szrEntries.map((entry) => entry.id === id ? { ...entry, [key]: value } : entry);
     setSzrEntries(updated);
-    setMetrics((current) => ({ ...current, szrAll: updated.filter(isFilledSzrEntry).length }));
     setError("");
     setNotice("");
   };
@@ -441,7 +443,6 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
   const removeSzrEntry = (id: number) => {
     const updated = szrEntries.filter((entry) => entry.id !== id);
     setSzrEntries(updated.length ? updated : [createSzrEntry()]);
-    setMetrics((current) => ({ ...current, szrAll: updated.filter(isFilledSzrEntry).length }));
     setError("");
     setNotice("");
   };
@@ -451,7 +452,6 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
   const updateAsbiEntry = (id: number, key: keyof Omit<AsbiEntry, "id">, value: string) => {
     const updated = asbiEntries.map((entry) => entry.id === id ? { ...entry, [key]: value } : entry);
     setAsbiEntries(updated);
-    setMetrics((current) => ({ ...current, asbiAll: updated.filter(isFilledAsbiEntry).length }));
     setError("");
     setNotice("");
   };
@@ -459,7 +459,6 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
   const removeAsbiEntry = (id: number) => {
     const updated = asbiEntries.filter((entry) => entry.id !== id);
     setAsbiEntries(updated.length ? updated : [createAsbiEntry()]);
-    setMetrics((current) => ({ ...current, asbiAll: updated.filter(isFilledAsbiEntry).length }));
     setError("");
     setNotice("");
   };
@@ -552,12 +551,15 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
           shiftNumber,
           supervisor,
           ...metrics,
+          tapControl: filledTapEntries.length,
+          szrNotCompl: filledSzrEntries.length,
+          ...asbiCounts,
           errorRows: errorEntries
             .filter(isFilledErrorEntry)
             .map(({ tt, type, situation, question, solution, inBz, action }) => ({ tt, type, situation, question, solution, inBz, action })),
-          tapRows: tapEntries.filter(isFilledTapEntry).map(({ eventDate, area, device, alert, tt, control, actions }) => ({ eventDate, area, device, alert, tt, control, actions })),
-          szrRows: szrEntries.filter(isFilledSzrEntry).map(({ alertTime, resource, notifyTime, notification, managementCall, processTime, reason }) => ({ alertTime, resource, notifyTime, notification, managementCall, processTime, reason })),
-          asbiRows: asbiEntries.filter(isFilledAsbiEntry).map(({ tt, priority, description, status, responsibleUnit }) => ({ tt, priority, description, status, responsibleUnit })),
+          tapRows: filledTapEntries.map(({ eventDate, area, device, alert, tt, control, actions }) => ({ eventDate, area, device, alert, tt, control, actions })),
+          szrRows: filledSzrEntries.map(({ alertTime, resource, notifyTime, notification, managementCall, processTime, reason }) => ({ alertTime, resource, notifyTime, notification, managementCall, processTime, reason })),
+          asbiRows: filledAsbiEntries.map(({ tt, priority, description, status, responsibleUnit }) => ({ tt, priority, description, status, responsibleUnit })),
           naumenRows: naumenEntries.filter(isFilledNaumenEntry).map(({ tt, responsible, timeInWork, reason, lastAction, nextAction }) => ({ tt, responsible, timeInWork, reason, lastAction, nextAction })),
           importantEventRows: importantEvents.filter(isFilledImportantEvent).map(({ eventTime, eventName, whatHappened, todoControl, deadline, ttLink }) => ({ eventTime, eventName, whatHappened, todoControl, deadline, ttLink })),
           politicsRows: politicsEntries.filter(isFilledPoliticsEntry).map(({ time, scope, policy, basis, control }) => ({ time, scope, policy, basis, control })),
@@ -784,18 +786,17 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
           </section>;
         }
         if (section.fields[0]?.key === "asbiAll") {
-          const filledAsbiEntries = asbiEntries.filter(isFilledAsbiEntry).length;
-          const hasData = filledAsbiEntries > 0 || section.fields.some(({ key }) => metrics[key] > 0);
+          const hasData = section.fields.some(({ key }) => (asbiCounts[key] ?? metrics[key]) > 0);
           return <section className={`panel ltp-shift-summary-card ltp-shift-asbi-card ${hasData ? "has-data" : ""}`} key={section.title}>
             <div className="ltp-shift-card-heading">
               <span className={`ltp-shift-card-icon tone-${section.tone}`}><SectionIcon size={16} /></span>
               <div className="ltp-shift-card-title"><small>НАПРАВЛЕНИЕ {String(index + 1).padStart(2, "0")}</small><h3>{section.title}</h3></div>
-              <span className="ltp-shift-card-count">{filledAsbiEntries} записей</span>
+              <span className="ltp-shift-card-count">{filledAsbiEntries.length} записей</span>
             </div>
             <div className="ltp-shift-tap-summary">
               {section.fields.map((field) => <label className="field-label" key={field.key} htmlFor={`ltp-shift-${field.key}`}>
                 {field.label}
-                <input id={`ltp-shift-${field.key}`} type="number" min="0" step="1" value={metrics[field.key]} disabled={saving || reportLoading || field.key === "asbiAll"} onChange={(event) => updateMetric(field.key, event.target.value)} />
+                <input id={`ltp-shift-${field.key}`} type="number" min="0" step="1" value={asbiCounts[field.key] ?? metrics[field.key]} disabled={saving || reportLoading} readOnly={asbiCounts[field.key] !== undefined} onChange={(event) => updateMetric(field.key, event.target.value)} />
               </label>)}
             </div>
             <div className="ltp-shift-error-entries">
@@ -807,7 +808,16 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
                 </div>
                 <div className="ltp-shift-error-entry-meta ltp-shift-asbi-entry-meta">
                   <label className="field-label">№ ТТ<input value={entry.tt} disabled={saving || reportLoading} onChange={(event) => updateAsbiEntry(entry.id, "tt", event.target.value)} /></label>
-                  <label className="field-label">Приоритет<input value={entry.priority} disabled={saving || reportLoading} onChange={(event) => updateAsbiEntry(entry.id, "priority", event.target.value)} /></label>
+                  <label className="field-label">Приоритет
+                    <select value={entry.priority} disabled={saving || reportLoading} onChange={(event) => updateAsbiEntry(entry.id, "priority", event.target.value)}>
+                      <option value="">Выберите приоритет</option>
+                      {entry.priority && entry.priority !== "P1" && entry.priority !== "P2" && (
+                        <option value={entry.priority} disabled>{entry.priority}</option>
+                      )}
+                      <option value="P1">P1</option>
+                      <option value="P2">P2</option>
+                    </select>
+                  </label>
                   <label className="field-label">Текущий статус<input value={entry.status} disabled={saving || reportLoading} onChange={(event) => updateAsbiEntry(entry.id, "status", event.target.value)} /></label>
                   <label className="field-label">Ответственный / подразделение<input value={entry.responsibleUnit} disabled={saving || reportLoading} onChange={(event) => updateAsbiEntry(entry.id, "responsibleUnit", event.target.value)} /></label>
                 </div>
@@ -823,18 +833,17 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
           </section>;
         }
         if (section.fields[0]?.key === "szrAll") {
-          const filledSzrEntries = szrEntries.filter(isFilledSzrEntry).length;
-          const hasData = filledSzrEntries > 0 || section.fields.some(({ key }) => metrics[key] > 0);
+          const hasData = filledSzrEntries.length > 0 || metrics.szrAll > 0 || metrics.szrCompl > 0;
           return <section className={`panel ltp-shift-summary-card ltp-shift-szr-card ${hasData ? "has-data" : ""}`} key={section.title}>
             <div className="ltp-shift-card-heading">
               <span className={`ltp-shift-card-icon tone-${section.tone}`}><SectionIcon size={16} /></span>
               <div className="ltp-shift-card-title"><small>НАПРАВЛЕНИЕ {String(index + 1).padStart(2, "0")}</small><h3>{section.title}</h3></div>
-              <span className="ltp-shift-card-count">{filledSzrEntries} {filledSzrEntries === 1 ? "событие" : "событий"}</span>
+              <span className="ltp-shift-card-count">{filledSzrEntries.length} {filledSzrEntries.length === 1 ? "событие" : "событий"}</span>
             </div>
             <div className="ltp-shift-tap-summary">
               {section.fields.map((field) => <label className="field-label" key={field.key} htmlFor={`ltp-shift-${field.key}`}>
                 {field.label}
-                <input id={`ltp-shift-${field.key}`} type="number" min="0" step="1" value={metrics[field.key]} disabled={saving || reportLoading || field.key === "szrAll"} onChange={(event) => updateMetric(field.key, event.target.value)} />
+                <input id={`ltp-shift-${field.key}`} type="number" min="0" step="1" value={field.key === "szrNotCompl" ? filledSzrEntries.length : metrics[field.key]} disabled={saving || reportLoading} readOnly={field.key === "szrNotCompl"} onChange={(event) => updateMetric(field.key, event.target.value)} />
               </label>)}
             </div>
             <div className="ltp-shift-error-entries">
@@ -864,18 +873,17 @@ export default function LtpShiftReportPage({ onBack, canEdit }: { onBack: () => 
           </section>;
         }
         if (section.fields[0]?.key === "tapAll") {
-          const filledTapEntries = tapEntries.filter(isFilledTapEntry).length;
-          const hasData = filledTapEntries > 0 || section.fields.some(({ key }) => metrics[key] > 0);
+          const hasData = filledTapEntries.length > 0 || metrics.tapAll > 0 || metrics.tapInfluence > 0;
           return <section className={`panel ltp-shift-summary-card ltp-shift-tap-card ${hasData ? "has-data" : ""}`} key={section.title}>
             <div className="ltp-shift-card-heading">
               <span className={`ltp-shift-card-icon tone-${section.tone}`}><SectionIcon size={16} /></span>
               <div className="ltp-shift-card-title"><small>НАПРАВЛЕНИЕ {String(index + 1).padStart(2, "0")}</small><h3>{section.title}</h3></div>
-              <span className="ltp-shift-card-count">{filledTapEntries} {filledTapEntries === 1 ? "событие" : "событий"}</span>
+              <span className="ltp-shift-card-count">{filledTapEntries.length} {filledTapEntries.length === 1 ? "событие" : "событий"}</span>
             </div>
             <div className="ltp-shift-tap-summary">
               {section.fields.map((field) => <label className="field-label" key={field.key} htmlFor={`ltp-shift-${field.key}`}>
                 {field.label}
-                <input id={`ltp-shift-${field.key}`} type="number" min="0" step="1" value={metrics[field.key]} disabled={saving || reportLoading || field.key === "tapAll"} onChange={(event) => updateMetric(field.key, event.target.value)} />
+                <input id={`ltp-shift-${field.key}`} type="number" min="0" step="1" value={field.key === "tapControl" ? filledTapEntries.length : metrics[field.key]} disabled={saving || reportLoading} readOnly={field.key === "tapControl"} onChange={(event) => updateMetric(field.key, event.target.value)} />
               </label>)}
             </div>
             <div className="ltp-shift-tap-entries">

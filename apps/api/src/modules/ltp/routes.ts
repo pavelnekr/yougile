@@ -13,6 +13,18 @@ import { BlocksLogUploadError, readBlocksLogZip } from "./blocks-log-upload.js";
 const columns = ["siteCode", "eventTs", "filterIp", "localIp", "localPort", "remoteIp", "remotePort", "objectId", "behaviour", "type", "protocol", "extractedSNI"] as const;
 const maxBlocksLogRows = 100_000;
 const rowSchema = z.object(Object.fromEntries(columns.map((key) => [key, z.string().max(4000)])) as Record<typeof columns[number], z.ZodString>);
+const shiftDateSchema = z.string().date();
+const filledTapRow = Prisma.sql`CONCAT_WS('', event_date, area, device, alert, tt, control, actions) ~ '[^[:space:]]'`;
+const filledSzrRow = Prisma.sql`(
+  CONCAT_WS('', alert_time, resource, notification_time, processing_time, reason) ~ '[^[:space:]]'
+  OR notification = 'Нет' OR management_call = 'Нет'
+)`;
+const filledAsbiRow = Prisma.sql`CONCAT_WS('', tt, priority, description, status, responsible_unit) ~ '[^[:space:]]'`;
+const asbiPrioritySql = Prisma.sql`REPLACE(UPPER(REGEXP_REPLACE(priority, '^[[:space:]]+|[[:space:]]+$', '', 'g')), 'Р', 'P')`;
+
+function normalizeAsbiPriority(value: string) {
+  return value.trim().toUpperCase().replace("Р", "P");
+}
 
 function parseCsvLine(line: string) {
   const result: string[] = [];
@@ -76,6 +88,66 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
     }
   });
 
+  app.get("/api/ltp/shift-summary", { preHandler: readAccess }, async (request, reply) => {
+    const query = z.object({
+      page: z.coerce.number().int().min(1).max(100_000).default(1),
+      from: shiftDateSchema.optional(),
+      to: shiftDateSchema.optional(),
+      shift: z.enum(["1", "2", "3", "4"]).optional(),
+      supervisor: z.string().trim().max(200).optional(),
+      order: z.enum(["newest", "oldest"]).default("newest")
+    }).refine(({ from, to }) => !from || !to || from <= to, {
+      message: "Дата начала периода должна быть раньше даты окончания или совпадать с ней."
+    }).safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: "Проверьте параметры фильтрации и период отчёта." });
+
+    const { page, from, to, shift, supervisor, order } = query.data;
+    const pageSize = 50;
+    const conditions = [Prisma.sql`date IS NOT NULL`];
+    if (from) conditions.push(Prisma.sql`date >= ${from}::date`);
+    if (to) conditions.push(Prisma.sql`date < (${to}::date + 1)`);
+    if (shift) conditions.push(Prisma.sql`shift_num::text = ${shift}`);
+    if (supervisor) conditions.push(Prisma.sql`STRPOS(LOWER(fio), LOWER(${supervisor})) > 0`);
+    const direction = order === "oldest" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+
+    try {
+      const db = await database();
+      const rows = await db.$queryRaw<Record<string, unknown>[]>(Prisma.sql`
+        WITH selected_reports AS (
+          SELECT * FROM ltp_1.shift_report
+          WHERE ${Prisma.join(conditions, " AND ")}
+          ORDER BY date ${direction}
+          LIMIT ${pageSize + 1} OFFSET ${(page - 1) * pageSize}
+        )
+        SELECT TO_CHAR(date, 'YYYY-MM-DD') AS date, shift_num, fio,
+          tap_all, tap_influence,
+          (SELECT COUNT(*) FROM ltp_1.tap_1 WHERE tap_1.date = shift_report.date::date AND ${filledTapRow}) AS tap_control,
+          szr_all, szr_compl,
+          (SELECT COUNT(*) FROM ltp_1.szr_2 WHERE szr_2.date = shift_report.date::date AND ${filledSzrRow}) AS szr_not_compl,
+          asbi_all, asbi_counts.p1 AS asbi_p1, asbi_counts.p2 AS asbi_p2, asbi_drop_traffic_all, asbi_drop_traffic_compl,
+          asbi_counts.total AS asbi_not_compl_p1_p2, naumen_long_tt, events, politics, bz, errors
+        FROM selected_reports AS shift_report
+        CROSS JOIN LATERAL (
+          SELECT COUNT(*) AS total,
+            COUNT(*) FILTER (WHERE ${asbiPrioritySql} = 'P1') AS p1,
+            COUNT(*) FILTER (WHERE ${asbiPrioritySql} = 'P2') AS p2
+          FROM ltp_1.asbi_3
+          WHERE asbi_3.date = shift_report.date::date AND ${filledAsbiRow}
+        ) AS asbi_counts
+        ORDER BY shift_report.date ${direction}
+      `);
+      return {
+        rows: rows.slice(0, pageSize).map((row) => Object.fromEntries(
+          Object.entries(row).map(([key, value]) => [key, value == null ? null : String(value)])
+        )),
+        hasNextPage: rows.length > pageSize
+      };
+    } catch (error) {
+      request.log.error({ err: error }, "Could not load LTP shift summary");
+      return reply.code(503).send({ error: "Не удалось загрузить сводный отчет по смене." });
+    }
+  });
+
   app.get("/api/ltp/shift-report/supervisors", { preHandler: readAccess }, async (request, reply) => {
     try {
       const db = await database();
@@ -103,9 +175,9 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
     try {
       const db = await database();
       const rows = await db.$queryRaw<Record<string, unknown>[]>(Prisma.sql`
-        SELECT shift_num, fio, tap_all, tap_influence, tap_control,
-          szr_all, szr_compl, szr_not_compl, asbi_all, asbi_p1, asbi_p2,
-          asbi_drop_traffic_all, asbi_drop_traffic_compl, asbi_not_compl_p1_p2,
+        SELECT shift_num, fio, tap_all, tap_influence,
+          szr_all, szr_compl, asbi_all,
+          asbi_drop_traffic_all, asbi_drop_traffic_compl,
           naumen_long_tt, events, politics, bz, errors
         FROM ltp_1.shift_report
         WHERE date::date = ${date.data}::date
@@ -120,20 +192,20 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
       const tapRows = await db.$queryRaw<Record<string, unknown>[]>(Prisma.sql`
         SELECT TO_CHAR(event_date, 'YYYY-MM-DD') AS event_date, area, device, alert, tt, control, actions
         FROM ltp_1.tap_1
-        WHERE date = ${date.data}::date
+        WHERE date = ${date.data}::date AND ${filledTapRow}
         ORDER BY id
       `);
       const szrRows = await db.$queryRaw<Record<string, unknown>[]>(Prisma.sql`
         SELECT alert_time, resource, TO_CHAR(notification_time, 'HH24:MI') AS notification_time,
           notification, management_call, TO_CHAR(processing_time, 'HH24:MI') AS processing_time, reason
         FROM ltp_1.szr_2
-        WHERE date = ${date.data}::date
+        WHERE date = ${date.data}::date AND ${filledSzrRow}
         ORDER BY id
       `);
       const asbiRows = await db.$queryRaw<Record<string, unknown>[]>(Prisma.sql`
         SELECT tt, priority, description, status, responsible_unit
         FROM ltp_1.asbi_3
-        WHERE date = ${date.data}::date
+        WHERE date = ${date.data}::date AND ${filledAsbiRow}
         ORDER BY id
       `);
       const naumenRows = await db.$queryRaw<Record<string, unknown>[]>(Prisma.sql`
@@ -166,16 +238,24 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
         const parsed = Number(value ?? 0);
         return Number.isFinite(parsed) ? parsed : 0;
       };
+      const asbiEntries = asbiRows.map((entry) => ({
+        tt: String(entry.tt ?? ""),
+        priority: normalizeAsbiPriority(String(entry.priority ?? "")),
+        description: String(entry.description ?? ""),
+        status: String(entry.status ?? ""),
+        responsibleUnit: String(entry.responsible_unit ?? "")
+      }));
       return {
         found: true,
         shiftNumber: String(row?.shift_num ?? "1"),
         supervisor: String(row?.fio ?? ""),
         metrics: {
-          tapAll: row ? numeric(row.tap_all) : tapRows.length, tapInfluence: numeric(row?.tap_influence), tapControl: numeric(row?.tap_control),
-          szrAll: numeric(row?.szr_all), szrCompl: numeric(row?.szr_compl), szrNotCompl: row ? numeric(row.szr_not_compl) : szrRows.length,
-          asbiAll: row ? numeric(row.asbi_all) : asbiRows.length, asbiP1: numeric(row?.asbi_p1), asbiP2: numeric(row?.asbi_p2),
+          tapAll: numeric(row?.tap_all), tapInfluence: numeric(row?.tap_influence), tapControl: tapRows.length,
+          szrAll: numeric(row?.szr_all), szrCompl: numeric(row?.szr_compl), szrNotCompl: szrRows.length,
+          asbiAll: numeric(row?.asbi_all), asbiP1: asbiEntries.filter(({ priority }) => priority === "P1").length,
+          asbiP2: asbiEntries.filter(({ priority }) => priority === "P2").length,
           asbiDropTrafficAll: numeric(row?.asbi_drop_traffic_all), asbiDropTrafficCompl: numeric(row?.asbi_drop_traffic_compl),
-          asbiNotComplP1P2: row ? numeric(row.asbi_not_compl_p1_p2) : asbiRows.length, naumenLongTt: row ? numeric(row.naumen_long_tt) : naumenRows.length,
+          asbiNotComplP1P2: asbiEntries.length, naumenLongTt: row ? numeric(row.naumen_long_tt) : naumenRows.length,
           events: row ? numeric(row.events) : importantEventRows.length, politics: row ? numeric(row.politics) : politicsRows.length, bz: row ? numeric(row.bz) : bzRows.length, errors: errorRows.length || numeric(row?.errors)
         },
         errorRows: errorRows.map((entry) => ({
@@ -205,13 +285,7 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
           processTime: String(entry.processing_time ?? ""),
           reason: String(entry.reason ?? "")
         })),
-        asbiRows: asbiRows.map((entry) => ({
-          tt: String(entry.tt ?? ""),
-          priority: String(entry.priority ?? ""),
-          description: String(entry.description ?? ""),
-          status: String(entry.status ?? ""),
-          responsibleUnit: String(entry.responsible_unit ?? "")
-        })),
+        asbiRows: asbiEntries,
         naumenRows: naumenRows.map((entry) => ({
           tt: String(entry.tt ?? ""),
           responsible: String(entry.responsible ?? ""),
@@ -259,16 +333,16 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
       supervisor: z.string().trim().min(1).max(200),
       tapAll: count,
       tapInfluence: count,
-      tapControl: count,
+      tapControl: count.optional(),
       szrAll: count,
       szrCompl: count,
-      szrNotCompl: count,
+      szrNotCompl: count.optional(),
       asbiAll: count,
-      asbiP1: count,
-      asbiP2: count,
+      asbiP1: count.optional(),
+      asbiP2: count.optional(),
       asbiDropTrafficAll: count,
       asbiDropTrafficCompl: count,
-      asbiNotComplP1P2: count,
+      asbiNotComplP1P2: count.optional(),
       naumenLongTt: count,
       events: count,
       politics: count,
@@ -296,7 +370,7 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
         tt: z.string().trim().max(55),
         control: z.string().max(10000),
         actions: z.string().max(10000)
-      })).max(500).default([]),
+      })).max(500).default([]).transform((rows) => rows.filter((row) => Object.values(row).some((value) => value.trim()))),
       szrRows: z.array(z.object({
         alertTime: z.string().max(55),
         resource: z.string().trim().max(255),
@@ -305,14 +379,19 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
         managementCall: z.enum(["Да", "Нет"]),
         processTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).or(z.literal("")),
         reason: z.string().max(10000)
-      })).max(500).default([]),
+      })).max(500).default([]).transform((rows) => rows.filter((row) =>
+        [row.alertTime, row.resource, row.notifyTime, row.processTime, row.reason].some((value) => value.trim())
+        || row.notification === "Нет" || row.managementCall === "Нет"
+      )),
       asbiRows: z.array(z.object({
         tt: z.string().trim().max(55),
-        priority: z.string().trim().max(55),
+        priority: z.string().trim().max(55).transform(normalizeAsbiPriority),
         description: z.string().max(10000),
         status: z.string().max(10000),
         responsibleUnit: z.string().max(10000)
-      })).max(500).default([]),
+      })).max(500).default([])
+        .transform((rows) => rows.filter((row) => Object.values(row).some((value) => value.trim())))
+        .refine((rows) => rows.every(({ priority }) => priority === "P1" || priority === "P2"), "Для каждой заполненной ТТ АСБИ выберите приоритет P1 или P2."),
       naumenRows: z.array(z.object({
         tt: z.string().trim().max(55),
         responsible: z.string().trim().max(255),
@@ -360,10 +439,11 @@ export async function registerLtpRoutes(app: FastifyInstance, prisma: PrismaClie
           naumen_long_tt, events, politics, bz, errors
           ) VALUES (
           ${data.date}::date, ${data.shiftNumber}, ${data.supervisor},
-          ${data.tapAll}, ${data.tapInfluence}, ${data.tapControl},
-          ${data.szrAll}, ${data.szrCompl}, ${data.szrNotCompl},
-          ${data.asbiAll}, ${data.asbiP1}, ${data.asbiP2},
-          ${data.asbiDropTrafficAll}, ${data.asbiDropTrafficCompl}, ${data.asbiNotComplP1P2},
+          ${data.tapAll}, ${data.tapInfluence}, ${data.tapRows.length},
+          ${data.szrAll}, ${data.szrCompl}, ${data.szrRows.length},
+          ${data.asbiAll}, ${data.asbiRows.filter(({ priority }) => priority === "P1").length},
+          ${data.asbiRows.filter(({ priority }) => priority === "P2").length},
+          ${data.asbiDropTrafficAll}, ${data.asbiDropTrafficCompl}, ${data.asbiRows.length},
           ${data.naumenLongTt}, ${String(data.events)}, ${String(data.politics)}, ${String(data.bz)}, ${String(data.errorRows.length || data.errors)}
           )
           ON CONFLICT (date) DO UPDATE SET
