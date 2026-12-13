@@ -5,7 +5,7 @@
  *   node --experimental-strip-types apps/api/scripts/create-user.ts <login> <password> [displayName] [role]
  *
  * Либо с интерактивным вводом, если запустить без аргументов.
- * Роль: ADMIN (полный доступ) или OPERATOR. VIEWER пока не используется.
+ * Роли: ADMIN, OPERATOR, MANAGER (права оператора), VIEWER.
  */
 import { PrismaClient, PortalRole } from "@prisma/client";
 import { createInterface } from "node:readline/promises";
@@ -16,10 +16,10 @@ const prisma = new PrismaClient();
 
 function parseRole(value: string | undefined): PortalRole {
   const normalized = (value ?? "ADMIN").trim().toUpperCase();
-  if (normalized === "ADMIN") return PortalRole.ADMIN;
-  if (normalized === "OPERATOR") return PortalRole.OPERATOR;
-  if (normalized === "VIEWER") return PortalRole.VIEWER;
-  throw new Error(`Неизвестная роль: ${value}. Допустимо: ADMIN, OPERATOR, VIEWER.`);
+  const roles = Object.values(PortalRole);
+  const role = roles.find((option) => option === normalized);
+  if (role) return role;
+  throw new Error(`Неизвестная роль: ${value}. Допустимо: ${roles.join(", ")}.`);
 }
 
 async function ask(question: string, fallback?: string) {
@@ -57,7 +57,7 @@ async function main() {
   }
 
   const displayName = nameArgument ?? (await ask("Отображаемое имя", login));
-  const role = parseRole(roleArgument ?? (await ask("Роль (ADMIN/OPERATOR)", "ADMIN")));
+  const role = parseRole(roleArgument ?? (await ask(`Роль (${Object.values(PortalRole).join("/")})`, "ADMIN")));
 
   const passwordHash = await hashPassword(password);
   const existing = await prisma.portalUser.findUnique({ where: { login } });

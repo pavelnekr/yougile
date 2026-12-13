@@ -11,6 +11,7 @@ enum PortalRole {
   ADMIN
   OPERATOR
   VIEWER
+  MANAGER
 }
 
 enum PortalWorkspace {
@@ -19,6 +20,7 @@ enum PortalWorkspace {
   WORK_PLANNING
   DAPS
   LTP
+  LTP2
 }
 
 enum OperationType {
@@ -84,8 +86,36 @@ model PortalUser {
   sessions              PortalSession[]
   workspaceAccess       PortalUserWorkspace[]
   planningWorks         PlanningWork[]
+  managerId             String?
+  manager               PortalUser?     @relation("PortalUserManager", fields: [managerId], references: [id], onDelete: SetNull)
+  directReports         PortalUser[]    @relation("PortalUserManager")
+  ltp2Vacations         Ltp2Vacation[]
+  ltp2VacationAllowances Ltp2VacationAllowance[]
   createdAt             DateTime        @default(now())
   updatedAt             DateTime        @updatedAt
+
+  @@index([managerId])
+}
+
+model Ltp2Vacation {
+  id         String     @id @default(cuid())
+  employeeId String
+  employee   PortalUser @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  startDate  DateTime   @db.Date
+  endDate    DateTime   @db.Date
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@unique([employeeId, startDate, endDate])
+}
+
+model Ltp2VacationAllowance {
+  employeeId String
+  employee   PortalUser @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  year       Int
+  days       Int
+
+  @@id([employeeId, year])
 }
 
 model PortalUserWorkspace {

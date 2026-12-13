@@ -14,6 +14,9 @@ export type Section =
   | "Управление работами в YouGile"
   | "DAPS"
   | "1ЛТП"
+  | "2ЛТП"
+  | "Календарь"
+  | "Настройки 2ЛТП"
   | "Журнал блокировок 1ЛТП"
   | "Справочник ресурсов 1ЛТП"
   | "Дашборды Metabase"
@@ -45,6 +48,9 @@ export const sectionSlugs: Record<Section, string> = {
   "Управление работами в YouGile": "",
   "DAPS": "daps",
   "1ЛТП": "1ltp",
+  "2ЛТП": "2ltp",
+  "Календарь": "2ltp/calendar",
+  "Настройки 2ЛТП": "2ltp/settings",
   "Журнал блокировок 1ЛТП": "1ltp/blocks-log",
   "Справочник ресурсов 1ЛТП": "1ltp/resources",
   "Дашборды Metabase": "1ltp/metabase",

@@ -79,7 +79,7 @@ export async function registerAdminRoutes(app: FastifyInstance, prisma: PrismaCl
     if (!target) return reply.code(404).send({ error: "Учётная запись не найдена." });
 
     const actorId = request.sessionUser?.id;
-    const { displayName, role, active, workspaces } = parsed.data;
+    const { displayName, role, active, workspaces, managerId } = parsed.data;
 
     // Администратор не может закрыть себе доступ и не может снять с себя права.
     if (target.id === actorId) {
@@ -104,9 +104,28 @@ export async function registerAdminRoutes(app: FastifyInstance, prisma: PrismaCl
     }
 
     const updated = await prisma.$transaction(async (transaction) => {
+      if (managerId !== undefined) {
+        // Сериализуем изменения цепочек руководителей, чтобы параллельные
+        // назначения не могли одновременно замкнуть одну цепочку.
+        await transaction.$queryRaw`SELECT pg_advisory_xact_lock(847201564)::text`;
+        if (managerId !== null) {
+          const manager = await transaction.portalUser.findUnique({ where: { id: managerId }, select: { active: true } });
+          if (!manager?.active) return { error: "Выберите активную учётную запись руководителя." } as const;
+          const [chain] = await transaction.$queryRaw<{ cycle: boolean }[]>`
+            WITH RECURSIVE managers AS (
+              SELECT "id", "managerId" FROM "PortalUser" WHERE "id" = ${managerId}
+              UNION
+              SELECT u."id", u."managerId" FROM "PortalUser" u
+              JOIN managers m ON u."id" = m."managerId"
+            )
+            SELECT EXISTS (SELECT 1 FROM managers WHERE "id" = ${target.id}) AS cycle
+          `;
+          if (chain?.cycle) return { error: "Этот выбор создаёт цикл в цепочке руководителей." } as const;
+        }
+      }
       const user = await transaction.portalUser.update({
         where: { id: target.id },
-        data: { ...(displayName !== undefined ? { displayName } : {}), ...(role ? { role } : {}), ...(active !== undefined ? { active } : {}) }
+        data: { displayName, role, active, managerId }
       });
       if (workspaces !== undefined) {
         await transaction.portalUserWorkspace.deleteMany({ where: { userId: user.id } });
@@ -121,19 +140,20 @@ export async function registerAdminRoutes(app: FastifyInstance, prisma: PrismaCl
         : { count: 0 };
       return { user, revokedSessions: sessions.count };
     });
+    if ("error" in updated) return reply.code(400).send({ error: updated.error });
 
     app.log.warn(
       {
         actor: request.sessionUser?.login,
         target: updated.user.login,
-        changes: { displayName, role, active, workspaces },
+        changes: { displayName, role, active, workspaces, managerId },
         revokedSessions: updated.revokedSessions
       },
       "Portal account updated by admin"
     );
 
     return {
-      user: { ...publicAccount(updated.user), ...(workspaces !== undefined ? { workspaces } : {}) },
+      user: { ...publicAccount(updated.user), managerId: updated.user.managerId, ...(workspaces !== undefined ? { workspaces } : {}) },
       revokedSessions: updated.revokedSessions
     };
   });

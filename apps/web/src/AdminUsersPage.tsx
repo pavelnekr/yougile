@@ -25,6 +25,7 @@ type AdminUser = {
   displayName: string;
   role: string;
   workspaces: string[];
+  managerId: string | null;
   active: boolean;
   yougileTokenConfigured: boolean;
   createdAt: string;
@@ -37,6 +38,7 @@ type AdminUser = {
 const roles = [
   { value: "ADMIN", label: "Администратор" },
   { value: "OPERATOR", label: "Оператор" },
+  { value: "MANAGER", label: "Руководитель" },
   { value: "VIEWER", label: "Наблюдатель" }
 ] as const;
 
@@ -45,7 +47,8 @@ const workspaces = [
   { value: "COORDINATION", label: "Согласование/Оповещение" },
   { value: "WORK_PLANNING", label: "Планирование работ" },
   { value: "DAPS", label: "DAPS" },
-  { value: "LTP", label: "1ЛТП" }
+  { value: "LTP", label: "1ЛТП" },
+  { value: "LTP2", label: "2ЛТП" }
 ] as const;
 
 const minPasswordLength = 8;
@@ -56,7 +59,9 @@ function errorMessage(error: unknown) {
 
 // Текст подтверждения изменения. Формулировки без родовых окончаний:
 // в портале работают и мужчины, и женщины.
-function describePatch(user: AdminUser, changes: { role?: string; active?: boolean; workspaces?: string[] }, revokedSessions: number) {
+type AccountChanges = { role?: string; active?: boolean; workspaces?: string[]; managerId?: string | null };
+
+function describePatch(user: AdminUser, changes: AccountChanges, revokedSessions: number) {
   if (changes.active === false) {
     return `${user.displayName}: доступ закрыт, сессий завершено — ${formatNumber(revokedSessions)}.`;
   }
@@ -67,6 +72,7 @@ function describePatch(user: AdminUser, changes: { role?: string; active?: boole
     return `${user.displayName}: роль изменена на «${roles.find((item) => item.value === changes.role)?.label ?? changes.role}».`;
   }
   if (changes.workspaces) return `${user.displayName}: доступ к разделам обновлён.`;
+  if (changes.managerId !== undefined) return `${user.displayName}: руководитель обновлён.`;
   return `${user.displayName}: изменения сохранены.`;
 }
 
@@ -368,7 +374,7 @@ export default function AdminUsersPage({
     }
   };
 
-  const patchUser = async (user: AdminUser, changes: { role?: string; active?: boolean; workspaces?: string[] }) => {
+  const patchUser = async (user: AdminUser, changes: AccountChanges) => {
     if (pendingId) return;
     setPendingId(user.id);
     setError("");
@@ -567,6 +573,22 @@ export default function AdminUsersPage({
                             ))}
                           </div>
                         )}
+                        <label className="admin-workspace-access">
+                          <span className="admin-cell-note">Руководитель</span>
+                          <select
+                            className="admin-role-select"
+                            value={user.managerId ?? ""}
+                            disabled={Boolean(pendingId)}
+                            onChange={(event) => void patchUser(user, { managerId: event.target.value || null })}
+                          >
+                            <option value="">Без руководителя</option>
+                            {items.filter((candidate) => candidate.id !== user.id && (candidate.active || candidate.id === user.managerId)).map((candidate) => (
+                              <option key={candidate.id} value={candidate.id} disabled={!candidate.active}>
+                                {candidate.displayName} · {candidate.login}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                       </td>
                       <td>
                         <span className={`admin-badge ${user.active ? "admin-badge-active" : "admin-badge-blocked"}`}>

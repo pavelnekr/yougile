@@ -24,6 +24,7 @@ import { registerR7Routes } from "./modules/r7/routes.js";
 import { registerLogRoutes } from "./modules/logs/routes.js";
 import { registerDapsRoutes } from "./modules/daps/routes.js";
 import { registerLtpRoutes } from "./modules/ltp/routes.js";
+import { registerLtp2Routes } from "./modules/ltp2/routes.js";
 import { startSiteSnapshotRefresh } from "./modules/sites/snapshot.js";
 import { registerLogHooks, startLogRetention, stopLogRetention } from "./modules/logs/service.js";
 import { requireSession } from "./modules/auth/service.js";
@@ -86,6 +87,7 @@ await registerR7Routes(app, prisma);
 await registerLogRoutes(app, prisma);
 await registerDapsRoutes(app, prisma);
 await registerLtpRoutes(app, prisma);
+await registerLtp2Routes(app, prisma);
 
 // Очистка старых записей журнала. Таймер гаснет вместе с сервером, иначе
 // процесс не завершится: интервал живёт дольше, чем соединения.

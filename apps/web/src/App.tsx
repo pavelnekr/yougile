@@ -35,6 +35,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   TrendingUp,
   Network,
@@ -64,6 +65,8 @@ import LtpBlocksLogPage from "./LtpBlocksLogPage.js";
 import LtpResourcesPage from "./LtpResourcesPage.js";
 import MetabaseDashboardPage from "./MetabaseDashboardPage.js";
 import LtpShiftReportPage from "./LtpShiftReportPage.js";
+import Ltp2CalendarPage from "./Ltp2CalendarPage.js";
+import Ltp2VacationSettingsPage from "./Ltp2VacationSettingsPage.js";
 import { syncSectionUrl, useSectionUrl, type Section } from "./router.js";
 import LoginPage, { type PortalUser } from "./LoginPage.js";
 import { apiFetch, onSessionExpired } from "./apiClient.js";
@@ -128,10 +131,11 @@ type AvrSitesList = {
 
 // adminOnly — пункт показывается только роли ADMIN. Проверка роли есть и в API
 // (requireRole), здесь она нужна, чтобы не показывать недоступный раздел.
-const navigation: { label: Section; icon: typeof LayoutDashboard; adminOnly?: boolean }[] = [
+const navigation: { label: Section; icon: typeof LayoutDashboard; number?: 1 | 2; adminOnly?: boolean }[] = [
   { label: "Управление работами в YouGile", icon: LayoutDashboard },
   { label: "DAPS", icon: Sparkles },
   { label: "1ЛТП", icon: LayoutDashboard },
+  { label: "2ЛТП", icon: Square, number: 2 },
   { label: "Согласование/Оповещение", icon: BellRing },
   { label: "Планирование Работ", icon: CalendarDays },
   { label: "Учётные записи", icon: UsersRound, adminOnly: true },
@@ -144,6 +148,9 @@ const workspaceBySection: Partial<Record<Section, string>> = {
   "Управление работами в YouGile": "WORK_MANAGEMENT",
   "DAPS": "DAPS",
   "1ЛТП": "LTP",
+  "2ЛТП": "LTP2",
+  "Календарь": "LTP2",
+  "Настройки 2ЛТП": "LTP2",
   "Журнал блокировок 1ЛТП": "LTP",
   "Справочник ресурсов 1ЛТП": "LTP",
   "Дашборды Metabase": "LTP",
@@ -462,6 +469,7 @@ function App() {
   // первом рендере. Гость админ-раздел тоже увидеть не может, но форму входа
   // показываем по любой ссылке: после входа раздел откроется, если права есть.
   const isSectionAllowed = (value: Section) => {
+    if (value === "Настройки 2ЛТП" && !isAdmin && sessionUser?.role !== "MANAGER") return false;
     const item = navigation.find((candidate) => candidate.label === value);
     const workspace = workspaceBySection[value];
     return (!item?.adminOnly || isAdmin) && (isAdmin || !workspace || sessionUser?.workspaces.includes(workspace));
@@ -486,6 +494,8 @@ function App() {
     "Справочник ресурсов 1ЛТП": "1ЛТП",
     "Дашборды Metabase": "1ЛТП",
     "Передача смены 1ЛТП": "1ЛТП",
+    "Календарь": "2ЛТП",
+    "Настройки 2ЛТП": "2ЛТП",
     "Согласование АВР": "Согласование/Оповещение",
     "Настройки согласования": "Согласование/Оповещение"
   };
@@ -532,14 +542,19 @@ function App() {
 
         <p className="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</p>
         <nav id="portal-sidebar-navigation" className="navigation" aria-label="Основная навигация">
-          {visibleNavigation.map(({ label, icon: Icon }) => (
+          {visibleNavigation.map(({ label, icon: Icon, number }) => (
             <div className="nav-group" key={label}>
               <button title={sidebarCollapsed ? label : undefined} aria-label={label} className={`nav-link ${activeNavSection === label ? "nav-link-active" : ""}`} onClick={() => chooseSection(label)}>
-                <Icon size={18} strokeWidth={1.8} />
-                <span>{label}</span>
-                {["Управление работами в YouGile", "DAPS", "1ЛТП", "Согласование/Оповещение"].includes(label) && <ChevronDown className="nav-chevron" size={14} aria-hidden="true" />}
+                {number ? (
+                  <span className="nav-numbered-icon" aria-hidden="true">
+                    <Icon size={18} strokeWidth={1.8} />
+                    <span>{number}</span>
+                  </span>
+                ) : <Icon size={18} strokeWidth={1.8} aria-hidden="true" />}
+                <span className="nav-link-label">{label}</span>
+                {["Управление работами в YouGile", "DAPS", "1ЛТП", "2ЛТП", "Согласование/Оповещение"].includes(label) && <ChevronDown className="nav-chevron" size={14} aria-hidden="true" />}
               </button>
-              {["Управление работами в YouGile", "DAPS", "1ЛТП", "Согласование/Оповещение"].includes(label) && activeNavSection === label && !sidebarCollapsed && (
+              {["Управление работами в YouGile", "DAPS", "1ЛТП", "2ЛТП", "Согласование/Оповещение"].includes(label) && activeNavSection === label && !sidebarCollapsed && (
                 <div className="nav-submenu" aria-label={`Подразделы: ${label}`}>
                   {(label === "DAPS"
                     ? [
@@ -554,12 +569,17 @@ function App() {
                         { title: "Дашборды Metabase", section: "Дашборды Metabase" as Section },
                         { title: "Передача смены", section: "Передача смены 1ЛТП" as Section }
                       ]
-                      : label === "Согласование/Оповещение"
+                      : label === "2ЛТП"
                         ? [
-                          { title: "Согласование АВР", section: "Согласование АВР" as Section },
-                          { title: "Настройки согласования", section: "Настройки согласования" as Section }
+                          { title: "Календарь", section: "Календарь" as Section },
+                          { title: "Настройки", section: "Настройки 2ЛТП" as Section }
                         ]
-                        : actions).map(({ title, section }) => (
+                        : label === "Согласование/Оповещение"
+                          ? [
+                            { title: "Согласование АВР", section: "Согласование АВР" as Section },
+                            { title: "Настройки согласования", section: "Настройки согласования" as Section }
+                          ]
+                          : actions).filter(({ section }) => isSectionAllowed(section)).map(({ title, section }) => (
                     <button key={section} type="button" className={`nav-sub-link ${activeSection === section ? "nav-sub-link-active" : ""}`} onClick={() => chooseSection(section)}>
                       <span>{title}</span>
                     </button>
@@ -647,6 +667,39 @@ function App() {
             <DapsLandingPage onNavigate={chooseSection} />
           ) : activeSection === "1ЛТП" ? (
             <LtpLandingPage onOpenLog={() => chooseSection("Журнал блокировок 1ЛТП")} onOpenResources={() => chooseSection("Справочник ресурсов 1ЛТП")} onOpenMetabase={() => chooseSection("Дашборды Metabase")} onOpenShiftReport={() => chooseSection("Передача смены 1ЛТП")} />
+          ) : activeSection === "2ЛТП" ? (
+            <section className="section-view">
+              <div className="section-hero">
+                <span className="section-hero-icon" aria-hidden="true"><LayoutDashboard size={22} /></span>
+                <div><h1>2ЛТП</h1></div>
+              </div>
+              <section className="actions-grid daps-card-grid" aria-label="Инструменты 2ЛТП">
+                <button className="action-card" type="button" onClick={() => chooseSection("Календарь")}>
+                  <div className="action-card-top"><span className="action-icon blue"><CalendarDays size={19} /></span></div>
+                  <h3>Календарь</h3>
+                  <span className="action-link">Открыть календарь <ArrowRight size={15} /></span>
+                </button>
+              </section>
+              {isSectionAllowed("Настройки 2ЛТП") && (
+                <>
+                  <div className="section-heading ltp2-settings-heading"><h2 id="ltp2-settings-heading">Инструменты</h2></div>
+                  <section className="actions-grid daps-card-grid" aria-labelledby="ltp2-settings-heading">
+                    <button className="action-card" type="button" onClick={() => chooseSection("Настройки 2ЛТП")}>
+                      <div className="action-card-top"><span className="action-icon orange"><Settings2 size={19} /></span></div>
+                      <h3>Настройки</h3>
+                      <span className="action-link">Открыть настройки <ArrowRight size={15} /></span>
+                    </button>
+                  </section>
+                </>
+              )}
+              <footer className="page-footer">
+                <span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span>
+              </footer>
+            </section>
+          ) : activeSection === "Календарь" ? (
+            <Ltp2CalendarPage userId={sessionUser.id} canEdit={sessionUser.role !== "VIEWER"} onBack={() => chooseSection("2ЛТП")} />
+          ) : activeSection === "Настройки 2ЛТП" ? (
+            <Ltp2VacationSettingsPage onBack={() => chooseSection("2ЛТП")} />
           ) : activeSection === "Журнал блокировок 1ЛТП" ? (
             <LtpBlocksLogPage onBack={() => chooseSection("1ЛТП")} canEdit={sessionUser.role !== "VIEWER"} />
           ) : activeSection === "Справочник ресурсов 1ЛТП" ? (
@@ -744,13 +797,14 @@ function ProfilePage({ user, onBack, onUserUpdated }: { user: PortalUser; onBack
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState("");
   const [passwordNotice, setPasswordNotice] = useState("");
-  const roleLabels: Record<string, string> = { ADMIN: "Администратор", OPERATOR: "Оператор", VIEWER: "Наблюдатель" };
+  const roleLabels: Record<string, string> = { ADMIN: "Администратор", OPERATOR: "Оператор", MANAGER: "Руководитель", VIEWER: "Наблюдатель" };
   const workspaceLabels: Record<string, string> = {
     WORK_MANAGEMENT: "Управление работами в YouGile",
     COORDINATION: "Согласование и оповещения",
     WORK_PLANNING: "Планирование работ",
     DAPS: "DAPS",
-    LTP: "1ЛТП"
+    LTP: "1ЛТП",
+    LTP2: "2ЛТП"
   };
 
   const selectAvatar = async (file?: File) => {
@@ -2275,7 +2329,7 @@ export function AssignmentPage({
   );
 }
 
-function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Настройки согласования" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
+function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "2ЛТП" | "Календарь" | "Настройки 2ЛТП" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Настройки согласования" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
   const content = {
     "Снять инженеров": {
       icon: UsersRound,

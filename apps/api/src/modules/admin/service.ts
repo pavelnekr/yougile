@@ -25,6 +25,7 @@ export type AdminUserRow = {
   displayName: string;
   role: string;
   workspaces: string[];
+  managerId: string | null;
   active: boolean;
   yougileTokenConfigured: boolean;
   createdAt: string;
@@ -163,6 +164,7 @@ export async function listUsersWithStats(prisma: PrismaClient, period: StatsPeri
       displayName: user.displayName,
       role: user.role,
       workspaces: user.workspaceAccess.map(({ workspace }) => workspace),
+      managerId: user.managerId,
       active: user.active,
       yougileTokenConfigured: Boolean(user.yougileTokenEncrypted),
       createdAt: user.createdAt.toISOString(),

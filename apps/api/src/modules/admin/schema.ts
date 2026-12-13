@@ -1,8 +1,9 @@
+import { PortalRole, PortalWorkspace } from "@prisma/client";
 import { z } from "zod";
 
 // Роли в UI и API совпадают со значением enum PortalRole.
-const portalRoleSchema = z.enum(["ADMIN", "OPERATOR", "VIEWER"]);
-const portalWorkspaceSchema = z.enum(["WORK_MANAGEMENT", "COORDINATION", "WORK_PLANNING", "DAPS", "LTP"]);
+const portalRoleSchema = z.nativeEnum(PortalRole);
+const portalWorkspaceSchema = z.nativeEnum(PortalWorkspace);
 
 export const adminUsersQuerySchema = z.object({
   // Период статистики в днях. "all" — вся история операций.
@@ -39,6 +40,7 @@ export const updateUserSchema = z
       .optional(),
     role: portalRoleSchema.optional(),
     active: z.boolean().optional(),
+    managerId: z.string().trim().min(1).max(100).nullable().optional(),
     workspaces: z.array(portalWorkspaceSchema).optional()
   })
   .refine((value) => Object.keys(value).length > 0, {
