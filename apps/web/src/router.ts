@@ -35,6 +35,7 @@ export type Section =
   | "Таблица работ (Р7)"
   | "Согласование/Оповещение"
   | "Согласование АВР"
+  | "Актирование АВР"
   | "Настройки согласования"
   | "Планирование Работ"
   | "Аудит"
@@ -70,6 +71,7 @@ export const sectionSlugs: Record<Section, string> = {
   "Таблица работ (Р7)": "r7-works",
   "Согласование/Оповещение": "coordination",
   "Согласование АВР": "coordination/avr",
+  "Актирование АВР": "coordination/avr-acts",
   "Настройки согласования": "coordination/settings",
   "Планирование Работ": "planning",
   "Аудит": "audit",

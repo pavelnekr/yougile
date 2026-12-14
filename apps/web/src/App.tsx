@@ -500,6 +500,7 @@ function App() {
     "Календарь": "2ЛТП",
     "Настройки 2ЛТП": "2ЛТП",
     "Согласование АВР": "Согласование/Оповещение",
+    "Актирование АВР": "Согласование/Оповещение",
     "Настройки согласования": "Согласование/Оповещение"
   };
   const activeNavSection = parentSectionOf[activeSection] ?? activeSection;
@@ -581,6 +582,7 @@ function App() {
                         : label === "Согласование/Оповещение"
                           ? [
                             { title: "Согласование АВР", section: "Согласование АВР" as Section },
+                            { title: "Актирование АВР", section: "Актирование АВР" as Section },
                             { title: "Настройки согласования", section: "Настройки согласования" as Section }
                           ]
                           : actions).filter(({ section }) => isSectionAllowed(section)).map(({ title, section }) => (
@@ -724,6 +726,16 @@ function App() {
             <CoordinationLandingPage onNavigate={chooseSection} />
           ) : activeSection === "Согласование АВР" ? (
             <CoordinationPage onBack={() => chooseSection("Согласование/Оповещение")} />
+          ) : activeSection === "Актирование АВР" ? (
+            <section className="section-view coordination-acts-page">
+              <div className="eyebrow"><span className="eyebrow-line" /> ПИСЬМО СОГЛАСОВАНИЯ АВР · ОТПРАВКА ПО SMTP</div>
+              <div className="section-hero">
+                <div><h1>Актирование АВР</h1></div>
+                <button type="button" className="text-button" onClick={() => chooseSection("Согласование/Оповещение")}>
+                  <ArrowLeft size={15} aria-hidden="true" /> Назад
+                </button>
+              </div>
+            </section>
           ) : activeSection === "Настройки согласования" ? (
             <CoordinationSettingsPage canManageCcDirectory={isAdmin} onBack={() => chooseSection("Согласование/Оповещение")} />
           ) : activeSection === "Планирование Работ" ? (
@@ -2341,7 +2353,7 @@ export function AssignmentPage({
   );
 }
 
-function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "2ЛТП" | "Календарь" | "Настройки 2ЛТП" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Настройки согласования" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
+function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "2ЛТП" | "Календарь" | "Настройки 2ЛТП" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Актирование АВР" | "Настройки согласования" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
   const content = {
     "Снять инженеров": {
       icon: UsersRound,

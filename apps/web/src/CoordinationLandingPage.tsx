@@ -1,4 +1,4 @@
-import { ArrowRight, FileText, Settings2 } from "lucide-react";
+import { ArrowRight, ClipboardCheck, FileText, Settings2 } from "lucide-react";
 import type { Section } from "./router.js";
 import { PORTAL_VERSION } from "./version";
 
@@ -22,6 +22,11 @@ export default function CoordinationLandingPage({ onNavigate }: { onNavigate: (s
           </div>
           <h3>Согласование АВР</h3>
           <p>Загрузите DOCX-план работ и укажите регион, подрядчика и день работ. Портал проверит предпросмотр письма и отправит его получателям.</p>
+          <span className="action-link">Открыть сценарий <ArrowRight size={15} /></span>
+        </button>
+        <button className="action-card" type="button" onClick={() => onNavigate("Актирование АВР")}>
+          <div className="action-card-top"><span className="action-icon green"><ClipboardCheck size={19} /></span></div>
+          <h3>Актирование АВР</h3>
           <span className="action-link">Открыть сценарий <ArrowRight size={15} /></span>
         </button>
       </section>

@@ -1,23 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Ban,
   CheckCircle2,
+  ChevronRight,
   KeyRound,
   LoaderCircle,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   UserPlus,
-  UsersRound
+  UsersRound,
+  X
 } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
 import type { PortalUser } from "./LoginPage";
 import { PORTAL_VERSION } from "./version";
-
-type Period = "30" | "90" | "all";
 
 type AdminUser = {
   id: string;
@@ -87,6 +88,10 @@ function formatDateTime(value: string | null) {
   return date.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
 }
 
+function getInitials(displayName: string) {
+  return displayName.trim().split(/\s+/).slice(0, 2).map((word) => word.slice(0, 1)).join("").toLocaleUpperCase("ru");
+}
+
 // Пароль генерируется на клиенте: он никуда не уходит, пока администратор
 // не подтвердит смену. Алфавит без похожих символов (0/O, 1/l).
 function generatePassword() {
@@ -125,37 +130,35 @@ function PasswordDialog({
   };
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="admin-password-title">
-      <div className="modal-dialog">
-        <div className="modal-heading">
-          <span className="modal-icon"><KeyRound size={17} /></span>
-          <div>
-            <h2 id="admin-password-title">Новый пароль</h2>
-            <p>{user.displayName} · {user.login}</p>
-          </div>
-        </div>
-        <div className="modal-body">
-          <label className="modal-field">
-            <span>Пароль</span>
-            <span className="modal-field-row">
-              <input value={password} onChange={(event) => { setPassword(event.target.value); setError(""); }} autoFocus />
-              <button type="button" className="text-button" onClick={() => setPassword(generatePassword())}>Сгенерировать</button>
-            </span>
-          </label>
-          <p className="modal-note">
-            Передайте пароль сотруднику любым защищённым каналом. Все активные сессии будут завершены,
-            чтобы старый пароль не продолжал работать.
-          </p>
-          {error && <p className="modal-error" role="alert">{error}</p>}
-        </div>
-        <div className="modal-actions">
-          <button type="button" className="text-button" onClick={onClose} disabled={saving}>Отмена</button>
-          <button type="button" className="btn-primary" onClick={() => void submit()} disabled={saving}>
-            {saving ? "Сохраняем…" : "Сменить пароль"}
-          </button>
+    <Modal labelledBy="admin-password-title" className="admin-account-dialog" onDismiss={() => { if (!saving) onClose(); }}>
+      <div className="modal-heading">
+        <span className="modal-icon"><KeyRound size={17} /></span>
+        <div>
+          <h2 id="admin-password-title">Новый пароль</h2>
+          <p>{user.displayName} · {user.login}</p>
         </div>
       </div>
-    </div>
+      <div className="modal-body">
+        <label className="modal-field">
+          <span>Пароль</span>
+          <span className="modal-field-row">
+            <input value={password} onChange={(event) => { setPassword(event.target.value); setError(""); }} autoFocus />
+            <button type="button" className="text-button" onClick={() => setPassword(generatePassword())}>Сгенерировать</button>
+          </span>
+        </label>
+        <p className="modal-note">
+          Передайте пароль сотруднику любым защищённым каналом. Все активные сессии будут завершены,
+          чтобы старый пароль не продолжал работать.
+        </p>
+        {error && <p className="modal-error" role="alert">{error}</p>}
+      </div>
+      <div className="modal-actions">
+        <button type="button" className="text-button" onClick={onClose} disabled={saving}>Отмена</button>
+        <button type="button" className="btn-primary" onClick={() => void submit()} disabled={saving}>
+          {saving ? "Сохраняем…" : "Сменить пароль"}
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -205,7 +208,7 @@ function YougileTokenDialog({
   };
 
   return (
-    <Modal labelledBy="admin-yougile-token-title" onDismiss={saving ? () => undefined : onClose}>
+    <Modal labelledBy="admin-yougile-token-title" className="admin-account-dialog" onDismiss={() => { if (!saving) onClose(); }}>
       <div className="modal-heading">
         <span className="modal-icon"><KeyRound size={17} /></span>
         <div>
@@ -234,8 +237,8 @@ function YougileTokenDialog({
       </div>
       <div className="modal-actions">
         {configured && (
-          <button type="button" className="admin-action-button admin-action-danger" onClick={() => void remove()} disabled={saving}>
-            <Trash2 size={13} /> Удалить
+          <button type="button" className="outline-button admin-profile-danger" onClick={() => void remove()} disabled={saving}>
+            <Trash2 size={15} /> Удалить токен
           </button>
         )}
         <button type="button" className="text-button" onClick={onClose} disabled={saving}>Отмена</button>
@@ -282,47 +285,45 @@ function CreateUserDialog({
   };
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="admin-create-title">
-      <div className="modal-dialog">
-        <div className="modal-heading">
-          <span className="modal-icon"><UserPlus size={17} /></span>
-          <div>
-            <h2 id="admin-create-title">Новая учётная запись</h2>
-            <p>Сотрудник сможет войти сразу, ключ регистрации не нужен</p>
-          </div>
-        </div>
-        <div className="modal-body">
-          <label className="modal-field">
-            <span>Логин</span>
-            <input value={login} onChange={(event) => { setLogin(event.target.value); setError(""); }} placeholder="Например: ivanov" autoFocus />
-          </label>
-          <label className="modal-field">
-            <span>Имя пользователя</span>
-            <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Иван Иванов" />
-          </label>
-          <label className="modal-field">
-            <span>Роль</span>
-            <select value={role} onChange={(event) => setRole(event.target.value)}>
-              {roles.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-            </select>
-          </label>
-          <label className="modal-field">
-            <span>Пароль</span>
-            <span className="modal-field-row">
-              <input value={password} onChange={(event) => { setPassword(event.target.value); setError(""); }} />
-              <button type="button" className="text-button" onClick={() => setPassword(generatePassword())}>Сгенерировать</button>
-            </span>
-          </label>
-          {error && <p className="modal-error" role="alert">{error}</p>}
-        </div>
-        <div className="modal-actions">
-          <button type="button" className="text-button" onClick={onClose} disabled={saving}>Отмена</button>
-          <button type="button" className="btn-primary" onClick={() => void submit()} disabled={saving}>
-            {saving ? "Создаём…" : "Создать запись"}
-          </button>
+    <Modal labelledBy="admin-create-title" className="admin-account-dialog" onDismiss={() => { if (!saving) onClose(); }}>
+      <div className="modal-heading">
+        <span className="modal-icon"><UserPlus size={17} /></span>
+        <div>
+          <h2 id="admin-create-title">Новая учётная запись</h2>
+          <p>Сотрудник сможет войти сразу, ключ регистрации не нужен</p>
         </div>
       </div>
-    </div>
+      <div className="modal-body">
+        <label className="modal-field">
+          <span>Логин</span>
+          <input value={login} onChange={(event) => { setLogin(event.target.value); setError(""); }} placeholder="Например: ivanov" autoFocus />
+        </label>
+        <label className="modal-field">
+          <span>Имя пользователя</span>
+          <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Иван Иванов" />
+        </label>
+        <label className="modal-field">
+          <span>Роль</span>
+          <select value={role} onChange={(event) => setRole(event.target.value)}>
+            {roles.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+        </label>
+        <label className="modal-field">
+          <span>Пароль</span>
+          <span className="modal-field-row">
+            <input value={password} onChange={(event) => { setPassword(event.target.value); setError(""); }} />
+            <button type="button" className="text-button" onClick={() => setPassword(generatePassword())}>Сгенерировать</button>
+          </span>
+        </label>
+        {error && <p className="modal-error" role="alert">{error}</p>}
+      </div>
+      <div className="modal-actions">
+        <button type="button" className="text-button" onClick={onClose} disabled={saving}>Отмена</button>
+        <button type="button" className="btn-primary" onClick={() => void submit()} disabled={saving}>
+          {saving ? "Создаём…" : "Создать запись"}
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -333,8 +334,11 @@ export default function AdminUsersPage({
   currentUser: PortalUser;
   onCurrentUserTokenChanged: (configured: boolean) => void;
 }) {
-  const [period, setPeriod] = useState<Period>("30");
   const [items, setItems] = useState<AdminUser[]>([]);
+  const [search, setSearch] = useState("");
+  const [accessFilter, setAccessFilter] = useState("all");
+  const [selectedId, setSelectedId] = useState("");
+  const detailsRef = useRef<HTMLElement>(null);
   const [loading, setLoading] = useState(true);
   const [pendingId, setPendingId] = useState("");
   const [passwordTarget, setPasswordTarget] = useState<AdminUser | null>(null);
@@ -344,8 +348,8 @@ export default function AdminUsersPage({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const load = useCallback(async (days: Period, signal?: AbortSignal) => {
-    const response = await apiFetch(`/api/admin/users?days=${days}`, signal ? { signal } : undefined);
+  const load = useCallback(async (signal?: AbortSignal) => {
+    const response = await apiFetch("/api/admin/users?days=all", signal ? { signal } : undefined);
     const data = await response.json() as { items?: AdminUser[]; error?: string };
     if (!response.ok || !data.items) {
       throw new Error(data.error ?? "Не удалось загрузить учётные записи.");
@@ -356,7 +360,7 @@ export default function AdminUsersPage({
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    load(period, controller.signal)
+    load(controller.signal)
       .catch((reason) => {
         if (!controller.signal.aborted) setError(errorMessage(reason));
       })
@@ -364,13 +368,16 @@ export default function AdminUsersPage({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [load, period]);
+  }, [load]);
 
   const refresh = async () => {
+    setLoading(true);
     try {
-      await load(period);
+      await load();
     } catch (reason) {
       setError(errorMessage(reason));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -474,181 +481,229 @@ export default function AdminUsersPage({
     }
   };
 
+  const query = search.trim().toLocaleLowerCase("ru");
+  const visibleUsers = items.filter((user) => {
+    const matchesAccess = accessFilter === "all" || user.active === (accessFilter === "active");
+    return matchesAccess && [user.displayName, user.login].some((value) => value.toLocaleLowerCase("ru").includes(query));
+  });
+  const selectedUser = visibleUsers.find((user) => user.id === selectedId) ?? visibleUsers[0];
+  const isSelf = selectedUser?.id === currentUser.id;
+  const busy = Boolean(pendingId) || loading;
+
   return (
     <section className="section-view admin-page">
-      <div className="eyebrow"><span className="eyebrow-line" /> АДМИНИСТРИРОВАНИЕ ПОРТАЛА</div>
-
-      <div className="section-hero admin-hero">
-        <span className="section-hero-icon"><UsersRound size={22} /></span>
-        <div>
-          <h1>Учётные записи</h1>
-          <p>Учётные записи сотрудников, роли и доступ к разделам портала.</p>
-        </div>
-        <div className="admin-hero-actions">
-          <div className="history-period" role="group" aria-label="Период поиска последней операции">
-            {(["30", "90", "all"] as Period[]).map((value) => (
-              <button
-                key={value}
-                className={period === value ? "history-period-active" : ""}
-                onClick={() => setPeriod(value)}
-              >
-                {value === "all" ? "Всё время" : `${value} дней`}
-              </button>
-            ))}
+      <header className="admin-page-header">
+        <div className="admin-page-title">
+          <span className="admin-page-mark" aria-hidden="true"><UsersRound size={23} /></span>
+          <div>
+            <h1>Учётные записи</h1>
+            <p>Роли, доступ и активность сотрудников</p>
           </div>
-          <button className="btn-primary" onClick={() => setCreateOpen(true)}><UserPlus size={15} /> Создать запись</button>
-          <button className="icon-button" aria-label="Обновить" onClick={() => void refresh()} disabled={loading}>
-            <RefreshCw size={16} />
+        </div>
+        <div className="admin-header-actions">
+          <button type="button" className="outline-button" disabled={busy} onClick={() => { setError(""); void refresh(); }}>
+            <RefreshCw size={16} className={loading ? "template-spinner" : undefined} /> Обновить
           </button>
+          <button type="button" className="btn-primary" onClick={() => setCreateOpen(true)}><UserPlus size={16} /> Создать запись</button>
         </div>
-      </div>
+      </header>
 
-      {error && <div className="admin-feedback admin-feedback-error" role="alert"><AlertCircle size={15} />{error}</div>}
-      {notice && <div className="admin-feedback admin-feedback-success" role="status"><CheckCircle2 size={15} />{notice}</div>}
+      {error && <div className="admin-feedback admin-feedback-error" role="alert"><AlertCircle size={17} />{error}</div>}
+      {notice && <div className="admin-feedback admin-feedback-success" role="status"><CheckCircle2 size={17} />{notice}</div>}
 
-      <div className="panel admin-users-panel">
-        <div className="panel-heading">
-          <div><h2>Сотрудники</h2><p>Блокировка завершает сессии, смена пароля — тоже. Свою роль и доступ снять нельзя.</p></div>
-        </div>
-
-        {loading && !items.length ? (
-          <div className="admin-loading"><LoaderCircle size={16} className="template-spinner" /> Загружаем учётные записи…</div>
-        ) : (
-          <div className="history-table-wrap admin-table-wrap">
-            <table className="history-users-table admin-users-table">
-              <thead>
-                <tr>
-                  <th>Сотрудник</th>
-                  <th>Роль</th>
-                  <th>Разделы</th>
-                  <th>Доступ</th>
-                  <th>Активность</th>
-                  <th>Действия</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((user) => {
-                  const isSelf = user.id === currentUser.id;
-                  const busy = pendingId === user.id;
-                  return (
-                    <tr key={user.id} className={user.active ? "" : "admin-row-blocked"}>
-                      <td>
-                        <span className="history-user-name">
-                          <span>{user.displayName.slice(0, 1).toLocaleUpperCase("ru")}</span>
-                          <span className="admin-user-copy">
-                            <strong>{user.displayName}</strong>
-                            <small>{user.login}{isSelf ? " · это вы" : ""}</small>
-                          </span>
-                        </span>
-                      </td>
-                      <td>
-                        <select
-                          className="admin-role-select"
-                          value={user.role}
-                          disabled={isSelf || busy}
-                          title={isSelf ? "Свою роль сменить нельзя" : "Сменить роль"}
-                          onChange={(event) => void patchUser(user, { role: event.target.value })}
-                        >
-                          {roles.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}
-                        </select>
-                      </td>
-                      <td>
-                        {user.role === "ADMIN" ? <span className="admin-cell-note">Все разделы</span> : (
-                          <div className="admin-workspace-access">
-                            {workspaces.map((workspace) => (
-                              <label key={workspace.value}>
-                                <input
-                                  type="checkbox"
-                                  checked={user.workspaces.includes(workspace.value)}
-                                  disabled={busy}
-                                  onChange={(event) => {
-                                    const next = event.target.checked
-                                      ? [...user.workspaces, workspace.value]
-                                      : user.workspaces.filter((value) => value !== workspace.value);
-                                    void patchUser(user, { workspaces: next });
-                                  }}
-                                />
-                                <span>{workspace.label}</span>
-                              </label>
-                            ))}
-                          </div>
-                        )}
-                        <label className="admin-workspace-access">
-                          <span className="admin-cell-note">Руководитель</span>
-                          <select
-                            className="admin-role-select"
-                            value={user.managerId ?? ""}
-                            disabled={Boolean(pendingId)}
-                            onChange={(event) => void patchUser(user, { managerId: event.target.value || null })}
-                          >
-                            <option value="">Без руководителя</option>
-                            {items.filter((candidate) => candidate.id !== user.id && (candidate.active || candidate.id === user.managerId)).map((candidate) => (
-                              <option key={candidate.id} value={candidate.id} disabled={!candidate.active}>
-                                {candidate.displayName} · {candidate.login}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </td>
-                      <td>
-                        <span className={`admin-badge ${user.active ? "admin-badge-active" : "admin-badge-blocked"}`}>
-                          {user.active ? <ShieldCheck size={12} /> : <Ban size={12} />}
-                          {user.active ? "Активен" : "Заблокирован"}
-                        </span>
-                        <small className="admin-cell-note">сессий: {formatNumber(user.activeSessions)}</small>
-                      </td>
-                      <td>
-                        <span className="admin-cell-note">вход: {formatDateTime(user.lastSeenAt)}</span>
-                        <span className="admin-cell-note">операция: {formatDateTime(user.stats.lastOperationAt)}</span>
-                      </td>
-                      <td>
-                        <div className="admin-row-actions">
-                          <button
-                            className="admin-action-button"
-                            disabled={busy}
-                            onClick={() => setPasswordTarget(user)}
-                            title="Сменить пароль"
-                          >
-                            <KeyRound size={13} /> Пароль
-                          </button>
-                          <button
-                            className="admin-action-button"
-                            disabled={busy}
-                            onClick={() => setYougileTokenTarget(user)}
-                            title={user.yougileTokenConfigured ? "Заменить токен YouGile" : "Добавить токен YouGile"}
-                          >
-                            <KeyRound size={13} /> {user.yougileTokenConfigured ? "YouGile" : "Подключить"}
-                          </button>
-                          <small className="admin-cell-note">
-                            {user.yougileTokenConfigured ? "Токен настроен" : "Токена нет"}
-                          </small>
-                          <button
-                            className={`admin-action-button ${user.active ? "admin-action-danger" : ""}`}
-                            disabled={isSelf || busy}
-                            title={isSelf ? "Себя заблокировать нельзя" : user.active ? "Заблокировать" : "Разблокировать"}
-                            onClick={() => void patchUser(user, { active: !user.active })}
-                          >
-                            <Ban size={13} /> {user.active ? "Блокировать" : "Разблокировать"}
-                          </button>
-                          <button
-                            className="admin-action-button admin-action-danger"
-                            disabled={isSelf || busy}
-                            title={isSelf ? "Свою учётную запись удалить нельзя" : "Удалить учётную запись"}
-                            onClick={() => setDeleteTarget(user)}
-                          >
-                            <Trash2 size={13} /> Удалить
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {!items.length && <div className="admin-loading">Учётных записей нет.</div>}
+      <div className="admin-directory">
+        <section className="admin-directory-list" aria-labelledby="admin-employee-title" aria-busy={loading}>
+          <div className="admin-list-header">
+            <div className="admin-list-title">
+              <h2 id="admin-employee-title">Сотрудники</h2>
+              <span aria-label={`Показано ${visibleUsers.length} из ${items.length}`}>
+                {visibleUsers.length === items.length ? formatNumber(items.length) : `${formatNumber(visibleUsers.length)} из ${formatNumber(items.length)}`}
+              </span>
+            </div>
+            <div className="admin-search">
+              <Search size={17} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Поиск сотрудников"
+                placeholder="Имя, логин"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              {search && (
+                <button type="button" aria-label="Очистить поиск" onClick={(event) => {
+                  event.currentTarget.parentElement?.querySelector("input")?.focus();
+                  setSearch("");
+                }}><X size={16} /></button>
+              )}
+            </div>
+            <select className="admin-directory-select" aria-label="Фильтр по статусу" value={accessFilter} onChange={(event) => setAccessFilter(event.target.value)}>
+              <option value="all">Все статусы</option>
+              <option value="active">Активные</option>
+              <option value="blocked">Заблокированные</option>
+            </select>
           </div>
-        )}
+
+          {loading && !items.length ? (
+            <div className="admin-directory-empty"><LoaderCircle size={17} className="template-spinner" /> Загружаем сотрудников…</div>
+          ) : visibleUsers.length ? (
+            <ul className="admin-employee-list">
+              {visibleUsers.map((user) => (
+                <li key={user.id}>
+                  <button
+                    type="button"
+                    className="admin-employee-row"
+                    aria-current={user.id === selectedUser?.id ? "true" : undefined}
+                    aria-controls="admin-employee-details"
+                    onClick={() => {
+                      setSelectedId(user.id);
+                      if (window.matchMedia("(max-width: 1000px)").matches) {
+                        detailsRef.current?.focus();
+                      }
+                    }}
+                  >
+                    <span className="admin-employee-avatar" aria-hidden="true">{getInitials(user.displayName || user.login)}</span>
+                    <span className="admin-employee-label">
+                      <strong>{user.displayName}</strong>
+                      <small>{user.login}{user.id === currentUser.id ? " · это вы" : ""}</small>
+                      <span>{roles.find((role) => role.value === user.role)?.label ?? user.role}</span>
+                    </span>
+                    <span className={`admin-account-status ${user.active ? "is-active" : "is-blocked"}`}>
+                      {user.active ? "Активен" : "Заблокирован"}
+                    </span>
+                    <ChevronRight className="admin-row-chevron" size={16} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="admin-directory-empty">{items.length ? "По этому запросу ничего не найдено." : "Нет загруженных учётных записей."}</div>
+          )}
+        </section>
+
+        <section
+          id="admin-employee-details"
+          className="admin-employee-details"
+          aria-label="Настройки выбранной учётной записи"
+          tabIndex={-1}
+          ref={detailsRef}
+        >
+          {selectedUser ? (
+            <>
+              <header className="admin-profile-header">
+                <span className="admin-employee-avatar" aria-hidden="true">{getInitials(selectedUser.displayName || selectedUser.login)}</span>
+                <div className="admin-profile-name">
+                  <h2>{selectedUser.displayName}</h2>
+                  <p>{selectedUser.login}{isSelf ? " · это вы" : ""}</p>
+                </div>
+                <span className={`admin-account-status ${selectedUser.active ? "is-active" : "is-blocked"}`}>
+                  {selectedUser.active ? "Активен" : "Заблокирован"}
+                </span>
+              </header>
+
+              <section className="admin-profile-section">
+                <h3>Активность</h3>
+                <dl className="admin-profile-activity">
+                  <div><dt>Последний вход</dt><dd>{formatDateTime(selectedUser.lastSeenAt)}</dd></div>
+                  <div><dt>Последняя операция</dt><dd>{formatDateTime(selectedUser.stats.lastOperationAt)}</dd></div>
+                  <div><dt>Активные сессии</dt><dd>{formatNumber(selectedUser.activeSessions)}</dd></div>
+                </dl>
+              </section>
+
+              <section className="admin-profile-section">
+                <h3>Роль и доступ</h3>
+                <div className="admin-profile-fields">
+                  <label>
+                    <span>Роль</span>
+                    <select
+                      className="admin-directory-select"
+                      value={selectedUser.role}
+                      disabled={isSelf || busy}
+                      title={isSelf ? "Свою роль сменить нельзя" : undefined}
+                      onChange={(event) => void patchUser(selectedUser, { role: event.target.value })}
+                    >
+                      {roles.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Руководитель</span>
+                    <select
+                      className="admin-directory-select"
+                      value={selectedUser.managerId ?? ""}
+                      disabled={busy}
+                      onChange={(event) => void patchUser(selectedUser, { managerId: event.target.value || null })}
+                    >
+                      <option value="">Без руководителя</option>
+                      {items.filter((candidate) => candidate.id !== selectedUser.id && (candidate.active || candidate.id === selectedUser.managerId)).map((candidate) => (
+                        <option key={candidate.id} value={candidate.id} disabled={!candidate.active}>
+                          {candidate.displayName} · {candidate.login}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <fieldset className="admin-profile-workspaces" disabled={busy}>
+                  <legend>Рабочие пространства</legend>
+                  {selectedUser.role === "ADMIN" ? (
+                    <p><ShieldCheck size={16} /> Доступ ко всем разделам</p>
+                  ) : workspaces.map((workspace) => (
+                    <label key={workspace.value}>
+                      <input
+                        type="checkbox"
+                        checked={selectedUser.workspaces.includes(workspace.value)}
+                        onChange={(event) => {
+                          const next = event.target.checked
+                            ? [...selectedUser.workspaces, workspace.value]
+                            : selectedUser.workspaces.filter((value) => value !== workspace.value);
+                          void patchUser(selectedUser, { workspaces: next });
+                        }}
+                      />
+                      {workspace.label}
+                    </label>
+                  ))}
+                </fieldset>
+              </section>
+
+              <section className="admin-profile-section">
+                <h3>Пароль и YouGile</h3>
+                <div className="admin-profile-action">
+                  <span>Пароль учётной записи</span>
+                  <button type="button" className="outline-button" disabled={busy} onClick={() => setPasswordTarget(selectedUser)}>
+                    <KeyRound size={15} /> Сменить пароль
+                  </button>
+                </div>
+                <div className="admin-profile-action">
+                  <div><span>Токен YouGile</span><small>{selectedUser.yougileTokenConfigured ? "Токен настроен" : "Токен не настроен"}</small></div>
+                  <button type="button" className="outline-button" disabled={busy} onClick={() => setYougileTokenTarget(selectedUser)}>
+                    <KeyRound size={15} /> {selectedUser.yougileTokenConfigured ? "Заменить токен" : "Подключить"}
+                  </button>
+                </div>
+              </section>
+
+              {!isSelf && (
+                <section className="admin-profile-section admin-profile-access">
+                  <h3>Управление учётной записью</h3>
+                  <div className="admin-profile-actions">
+                    <button
+                      type="button"
+                      className={`outline-button${selectedUser.active ? " admin-profile-danger" : ""}`}
+                      disabled={busy}
+                      onClick={() => void patchUser(selectedUser, { active: !selectedUser.active })}
+                    >
+                      <Ban size={15} /> {selectedUser.active ? "Заблокировать" : "Разблокировать"}
+                    </button>
+                    <button type="button" className="outline-button admin-profile-danger" disabled={busy} onClick={() => setDeleteTarget(selectedUser)}>
+                      <Trash2 size={15} /> Удалить запись
+                    </button>
+                  </div>
+                </section>
+              )}
+            </>
+          ) : (
+            <div className="admin-directory-empty"><UsersRound size={20} /> {loading ? "Загружаем данные…" : "Выберите сотрудника в списке."}</div>
+          )}
+        </section>
       </div>
+
 
       {passwordTarget && (
         <PasswordDialog user={passwordTarget} onClose={() => setPasswordTarget(null)} onSubmit={(password) => submitPassword(passwordTarget, password)} />

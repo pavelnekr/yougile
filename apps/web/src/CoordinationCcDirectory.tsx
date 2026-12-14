@@ -14,7 +14,7 @@ export default function CoordinationCcDirectory() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const toFields = (fields: GroupFields) => Object.fromEntries(fields.map(({ name, emails }) => [name, emails.join("; ")]));
+    const toFields = (fields: GroupFields) => Object.fromEntries(fields.map(({ name, emails }) => [name, emails.join("\n")]));
     void apiFetch(endpoint, { signal: controller.signal }).then(async (response) => {
       const data = await response.json() as { regions: GroupFields; contractors: GroupFields; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить адреса.");
@@ -64,7 +64,7 @@ export default function CoordinationCcDirectory() {
               {Object.entries(groups[key]).map(([name, value]) => (
                 <label className="field-label" key={name}>
                   <span>{name}</span>
-                  <textarea rows={1} value={value} inputMode="email" autoCapitalize="none" spellCheck={false} aria-describedby="coordination-cc-help" onChange={(event) => {
+                  <textarea rows={value.split(/\r\n|\r|\n/).length} value={value} inputMode="email" autoCapitalize="none" spellCheck={false} aria-describedby="coordination-cc-help" onChange={(event) => {
                     const address = event.target.value;
                     setGroups((current) => current && ({ ...current, [key]: { ...current[key], [name]: address } }));
                     setNotice("");

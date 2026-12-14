@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
-import { ArrowLeft, Bold, CheckCircle2, Eye, Italic, List, LoaderCircle, Save, X } from "lucide-react";
+import { ArrowLeft, Bold, CheckCircle2, ChevronRight, ContactRound, Eye, FileText, Italic, List, LoaderCircle, Mail, Save, SlidersHorizontal, X } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import { insertLetterLineBreak } from "./coordinationEditor";
 import OperatorContactsSettings from "./OperatorContactsSettings.js";
@@ -12,6 +12,14 @@ const fontSizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72]
 const nativeFontSize = "7";
 const fontFamilies = ["Arial", "Segoe UI", "Verdana", "Georgia", "Times New Roman", "Courier New"];
 const emptyFormatting = { size: "", family: "" };
+const settingsGroups = [{ id: "approval", title: "Согласование АВР" }, { id: "acts", title: "Актирование АВР" }] as const;
+const settingsItems = [
+  { id: "template", title: "Шаблон письма", icon: FileText },
+  { id: "operators", title: "Email операторов", icon: ContactRound },
+  { id: "cc", title: "Копия писем АВР", icon: Mail }
+] as const;
+type SettingsItem = typeof settingsItems[number]["id"];
+type SettingsGroup = typeof settingsGroups[number]["id"];
 
 function readBodyFormatting(editor: HTMLDivElement) {
   const selection = window.getSelection();
@@ -69,7 +77,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [activeTab, setActiveTab] = useState<"avr" | "operators" | "cc">("avr");
+  const [active, setActive] = useState<{ group: SettingsGroup; item: SettingsItem }>({ group: "approval", item: "template" });
   const [previewOpen, setPreviewOpen] = useState(false);
   const [bodyFormatting, setBodyFormatting] = useState(emptyFormatting);
   const subjectRef = useRef<HTMLInputElement>(null);
@@ -120,6 +128,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
   const ccChanged = JSON.stringify(recipients) !== JSON.stringify(savedCcRecipients);
   const templateChanged = template.subject !== savedTemplate.subject || template.body !== savedTemplate.body;
   const templateDisabled = saving;
+  const activeTitle = settingsItems.find(({ id }) => id === active.item)?.title;
 
   const commitAddresses = (value: string) => {
     const addresses = parseAddresses(value);
@@ -252,18 +261,34 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
   };
 
   return (
-    <section className="section-view coordination-settings-page">
-      <div className="eyebrow"><span className="eyebrow-line" /> СОГЛАСОВАНИЕ/ОПОВЕЩЕНИЕ</div>
-      <div className="section-hero sites-page-heading">
-        <h1>Настройки</h1>
+    <section className="section-view portal-config-page coordination-settings-page">
+      <header className="section-hero portal-config-hero">
+        <span className="section-hero-icon" aria-hidden="true"><SlidersHorizontal size={24} /></span>
+        <div><h1>Настройки</h1><p>Согласование/Оповещение</p></div>
         <button className="text-button" type="button" onClick={onBack}><ArrowLeft size={16} /> Назад</button>
-      </div>
-      <div className="coordination-settings-tabs" aria-label="Настройки по сценариям">
-        <button type="button" aria-pressed={activeTab === "avr"} aria-controls="coordination-settings-panel-avr" onClick={() => setActiveTab("avr")}>Согласование АВР</button>
-        <button type="button" aria-pressed={activeTab === "operators"} aria-controls="coordination-settings-panel-operators" onClick={() => setActiveTab("operators")}>Email операторов</button>
-        {canManageCcDirectory && <button type="button" aria-pressed={activeTab === "cc"} aria-controls="coordination-settings-panel-cc" onClick={() => setActiveTab("cc")}>Копия писем АВР</button>}
-      </div>
-      <div id="coordination-settings-panel-avr" hidden={activeTab !== "avr"}>
+      </header>
+      <div className="portal-config-layout">
+        <nav className="portal-config-tabs" aria-label="Настройки по сценариям">
+          {settingsGroups.map(({ id: group, title }) => (
+            <div className="portal-config-tab-group" role="group" aria-label={title} key={group}>
+              <div className="portal-config-tab-group-label" aria-hidden="true">{title}</div>
+              {settingsItems.filter(({ id }) => id !== "cc" || canManageCcDirectory).map(({ id: item, title, icon: Icon }) => {
+                const selected = active.group === group && active.item === item;
+                return (
+                  <button key={item} type="button" aria-pressed={selected} aria-controls="coordination-settings-content"
+                    className={`portal-config-tab${selected ? " portal-config-tab-active" : ""}`}
+                    onClick={() => setActive({ group, item })}>
+                    <Icon size={17} aria-hidden="true" />
+                    <span>{title}</span>
+                    {selected && <ChevronRight className="portal-config-tab-arrow" size={16} aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+        <div className="portal-config-section" id="coordination-settings-content">
+          <div hidden={active.group !== "approval" || active.item !== "template"}>
         {loading ? <div className="portal-config-loading"><LoaderCircle size={16} className="template-spinner" /> Загружаем настройки…</div>
           : loadError ? <div className="portal-config-feedback portal-config-feedback-error" role="alert">{loadError}</div>
           : (
@@ -376,15 +401,18 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
               </section>
             </div>
           )}
+          </div>
+          {active.group === "approval" && active.item === "operators" && <div className="operator-contacts-panel coordination-directory-panel"><OperatorContactsSettings /></div>}
+          {active.group === "approval" && active.item === "cc" && canManageCcDirectory && <div className="operator-contacts-panel coordination-directory-panel"><CoordinationCcDirectory /></div>}
+          {active.group === "acts" && (
+            <section aria-labelledby="coordination-acts-settings-title">
+              <div className="portal-config-section-heading">
+                <div><h2 id="coordination-acts-settings-title">{activeTitle}</h2><p>Настройки для актирования АВР появятся после подключения сценария.</p></div>
+              </div>
+            </section>
+          )}
+        </div>
       </div>
-      <section className="panel portal-config-section operator-contacts-panel coordination-directory-panel" id="coordination-settings-panel-operators" hidden={activeTab !== "operators"}>
-        {activeTab === "operators" && <OperatorContactsSettings />}
-      </section>
-      {canManageCcDirectory && (
-        <section className="panel portal-config-section operator-contacts-panel coordination-directory-panel" id="coordination-settings-panel-cc" hidden={activeTab !== "cc"}>
-          {activeTab === "cc" && <CoordinationCcDirectory />}
-        </section>
-      )}
       <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Изменения применяются к новым письмам</span></footer>
     </section>
   );
