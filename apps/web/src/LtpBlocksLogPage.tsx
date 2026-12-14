@@ -11,6 +11,8 @@ const excludedSummaryProtocols = new Set([
   "pa_deveem",
   "pa_adguardvpn_ex",
   "pa_v2ray",
+  "pa v2ray 2",
+  "pa_telegram",
   "pa_trusttunnel",
   "pa_inconnecting_ex"
 ]);
