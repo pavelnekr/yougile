@@ -22,6 +22,24 @@ const productionDayUpdate = z.object({
   expectedStatus: productionDayStatus.nullable(),
   status: productionDayStatus.nullable()
 }).strict();
+const productionPeriodUpdate = z.object({
+  status: productionDayStatus.nullable(),
+  cells: z.array(productionDayUpdate.omit({ status: true })).min(1).max(5000)
+}).strict().refine(({ cells }) =>
+  new Set(cells.map(({ date, engineerId }) => JSON.stringify([date, engineerId]))).size === cells.length &&
+  cells.every(({ date }) => date.startsWith(cells[0].date.slice(0, 7))));
+
+class ProductionPeriodConflict extends Error {
+  constructor(readonly date: string, readonly outcome: string) {
+    super("Production calendar period update rejected");
+  }
+}
+const productionRosterAdd = z.object({
+  monthStart: calendarDate.refine((date) => date.startsWith("2026-") && date.endsWith("-01")),
+  service: z.string().min(1).max(120),
+  shift: z.number().int().min(1).max(4).nullable(),
+  name: z.string().trim().min(3).max(120)
+}).strict();
 
 function dateOnly(value: string) {
   return new Date(`${value}T00:00:00.000Z`);
@@ -75,7 +93,59 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
     }
   });
 
-  app.put("/api/ltp2/production-calendar/day", { preHandler: [writeAccess, requireRole(PortalRole.ADMIN, PortalRole.MANAGER)] }, async (request, reply) => {
+  const productionEditAccess = [writeAccess, requireRole(PortalRole.ADMIN, PortalRole.MANAGER)];
+  app.put("/api/ltp2/production-calendar/period", { preHandler: productionEditAccess }, async (request, reply) => {
+    const parsed = productionPeriodUpdate.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Выберите дни одного месяца и укажите отметку." });
+    if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
+    const { cells, status } = parsed.data;
+    try {
+      await calendarDb.$transaction(async (tx) => {
+        const results = await tx.$queryRaw<{ date: string; outcome: string }[]>`
+          SELECT c.date, production_calendar.set_day_status(
+            c.date::date, c.position, c."engineerId", c."expectedStatus", ${status}::text
+          ) AS outcome
+          FROM jsonb_to_recordset(${JSON.stringify(cells)}::jsonb)
+            AS c(date text, position integer, "engineerId" text, "expectedStatus" text)
+          ORDER BY c.position, c.date
+        `;
+        const rejected = results.find(({ outcome }) => outcome !== "saved");
+        if (rejected) throw new ProductionPeriodConflict(rejected.date, rejected.outcome);
+      }, { timeout: 15000 });
+      annotateLog(request, { details: { section: "production-calendar", status, cellCount: cells.length } });
+      return reply.code(204).send();
+    } catch (error) {
+      if (error instanceof ProductionPeriodConflict) {
+        if (error.outcome === "missing") return reply.code(404).send({ error: "Строка инженера не найдена в графике на этот месяц." });
+        if (error.outcome === "conflict") return reply.code(409).send({ error: `Отметка за ${error.date} уже изменилась или относится к другой смене. Выберите период заново.` });
+        return reply.code(400).send({ error: "Не удалось применить отметку к выбранному периоду." });
+      }
+      request.log.error("Production calendar period update failed");
+      return reply.code(503).send({ error: "Не удалось сохранить отметки за выбранный период." });
+    }
+  });
+
+  app.post("/api/ltp2/production-calendar/roster", { preHandler: productionEditAccess }, async (request, reply) => {
+    const parsed = productionRosterAdd.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Укажите имя инженера, месяц и смену." });
+    if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
+    const { monthStart, service, shift, name } = parsed.data;
+    try {
+      const [result] = await calendarDb.$queryRaw<{ outcome: string }[]>`
+        SELECT production_calendar.add_shift_engineer(${monthStart}::date, ${service}::text, ${shift}::integer, ${name}::text) AS outcome
+      `;
+      if (result?.outcome === "duplicate") return reply.code(409).send({ error: "Этот инженер уже есть в графике за выбранный месяц." });
+      if (result?.outcome === "missing") return reply.code(404).send({ error: "Смена не найдена в выбранном месяце." });
+      if (result?.outcome !== "saved") return reply.code(400).send({ error: "Проверьте имя инженера и параметры смены." });
+      annotateLog(request, { details: { section: "production-calendar", monthStart, service, shift, name } });
+      return reply.code(201).send({ name });
+    } catch {
+      request.log.error("Production calendar roster insert failed");
+      return reply.code(503).send({ error: "Не удалось добавить инженера." });
+    }
+  });
+
+  app.put("/api/ltp2/production-calendar/day", { preHandler: productionEditAccess }, async (request, reply) => {
     const parsed = productionDayUpdate.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Проверьте дату и отметку графика." });
     if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });

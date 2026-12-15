@@ -61,4 +61,51 @@ $function$;
 REVOKE ALL ON FUNCTION production_calendar.set_day_status(date, integer, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION production_calendar.set_day_status(date, integer, text, text, text) TO portal_calendar_reader;
 
+CREATE OR REPLACE FUNCTION production_calendar.add_shift_engineer(
+  target_month date, target_service text, target_shift integer, engineer_name text
+) RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  target_key text;
+  next_position integer;
+BEGIN
+  IF target_month IS NULL OR target_month < DATE '2026-01-01' OR target_month >= DATE '2027-01-01'
+     OR extract(day FROM target_month) <> 1
+     OR (target_shift IS NULL AND target_service IS DISTINCT FROM 'Дневная смена 5/2')
+     OR (target_shift IS NOT NULL AND target_shift NOT BETWEEN 1 AND 4)
+     OR engineer_name IS NULL OR char_length(btrim(engineer_name)) NOT BETWEEN 3 AND 120 THEN
+    RETURN 'invalid';
+  END IF;
+  engineer_name := regexp_replace(btrim(engineer_name), '[[:space:]]+', ' ', 'g');
+  PERFORM pg_advisory_xact_lock(hashtext('production_calendar.add_shift_engineer'));
+  IF NOT EXISTS (SELECT 1 FROM production_calendar.monthly_roster
+    WHERE month_start = target_month AND service = target_service
+      AND shift_number IS NOT DISTINCT FROM target_shift) THEN
+    RETURN 'missing';
+  END IF;
+
+  target_key := replace(lower(engineer_name), 'ё', 'е');
+  IF EXISTS (SELECT 1 FROM production_calendar.monthly_roster
+    WHERE month_start = target_month AND engineer_key = target_key) THEN
+    RETURN 'duplicate';
+  END IF;
+  SELECT COALESCE(max(roster_position), 0) + 1 INTO next_position
+  FROM production_calendar.monthly_roster WHERE month_start = target_month;
+
+  INSERT INTO production_calendar.engineers (engineer_key, full_name, service, shift_number)
+  VALUES (target_key, engineer_name, target_service, target_shift)
+  ON CONFLICT (engineer_key) DO NOTHING;
+  INSERT INTO production_calendar.monthly_roster (
+    month_start, roster_position, engineer_key, display_name, service, shift_number
+  ) VALUES (target_month, next_position, target_key, engineer_name, target_service, target_shift);
+  RETURN 'saved';
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION production_calendar.add_shift_engineer(date, text, integer, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION production_calendar.add_shift_engineer(date, text, integer, text) TO portal_calendar_reader;
+
 COMMIT;

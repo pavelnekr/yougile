@@ -21,12 +21,14 @@ type ScheduleDay = Assignment & {
 };
 type Schedule = { roster: RosterEntry[]; days: ScheduleDay[] };
 type DayStatus = ScheduleDay["status"];
+type SelectedDay = { entry: RosterEntry; date: string; expectedStatus: DayStatus | null };
+type GridCell = { row: number; column: number };
+type DragSelection = { start: GridCell; end: GridCell };
 type StatusPicker = {
-  entry: RosterEntry;
-  date: string;
-  status: DayStatus | null;
+  days: SelectedDay[];
   trigger: HTMLButtonElement;
 };
+type ShiftDraft = { monthStart: string; service: string; shift: number | null; name: string };
 const monthNames = Array.from({ length: 12 }, (_, index) =>
   new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(year, index, 1)))
 );
@@ -56,6 +58,10 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
   const [shift, setShift] = useState("");
   const [editing, setEditing] = useState(false);
   const [picker, setPicker] = useState<StatusPicker | null>(null);
+  const [drag, setDrag] = useState<DragSelection | null>(null);
+  const activeDrag = useRef<(DragSelection & { pointerId: number }) | null>(null);
+  const [shiftDraft, setShiftDraft] = useState<ShiftDraft | null>(null);
+  const [addError, setAddError] = useState("");
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState("");
   const [notice, setNotice] = useState("");
@@ -74,7 +80,7 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
     const below = anchor.bottom + 5;
     const top = below + height <= window.innerHeight - margin ? below : Math.max(margin, anchor.top - height - 5);
     panel.style.top = `${top / scale}px`;
-    panel.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    (panel.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? panel.querySelector("button"))?.focus({ preventScroll: true });
     const close = () => setPicker(null);
     const onPointer = (event: PointerEvent) => {
       if (event.target instanceof Node && !panel.contains(event.target) && !picker.trigger.contains(event.target)) close();
@@ -119,7 +125,9 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
 
   const monthStart = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
   const monthKey = monthStart.slice(0, 7);
-  const monthRoster = useMemo(() => (schedule?.roster ?? []).filter((entry) => entry.monthStart === monthStart), [schedule, monthStart]);
+  const monthRoster = useMemo(() => (schedule?.roster ?? []).filter((entry) => entry.monthStart === monthStart)
+    .sort((a, b) => compareServices(a.service, b.service) ||
+      (a.shift ?? 0) - (b.shift ?? 0) || a.position - b.position), [schedule, monthStart]);
   const services = useMemo(() => [...new Set((schedule?.roster ?? []).map((entry) => entry.service))].sort(compareServices), [schedule]);
   const monthEngineers = useMemo(() => [...new Map(monthRoster.map(({ id, name }) => [id, { id, name }])).values()], [monthRoster]);
   const dates = Array.from({ length: new Date(Date.UTC(year, month + 1, 0)).getUTCDate() }, (_, index) =>
@@ -142,16 +150,21 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
       });
   }, [schedule, monthKey, monthRoster, engineerId, service, shift]);
 
-  async function saveDay(entry: RosterEntry, date: string, initial: DayStatus | null, status: DayStatus | null) {
-    if (!canEdit || saving || status === initial) return;
+  const pickedCells = useMemo(() => new Set(picker?.days.map(({ entry, date }) => `${entry.position}:${date}`)), [picker]);
+
+  async function saveDays(days: SelectedDay[], status: DayStatus | null) {
+    if (!canEdit || saving || days.every(({ expectedStatus }) => expectedStatus === status)) return;
     setSaving(true);
     setEditError("");
     setNotice("");
     try {
-      const response = await apiFetch("/api/ltp2/production-calendar/day", {
+      const response = await apiFetch("/api/ltp2/production-calendar/period", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date, position: entry.position, engineerId: entry.id, expectedStatus: initial, status })
+        body: JSON.stringify({
+          cells: days.map(({ entry, date, expectedStatus }) => ({ position: entry.position, engineerId: entry.id, date, expectedStatus })),
+          status
+        })
       });
       if (!response.ok) {
         if (response.status === 409) setRevision((value) => value + 1);
@@ -160,13 +173,60 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
       }
       setSchedule((current) => {
         if (!current) return current;
-        const days = current.days.filter((day) => day.engineerId !== entry.id || day.date !== date);
-        if (status !== null) days.push({ engineerId: entry.id, date, service: entry.service, shift: entry.shift, status });
-        return { ...current, days };
+        const datesToUpdate = new Set(days.map(({ entry, date }) => `${entry.id}:${date}`));
+        const updated = current.days.filter((day) => !datesToUpdate.has(`${day.engineerId}:${day.date}`));
+        if (status !== null) for (const { entry, date } of days) {
+          updated.push({ engineerId: entry.id, date, service: entry.service, shift: entry.shift, status });
+        }
+        return { ...current, days: updated };
       });
-      setNotice(`${entry.name}, ${dateLabel.format(new Date(date))} — ${status ? statuses[status].label.toLowerCase() : "отметка снята"}.`);
+      setNotice(`Обновлено ячеек: ${days.length}. ${status ? statuses[status].label : "Без отметки"}.`);
     } catch (reason) {
       setEditError(reason instanceof Error ? reason.message : "Не удалось сохранить отметку.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function cellAtPoint(x: number, y: number) {
+    const cell = document.elementFromPoint(x, y)?.closest<HTMLTableCellElement>(".production-calendar-day");
+    const trigger = cell?.querySelector<HTMLButtonElement>(".production-calendar-cell-edit");
+    if (!cell || !trigger) return null;
+    return { row: Number(trigger.dataset.calendarRow), column: Number(trigger.dataset.calendarColumn), trigger };
+  }
+
+  function openStatusPicker({ start, end }: DragSelection, trigger: HTMLButtonElement) {
+    const firstColumn = Math.min(start.column, end.column);
+    const lastColumn = Math.max(start.column, end.column);
+    const selected = rows.slice(Math.min(start.row, end.row), Math.max(start.row, end.row) + 1);
+    const days = selected.flatMap(({ entry, days: marks }) => dates.slice(firstColumn, lastColumn + 1).map((day) => {
+      const date = day.toISOString().slice(0, 10);
+      return { entry, date, expectedStatus: marks.get(date) ?? null };
+    }));
+    setPicker({ days, trigger });
+  }
+
+  async function addEngineer() {
+    if (!canEdit || !editing || saving || !shiftDraft || shiftDraft.name.trim().length < 3) return;
+    setSaving(true);
+    setAddError("");
+    setNotice("");
+    try {
+      const response = await apiFetch("/api/ltp2/production-calendar/roster", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...shiftDraft, name: shiftDraft.name.trim() })
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error ?? "Не удалось добавить инженера.");
+      }
+      setShiftDraft(null);
+      setEngineerId("");
+      setRevision((value) => value + 1);
+      setNotice(`${shiftDraft.name.trim()} добавлен в график${shiftDraft.shift === null ? " дневной смены 5/2" : ` смены ${shiftDraft.shift}`}.`);
+    } catch (reason) {
+      setAddError(reason instanceof Error ? reason.message : "Не удалось добавить инженера.");
     } finally {
       setSaving(false);
     }
@@ -219,10 +279,11 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
               </select>
             </label>
             {(engineerId || service || shift) && <button className="text-button" type="button" onClick={() => { setEngineerId(""); setService(""); setShift(""); }}>Сбросить</button>}
-            {canEdit && <button className="outline-button" type="button" aria-pressed={editing} disabled={saving} onClick={() => setEditing(!editing)}>
+            {canEdit && <button className="outline-button" type="button" aria-pressed={editing} disabled={saving} onClick={() => { setShiftDraft(null); setPicker(null); setEditing(!editing); }}>
               <Pencil size={15} /> {editing ? "Завершить редактирование" : "Редактировать график"}
             </button>}
           </div>
+          {editing && <p className="production-calendar-period-hint">Чтобы заполнить несколько ячеек, выделите их перетаскиванием мышью.</p>}
           {notice && <p className="production-calendar-message" role="status">{notice}</p>}
           {editError && <p className="production-calendar-message assignment-error" role="alert">{editError}</p>}
           <ul className="production-calendar-legend" aria-label="Обозначения">
@@ -240,7 +301,7 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
                 </div>
               </div>
             </div>
-            <div className="production-calendar-scroll" role="region" aria-label="График инженеров" tabIndex={0}
+            <div className={editing ? "production-calendar-scroll is-editing" : "production-calendar-scroll"} role="region" aria-label="График инженеров" tabIndex={0}
               onScroll={(event) => { if (stickyHeader.current) stickyHeader.current.scrollLeft = event.currentTarget.scrollLeft; }}>
               <table aria-label={`График инженеров, ${monthNames[month]} ${year}`}>
                 <thead><tr><th scope="col">Инженер</th>{dates.map((date) => (
@@ -250,36 +311,106 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
                   const previous = rows[index - 1]?.entry;
                   const startsService = previous?.service !== entry.service;
                   const startsShift = entry.shift !== null && (startsService || previous?.shift !== entry.shift);
+                  const startsDayShift = startsService && entry.service === "Дневная смена 5/2" && entry.shift === null;
+                  const addingHere = shiftDraft?.monthStart === entry.monthStart &&
+                    shiftDraft.service === entry.service && shiftDraft.shift === entry.shift;
                   const dutyLevel = entry.service.match(/\((L[12])\)$/)?.[1];
                   const serviceTitle = dutyLevel ? `Дежурная смена ${dutyLevel}` : entry.service;
+                  const addButton = canEdit && editing && (
+                    <button type="button" className="icon-button" disabled={saving} aria-expanded={addingHere}
+                      aria-label={`Добавить инженера, ${serviceTitle}${entry.shift === null ? "" : `, смена ${entry.shift}`}`}
+                      onClick={() => {
+                        setAddError("");
+                        setShiftDraft(addingHere ? null : { monthStart: entry.monthStart, service: entry.service, shift: entry.shift, name: "" });
+                      }}>+</button>
+                  );
                   return (
                   <Fragment key={entry.position}>
                   {startsService && (
                     <tr className="production-calendar-service-heading">
-                      <td colSpan={dates.length + 1}><strong>{serviceTitle}</strong></td>
+                      <td colSpan={dates.length + 1}>
+                        <div className="production-calendar-shift-controls"><strong>{serviceTitle}</strong>{startsDayShift && addButton}</div>
+                      </td>
                     </tr>
                   )}
-                  {startsShift && (
+                  {startsShift && entry.shift !== null && (
                     <tr className="production-calendar-shift-heading">
-                      <td colSpan={dates.length + 1}><strong>Смена {entry.shift}</strong></td>
+                      <td colSpan={dates.length + 1}>
+                        <div className="production-calendar-shift-controls">
+                          <strong>Смена {entry.shift}</strong>
+                          {addButton}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  {(startsShift || startsDayShift) && addingHere && shiftDraft && (
+                    <tr className="production-calendar-roster-editor">
+                      <td colSpan={dates.length + 1}>
+                        <form onSubmit={(event) => { event.preventDefault(); void addEngineer(); }}>
+                          <div className="production-calendar-roster-fields">
+                            <label className="field-label">
+                              <span>Фамилия и имя</span>
+                              <input autoFocus required minLength={3} maxLength={120} disabled={saving} value={shiftDraft.name}
+                                onChange={(event) => setShiftDraft({ ...shiftDraft, name: event.target.value })} />
+                            </label>
+                            <button className="btn-primary" type="submit" disabled={saving || shiftDraft.name.trim().length < 3}>
+                              {saving ? "Добавляем…" : "Добавить"}
+                            </button>
+                            <button className="text-button" type="button" disabled={saving} onClick={() => setShiftDraft(null)}>Отмена</button>
+                          </div>
+                          {addError && <p className="assignment-error" role="alert">{addError}</p>}
+                        </form>
+                      </td>
                     </tr>
                   )}
                   <tr>
                     <th scope="row" style={entry.color ? { backgroundColor: entry.color } : undefined}>
                       <strong>{entry.name}</strong>
                     </th>
-                    {dates.map((date) => {
+                    {dates.map((date, column) => {
                       const key = date.toISOString().slice(0, 10);
                       const status = days.get(key);
                       const description = status ? statuses[status].label : "Нет отметки";
-                      return <td key={key} className={isWeekend(date) ? "production-calendar-day is-weekend" : "production-calendar-day"} title={`${dateLabel.format(date)} · ${description}`} aria-label={description}>
+                      const selected = pickedCells.has(`${entry.position}:${key}`) || (drag &&
+                        index >= Math.min(drag.start.row, drag.end.row) && index <= Math.max(drag.start.row, drag.end.row) &&
+                        column >= Math.min(drag.start.column, drag.end.column) && column <= Math.max(drag.start.column, drag.end.column));
+                      return <td key={key} className={`production-calendar-day${isWeekend(date) ? " is-weekend" : ""}${selected ? " is-period-selected" : ""}`} title={`${dateLabel.format(date)} · ${description}`} aria-label={description}>
                         {canEdit && editing ? (
                           <button className="production-calendar-cell-edit" type="button" disabled={saving}
+                            data-calendar-row={index} data-calendar-column={column}
                             aria-label={`${entry.name}, ${dateLabel.format(date)}, ${description}`}
-                            aria-expanded={picker?.entry.position === entry.position && picker.date === key}
+                            aria-expanded={picker?.trigger.dataset.calendarRow === String(index) &&
+                              picker.trigger.dataset.calendarColumn === String(column)}
+                            onPointerDown={(event) => {
+                              if (event.pointerType !== "mouse" || event.button !== 0) return;
+                              event.preventDefault();
+                              setPicker(null);
+                              const start = { row: index, column };
+                              activeDrag.current = { start, end: start, pointerId: event.pointerId };
+                              setDrag({ start, end: start });
+                              event.currentTarget.setPointerCapture(event.pointerId);
+                            }}
+                            onPointerMove={(event) => {
+                              const current = activeDrag.current;
+                              if (!current || current.pointerId !== event.pointerId) return;
+                              const end = cellAtPoint(event.clientX, event.clientY);
+                              if (!end || (current.end.row === end.row && current.end.column === end.column)) return;
+                              current.end = end;
+                              setDrag({ start: current.start, end });
+                            }}
+                            onPointerUp={(event) => {
+                              const current = activeDrag.current;
+                              if (!current || current.pointerId !== event.pointerId) return;
+                              activeDrag.current = null;
+                              setDrag(null);
+                              const hit = cellAtPoint(event.clientX, event.clientY);
+                              openStatusPicker({ start: current.start, end: hit ?? current.end }, hit?.trigger ?? event.currentTarget);
+                            }}
+                            onLostPointerCapture={() => { activeDrag.current = null; setDrag(null); }}
                             onClick={(event) => {
-                              const trigger = event.currentTarget;
-                              setPicker((current) => current?.trigger === trigger ? null : { entry, date: key, status: status ?? null, trigger });
+                              if (event.detail !== 0 && (!(event.nativeEvent instanceof PointerEvent) || event.nativeEvent.pointerType === "mouse")) return;
+                              const cell = { row: index, column };
+                              openStatusPicker({ start: cell, end: cell }, event.currentTarget);
                             }}>
                             {status ? <span className="production-calendar-mark" data-status={status} aria-hidden="true">{statuses[status].mark}</span> : <span aria-hidden="true">+</span>}
                           </button>
@@ -302,19 +433,22 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
             if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== picker.trigger) setPicker(null);
           }}>
           <div className="production-calendar-picker-heading">
-            <strong>{picker.entry.name}</strong>
-            <span>{dateLabel.format(new Date(picker.date))}</span>
+            <strong>{picker.days.every(({ entry }) => entry.position === picker.days[0].entry.position)
+              ? picker.days[0].entry.name : `Выбрано ячеек: ${picker.days.length}`}</strong>
+            <span>{dateLabel.format(new Date(picker.days[0].date))}
+              {picker.days.length > 1 && ` – ${dateLabel.format(new Date(picker.days[picker.days.length - 1].date))}`}
+            </span>
           </div>
           {([...Object.keys(statuses), null] as (DayStatus | null)[]).map((status) => (
-            <button key={status ?? "empty"} type="button" aria-pressed={picker.status === status}
+            <button key={status ?? "empty"} type="button" aria-pressed={picker.days.every(({ expectedStatus }) => expectedStatus === status)}
               onClick={() => {
                 setPicker(null);
                 picker.trigger.focus({ preventScroll: true });
-                void saveDay(picker.entry, picker.date, picker.status, status);
+                void saveDays(picker.days, status);
               }}>
               <span className="production-calendar-mark" data-status={status ?? "empty"} aria-hidden="true">{status ? statuses[status].mark : "–"}</span>
               <span>{status ? statuses[status].label : "Без отметки"}</span>
-              {picker.status === status && <Check size={14} aria-hidden="true" />}
+              {picker.days.every(({ expectedStatus }) => expectedStatus === status) && <Check size={14} aria-hidden="true" />}
             </button>
           ))}
         </div>,
