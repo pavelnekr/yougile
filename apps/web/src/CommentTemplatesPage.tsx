@@ -302,6 +302,7 @@ export default function CommentTemplatesPage() {
                 <div><code>{"${data}"}</code><span>Дата из XLSX; для «ночи» — дата и следующий день.</span></div>
                 <div><code>{"${time}"}</code><span>Временной интервал из XLSX.</span></div>
                 <div><code>{"**слово**"}</code><span>Выделит слово жирным в чате YouGile.</span></div>
+                <div><code>[Инструкция](https://example.com)</code><span>Сделает слово «Инструкция» ссылкой.</span></div>
               </div>
 
               <div className="template-live-preview">
@@ -374,6 +375,7 @@ export default function CommentTemplatesPage() {
               <textarea id="new-template-text" value={newValue} maxLength={10_000} disabled={creating}
                 onChange={(event) => setNewValue(event.target.value)} placeholder="Текст комментария, можно использовать ${data} и ${time}" />
             </label>
+            <p className="comment-template-hint">Ссылка с подписью <code>[Инструкция](https://example.com)</code></p>
             <div className="template-editor-meta"><span>В XLSX-шаблоны подставляются данные из плана</span><span>{newValue.length.toLocaleString("ru-RU")} / 10 000</span></div>
             {createError && <div className="template-feedback template-feedback-error" role="alert">{createError}</div>}
           </div>

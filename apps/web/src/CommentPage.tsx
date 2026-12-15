@@ -397,6 +397,7 @@ export default function CommentPage({
                 />
               </label>
               <span className="comment-character-count">{comment.length.toLocaleString("ru-RU")} / 10 000</span>
+              <p className="comment-template-hint">Ссылка с подписью <code>[Инструкция](https://example.com)</code></p>
               {selectedTemplate && <p className="comment-template-hint">Переменные <code>{"${data}"}</code> и <code>{"${time}"}</code> подставляются только при назначении по XLSX. Здесь они останутся как есть — отредактируйте текст вручную.</p>}
   
               <button

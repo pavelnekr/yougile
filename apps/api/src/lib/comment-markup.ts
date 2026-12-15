@@ -1,52 +1,51 @@
-// Разметка шаблонов комментариев: `**слово**` выделяет слово жирным в чате YouGile.
-//
-// YouGile принимает в чат два поля: `text` (простой текст) и `textHtml` (HTML),
-// и показывает форматирование по HTML — так же, как уже делает комментарий
-// кластера (clusterMessage в assignments/service.ts). Поэтому шаблон хранится
-// и сохраняется как есть, а конвертация происходит в момент отправки:
-// звёздочки уходят в `text` вырезанными (в пушике и в копии сообщения будет
-// чистый текст), а жирный — в `textHtml`.
-
-/** Есть ли в тексте парная разметка `**слово**`. `[\s\S]` — внутри может быть
- *  и перевод строки (выделяется целое предложение из нескольких строк). */
-const markupPattern = /\*\*[\s\S]+\*\*/;
-
-/** `**слово**` → `слово` для версии сообщения без форматирования.
- *  Ленивое согласование: пара ищется до ближайших `**`, одиночная звёздочка
- *  внутри выделения допускается. */
-const markupGlobalPattern = /\*\*([\s\S]+?)\*\*/g;
+// Поддерживаем жирный текст и подписи ссылок. В адресе допускаются пары скобок.
+const markupPattern = /\*\*([\s\S]+?)\*\*|\[([^[\]\r\n]+)\]\((https?:\/\/(?:[^\s()<>\\]|\([^\s()<>\\]*\))+)\)/gi;
 
 function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 export type YougileCommentMessage = {
-  /** Текст без разметки: уходит в поле `text` запроса. */
   text: string;
-  /** HTML-версия с `<b>`; есть только когда разметка реально использована,
-   *  чтобы шаблоны без `**` отправлялись тем же запросом, что и раньше. */
   textHtml?: string;
 };
 
-/**
- * Сообщение чата YouGile из текста комментария. Без `**...**` возвращает
- * исходный текст без HTML-версии; с разметкой — текст с вырезанными звёздочками
- * и HTML, где `**слово**` стало `<b>слово</b>`, строки — абзацами `<p>`.
- *
- * Строки без парных звёздочек (незакрытая `**`) остаются как есть — разметка
- * не угадывает намерения и не ломает текст.
- */
 export function renderCommentForYougile(comment: string): YougileCommentMessage {
-  if (!markupPattern.test(comment)) return { text: comment };
+  let text = "";
+  let html = "";
+  let cursor = 0;
+  let formatted = false;
 
-  // `<b>` может пересекать перевод строки, поэтому строки в абзацы не режутся:
-  // разорванный между `<p>` тег сломал бы разметку сообщения. Вместо этого
-  // один `<p>` с `<br/>` — переносы строк сохраняются и внутри выделения.
-  const html = escapeHtml(comment).replace(markupGlobalPattern, "<b>$1</b>");
-  const textHtml = `<p>${html.replace(/\r?\n/g, "<br/>")}</p>`;
+  for (const match of comment.matchAll(markupPattern)) {
+    const [source, bold, label, address] = match;
+    const before = comment.slice(cursor, match.index);
+    text += before;
+    html += escapeHtml(before);
+    cursor = match.index! + source.length;
 
+    if (bold !== undefined) {
+      text += bold;
+      html += `<b>${escapeHtml(bold)}</b>`;
+      formatted = true;
+      continue;
+    }
+
+    try {
+      const url = new URL(address);
+      text += label;
+      html += `<a href="${escapeHtml(url.href)}">${escapeHtml(label)}</a>`;
+      formatted = true;
+    } catch {
+      text += source;
+      html += escapeHtml(source);
+    }
+  }
+
+  if (!formatted) return { text: comment };
+  const rest = comment.slice(cursor);
+  html += escapeHtml(rest);
   return {
-    text: comment.replace(markupGlobalPattern, "$1"),
-    textHtml
+    text: text + rest,
+    textHtml: `<p>${html.replace(/\r?\n/g, "<br/>")}</p>`
   };
 }

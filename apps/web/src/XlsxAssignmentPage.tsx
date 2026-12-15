@@ -462,6 +462,7 @@ export default function XlsxAssignmentPage({ onComplete, initialImportId }: {
               />
             </label>
             <p className="comment-template-hint">Выбранный шаблон задаёт категорию для статистики. Без шаблона категория не указывается. <code>{"${data}"}</code> и <code>{"${time}"}</code> подставляются из XLSX.</p>
+            <p className="comment-template-hint">Ссылка с подписью <code>[Инструкция](https://example.com)</code></p>
             <span className="comment-character-count">{comment.length.toLocaleString("ru-RU")} / 10 000</span>
           </div>
 
