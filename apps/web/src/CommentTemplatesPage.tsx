@@ -8,6 +8,7 @@ import { PORTAL_VERSION } from "./version";
 
 type CommentTemplate = {
   type: string;
+  sectionId: string;
   label: string;
   description: string;
   workType: string;
@@ -15,6 +16,8 @@ type CommentTemplate = {
   value: string;
   updatedAt: string | null;
 };
+
+type TemplateSection = { id: string; label: string };
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Не удалось выполнить запрос.";
@@ -29,8 +32,11 @@ function formatUpdatedAt(value: string | null) {
 
 export default function CommentTemplatesPage() {
   const [templates, setTemplates] = useState<CommentTemplate[]>([]);
+  const [sections, setSections] = useState<TemplateSection[]>([]);
   const [selectedType, setSelectedType] = useState("filter");
   const [draft, setDraft] = useState("");
+  const [draftLabel, setDraftLabel] = useState("");
+  const [draftSectionId, setDraftSectionId] = useState("filter");
   const [savedValue, setSavedValue] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -42,6 +48,8 @@ export default function CommentTemplatesPage() {
   const [pendingDelete, setPendingDelete] = useState<CommentTemplate | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [newLabel, setNewLabel] = useState("");
+  const [newSectionId, setNewSectionId] = useState("other");
+  const [newSectionLabel, setNewSectionLabel] = useState("");
   const [newValue, setNewValue] = useState("");
   const [createError, setCreateError] = useState("");
 
@@ -50,12 +58,14 @@ export default function CommentTemplatesPage() {
     const load = async () => {
       try {
         const response = await apiFetch("/api/settings/comment-templates", { signal: controller.signal });
-        const data = await response.json() as { templates?: CommentTemplate[]; error?: string };
+        const data = await response.json() as { templates?: CommentTemplate[]; sections?: TemplateSection[]; error?: string };
         if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить шаблоны.");
         if (!data.templates) throw new Error("Сервер не вернул список шаблонов.");
         setTemplates(data.templates);
+        setSections(data.sections ?? []);
         const first = data.templates.find((item) => item.type === selectedType);
         setDraft(first?.value ?? "");
+        setDraftLabel(first?.label ?? "");
         setSavedValue(first?.value ?? "");
       } catch (reason) {
         if (!controller.signal.aborted) setError(errorMessage(reason));
@@ -68,7 +78,9 @@ export default function CommentTemplatesPage() {
   }, []);
 
   const selected = templates.find((template) => template.type === selectedType);
-  const changed = draft !== savedValue;
+  const changed = draft !== savedValue || draftLabel !== (selected?.label ?? "")
+    || Boolean(selected?.isCustom && draftSectionId !== selected.sectionId);
+  const canSave = !loading && !saving && !deleting && changed && Boolean(draftLabel.trim()) && draft.length <= 10_000;
   const preview = useMemo(() => draft
     .split("${data}").join("02.10.2026-03.10.2026")
     .split("${time}").join("00:00-06:00"), [draft]);
@@ -76,6 +88,8 @@ export default function CommentTemplatesPage() {
   const applyTemplate = (template: CommentTemplate) => {
     setSelectedType(template.type);
     setDraft(template.value);
+    setDraftLabel(template.label);
+    setDraftSectionId(template.sectionId);
     setSavedValue(template.value);
     setError("");
     setNotice("");
@@ -93,7 +107,7 @@ export default function CommentTemplatesPage() {
   };
 
   const saveTemplate = async () => {
-    if (!selected || saving || !changed || draft.length > 10_000) return;
+    if (!selected || !canSave) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -101,13 +115,19 @@ export default function CommentTemplatesPage() {
       const response = await apiFetch(`/api/settings/comment-templates/${selected.type}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value: draft })
+        body: JSON.stringify({
+          value: draft,
+          label: draftLabel !== selected.label ? draftLabel : undefined,
+          sectionId: selected.isCustom ? draftSectionId : undefined
+        })
       });
       const data = await response.json() as { template?: CommentTemplate; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Не удалось сохранить шаблон.");
       if (!data.template) throw new Error("Сервер не вернул сохранённый шаблон.");
       setTemplates((current) => current.map((item) => item.type === data.template!.type ? data.template! : item));
       setDraft(data.template.value);
+      setDraftLabel(data.template.label);
+      setDraftSectionId(data.template.sectionId);
       setSavedValue(data.template.value);
       setNotice("Шаблон сохранён.");
     } catch (reason) {
@@ -125,7 +145,7 @@ export default function CommentTemplatesPage() {
       const response = await apiFetch("/api/settings/comment-templates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: newLabel, value: newValue })
+        body: JSON.stringify({ label: newLabel, value: newValue, sectionId: newSectionId })
       });
       const data = await response.json() as { template?: CommentTemplate; error?: string };
       if (!response.ok) throw new Error(data.error ?? "Не удалось создать шаблон.");
@@ -133,12 +153,37 @@ export default function CommentTemplatesPage() {
       setTemplates((current) => [...current, data.template!]);
       setSelectedType(data.template.type);
       setDraft(data.template.value);
+      setDraftLabel(data.template.label);
+      setDraftSectionId(data.template.sectionId);
       setSavedValue(data.template.value);
       setShowCreate(false);
       setNewLabel("");
       setNewValue("");
       setNotice("Дополнительный шаблон создан.");
       setError("");
+    } catch (reason) {
+      setCreateError(errorMessage(reason));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const createSection = async () => {
+    if (creating || !newSectionLabel.trim()) return;
+    setCreating(true);
+    setCreateError("");
+    try {
+      const response = await apiFetch("/api/settings/comment-template-sections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: newSectionLabel })
+      });
+      const data = await response.json() as { section?: TemplateSection; error?: string };
+      if (!response.ok || !data.section) throw new Error(data.error ?? "Не удалось создать раздел.");
+      const section = data.section;
+      setSections((current) => [...current, section]);
+      setNewSectionId(section.id);
+      setNewSectionLabel("");
     } catch (reason) {
       setCreateError(errorMessage(reason));
     } finally {
@@ -181,27 +226,38 @@ export default function CommentTemplatesPage() {
       </div>
 
       <div className="template-editor-layout">
-        <aside className="panel template-selector-panel" aria-label="Типы работ">
+        <aside className="panel template-selector-panel" aria-label="Разделы шаблонов">
           <div className="template-selector-heading"><span>ШАБЛОНЫ</span>
-            <button className="text-button template-add-button" onClick={() => { setShowCreate(true); setCreateError(""); }}>
+            <button className="text-button template-add-button" disabled={loading || saving || deleting || changed || !sections.length} onClick={() => {
+              setNewSectionId(selected?.sectionId ?? "other");
+              setNewSectionLabel("");
+              setShowCreate(true);
+              setCreateError("");
+            }}>
               <Plus size={13} /> Добавить
             </button>
           </div>
           {loading ? (
             <div className="template-loading"><LoaderCircle size={16} className="template-spinner" /> Загружаем шаблоны…</div>
-          ) : templates.map((template) => (
-            <button
-              className={`template-option ${selectedType === template.type ? "template-option-active" : ""}`}
-              key={template.type}
-              onClick={() => selectTemplate(template)}
-              aria-pressed={selectedType === template.type}
-            >
-              <span className="template-option-icon"><FileText size={16} /></span>
-              <span className="template-option-copy"><strong>{template.label}</strong><small>{template.description}</small></span>
-              <span className={`template-status ${template.value.trim() ? "template-status-ready" : ""}`}>
-                {template.value.trim() ? <><Check size={11} /> Готов</> : "Пустой"}
-              </span>
-            </button>
+          ) : sections.map((section) => (
+            <div className="template-section" key={section.id}>
+              <h3>{section.label}</h3>
+              {templates.filter((template) => template.sectionId === section.id).map((template) => (
+                <button
+                  className={`template-option ${selectedType === template.type ? "template-option-active" : ""}`}
+                  key={template.type}
+                  disabled={saving || deleting}
+                  onClick={() => selectTemplate(template)}
+                  aria-pressed={selectedType === template.type}
+                >
+                  <span className="template-option-icon"><FileText size={16} /></span>
+                  <span className="template-option-copy"><strong>{template.label}</strong><small>{template.description}</small></span>
+                  <span className={`template-status ${template.value.trim() ? "template-status-ready" : ""}`}>
+                    {template.value.trim() ? <><Check size={11} /> Готов</> : "Пустой"}
+                  </span>
+                </button>
+              ))}
+            </div>
           ))}
           <div className="template-selector-tip"><Sparkles size={15} /><span>Дополнительные шаблоны доступны при назначении и отправке комментариев. В статистике XLSX они учитываются как «Другое».</span></div>
         </aside>
@@ -216,6 +272,20 @@ export default function CommentTemplatesPage() {
                 </span>
               </div>
 
+              <label className="field-label"><span>Название</span>
+                <input value={draftLabel} maxLength={80} required disabled={saving || deleting}
+                  onChange={(event) => { setDraftLabel(event.target.value); setNotice(""); }} />
+              </label>
+              {selected.isCustom && (
+                <label className="field-label"><span>Раздел</span>
+                  <select value={draftSectionId} disabled={saving || deleting} onChange={(event) => {
+                    setDraftSectionId(event.target.value);
+                    setNotice("");
+                  }}>
+                    {sections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}
+                  </select>
+                </label>
+              )}
               <label className="template-editor-label" htmlFor="comment-template-editor">Текст шаблона</label>
               <textarea
                 id="comment-template-editor"
@@ -244,7 +314,7 @@ export default function CommentTemplatesPage() {
 
               <div className="template-editor-actions">
                 <span className="template-last-saved"><Clock3 size={13} /> {formatUpdatedAt(selected.updatedAt)}</span>
-                <button className="btn-primary template-save-button" disabled={loading || saving || !changed || draft.length > 10_000} onClick={() => void saveTemplate()}>
+                <button className="btn-primary template-save-button" disabled={!canSave} onClick={() => void saveTemplate()}>
                   {saving ? <LoaderCircle size={15} className="template-spinner" /> : <Save size={15} />}
                   {saving ? "Сохраняем…" : "Сохранить шаблон"}
                 </button>
@@ -288,6 +358,18 @@ export default function CommentTemplatesPage() {
               <input id="new-template-name" value={newLabel} maxLength={80} disabled={creating}
                 onChange={(event) => setNewLabel(event.target.value)} placeholder="Например, Замена оборудования" />
             </label>
+            <label className="field-label"><span>Раздел</span>
+              <select value={newSectionId} disabled={creating} onChange={(event) => setNewSectionId(event.target.value)}>
+                {sections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}
+              </select>
+            </label>
+            <label className="field-label"><span>Название нового раздела</span>
+              <input value={newSectionLabel} maxLength={80} disabled={creating}
+                onChange={(event) => setNewSectionLabel(event.target.value)} />
+            </label>
+            <button className="text-button template-add-button" disabled={creating || !newSectionLabel.trim()} onClick={() => void createSection()}>
+              <Plus size={13} /> Создать раздел
+            </button>
             <label className="field-label" htmlFor="new-template-text"><span>Текст шаблона</span>
               <textarea id="new-template-text" value={newValue} maxLength={10_000} disabled={creating}
                 onChange={(event) => setNewValue(event.target.value)} placeholder="Текст комментария, можно использовать ${data} и ${time}" />
@@ -297,7 +379,7 @@ export default function CommentTemplatesPage() {
           </div>
           <div className="dialog-actions">
             <button className="text-button" disabled={creating} onClick={() => setShowCreate(false)}>Отмена</button>
-            <button className="btn-primary" disabled={creating || !newLabel.trim() || newValue.length > 10_000} onClick={() => void createTemplate()}>
+            <button className="btn-primary" disabled={creating || !newLabel.trim() || Boolean(newSectionLabel.trim()) || newValue.length > 10_000} onClick={() => void createTemplate()}>
               {creating ? "Создаём…" : "Создать шаблон"}
             </button>
           </div>

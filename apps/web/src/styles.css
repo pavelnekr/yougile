@@ -1459,6 +1459,8 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .template-selector-panel, .template-editor-panel { padding: 17px; }
 .template-selector-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; color: #98a1b0; font-size: 8px; font-weight: 700; letter-spacing: .9px; }
 .template-selector-heading > span:last-child { color: #9da6b5; font-weight: 500; letter-spacing: 0; }
+.template-section { min-width: 0; padding: 10px 0 4px; border-top: 1px solid #edf0fb; }
+.template-section h3 { margin: 0 9px 4px; color: #54617a; font-size: 11px; overflow-wrap: anywhere; }
 .template-add-button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 5px; font-size: 8px; letter-spacing: 0; }
 .template-option { display: flex; width: 100%; min-height: 61px; align-items: center; gap: 10px; margin-top: 5px; padding: 9px; border: 1px solid transparent; border-radius: 8px; color: inherit; background: transparent; text-align: left; cursor: pointer; transition: background var(--dur-ui) ease, border-color var(--dur-ui) ease, transform var(--dur-press) var(--ease-out); }
 .template-option-active { border-color: #dfe5fb; background: #f5f7ff; }
@@ -1503,6 +1505,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .template-delete-button { display: inline-flex; align-items: center; gap: 5px; color: #ad6556; }
 .template-create-form { display: grid; gap: 12px; }
 .template-create-form .field-label { margin: 0; }
+.template-create-form .template-add-button { justify-self: start; }
 .template-create-form textarea { min-height: 110px; resize: vertical; }
 .template-loading { display: flex; align-items: center; gap: 8px; padding: 16px 9px; color: #8b95a5; font-size: 9px; }
 .template-spinner { animation: template-spin 1s linear infinite; }
