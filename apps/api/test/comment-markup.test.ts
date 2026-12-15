@@ -35,3 +35,18 @@ test("кавычки в адресе не разрывают HTML-атрибут
     textHtml: '<p><a href="https://example.com/%22title%22">Ссылка</a></p>'
   });
 });
+
+test("ссылка распознаётся с экранированными внешними скобками", () => {
+  assert.deepEqual(renderCommentForYougile("[Статья]\\(https://example.com/page#section(v2)\\)"), {
+    text: "Статья",
+    textHtml: '<p><a href="https://example.com/page#section(v2)">Статья</a></p>'
+  });
+});
+
+test("сохраняется скобка в якоре Confluence при вставке адреса на отдельной строке", () => {
+  const address = "https://confluence.example.com/pages/viewpage.action?pageId=123&spaceKey=SPC#id-NetFlow(%D1%82%D0%B5%D1%81%D1%82)";
+  assert.deepEqual(renderCommentForYougile("См. [статью]\n(" + address), {
+    text: "См. статью",
+    textHtml: '<p>См. <a href="' + address.replace("&", "&amp;") + '">статью</a></p>'
+  });
+});
