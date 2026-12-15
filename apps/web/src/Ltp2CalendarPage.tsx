@@ -3,11 +3,11 @@ import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Pencil, Plus, Rotat
 import { apiFetch } from "./apiClient";
 import { PORTAL_VERSION } from "./version";
 
-type Employee = { id: string; name: string };
-type Vacation = { id: string; employeeId: string; startDate: string; endDate: string };
+type Employee = { id: string; name: string; balance?: VacationBalance };
+type Vacation = { id: string; employeeId: string; startDate: string; endDate: string; imported?: boolean };
 type VacationBalance = { allowanceDays: number | null; plannedDays: number; remainingDays: number | null; excessDays: number };
-type CalendarData = { employees: Employee[]; vacations: Vacation[]; balance: VacationBalance };
-type VacationDraft = Pick<Vacation, "startDate" | "endDate"> & { id?: string };
+type CalendarData = { employees: Employee[]; vacations: Vacation[]; balance: VacationBalance; sourceWarning?: string };
+type VacationDraft = Pick<Vacation, "startDate" | "endDate"> & { id?: string; employeeId?: string };
 type LoadState = { key: string; data?: CalendarData; error?: string };
 
 const weekdays = [["Пн", "Понедельник"], ["Вт", "Вторник"], ["Ср", "Среда"], ["Чт", "Четверг"], ["Пт", "Пятница"], ["Сб", "Суббота"], ["Вс", "Воскресенье"]];
@@ -17,6 +17,19 @@ const fullDateFormat = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month:
 const moscowDateFormat = new Intl.DateTimeFormat("ru-RU", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Europe/Moscow" });
 const minYear = 1900;
 const maxYear = 9999;
+function vacationBackground(count: number) {
+  if (count < 2) return undefined;
+  const band = 100 / count;
+  const separator = Math.min(2.5, band * 0.18);
+  const stops = Array.from({ length: count }, (_, index) => {
+    const start = index * band;
+    const end = (index + 1) * band;
+    return index === count - 1
+      ? `var(--ltp2-vacation-color) ${start}% 100%`
+      : `var(--ltp2-vacation-color) ${start}% ${end - separator}%, #f8fbff ${end - separator}% ${end}%`;
+  });
+  return `linear-gradient(135deg, ${stops.join(", ")})`;
+}
 
 function todayInMoscow() {
   const parts = moscowDateFormat.formatToParts(new Date());
@@ -52,18 +65,17 @@ function periodLabel({ startDate, endDate }: Vacation) {
   return startDate === endDate ? start : `${start} – ${fullDateFormat.format(utcDate(endDate))}`;
 }
 
-export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
+export default function Ltp2CalendarPage({ userId, canEdit, canEditTeam, onBack }: {
   userId: string;
   canEdit: boolean;
+  canEditTeam: boolean;
   onBack: () => void;
 }) {
   const today = todayInMoscow();
   const currentYear = Number(today.slice(0, 4));
   const [year, setYear] = useState(currentYear);
-  const [monthFilter, setMonthFilter] = useState("");
   const [employeeId, setEmployeeId] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [selectedDay, setSelectedDay] = useState("");
   const [revision, setRevision] = useState(0);
   const [loadState, setLoadState] = useState<LoadState | null>(null);
   const [draft, setDraft] = useState<VacationDraft>({ startDate: "", endDate: "" });
@@ -76,14 +88,17 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
   const months = useMemo(() => Array.from({ length: 12 }, (_, index) =>
     makeMonth(`${year}-${String(index + 1).padStart(2, "0")}`)
   ), [year]);
-  const selectedMonth = months.find(({ month }) => month === monthFilter);
   const yearStart = `${year}-01-01`;
   const yearEnd = `${year}-12-31`;
-  const activeStart = from > (selectedMonth?.first ?? yearStart) ? from : selectedMonth?.first ?? yearStart;
-  const activeEnd = to && to < (selectedMonth?.last ?? yearEnd) ? to : selectedMonth?.last ?? yearEnd;
+  const activeStart = selectedDay || yearStart;
+  const activeEnd = selectedDay || yearEnd;
   const requestKey = `${year}/${revision}`;
   const loaded = loadState?.key === requestKey ? loadState : null;
-  const balance = loaded?.data?.balance;
+  const selectedEmployee = employeeId !== userId
+    ? loaded?.data?.employees.find(({ id }) => id === employeeId)
+    : undefined;
+  const balance = selectedEmployee ? selectedEmployee.balance : loaded?.data?.balance;
+  const balanceTitle = selectedEmployee?.name ?? "Мой отпуск";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -96,8 +111,8 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
           throw new Error(payload.error ?? "Не удалось загрузить календарь отпусков.");
         }
         if (controller.signal.aborted) return;
-        const { employees, vacations, balance } = payload;
-        setLoadState({ key: requestKey, data: { employees, vacations, balance } });
+        const { employees, vacations, balance, sourceWarning } = payload;
+        setLoadState({ key: requestKey, data: { employees, vacations, balance, sourceWarning } });
         setEmployeeId((current) => employees.some(({ id }) => id === current) ? current : "");
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -120,32 +135,19 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
   function changeYear(value: number) {
     if (value < minYear || value > maxYear) return;
     setYear(value);
-    setMonthFilter("");
-    setFrom("");
-    setTo("");
-  }
-
-  function changeDate(bound: "from" | "to", value: string) {
-    if (value && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < yearStart || value > yearEnd)) return;
-    if (bound === "from") {
-      setFrom(value);
-      if (value && to && value > to) setTo(value);
-    } else {
-      setTo(value);
-      if (value && from && value < from) setFrom(value);
-    }
+    setSelectedDay("");
   }
 
   function openEditor(vacation?: Vacation) {
-    const startDate = from || (today >= activeStart && today <= activeEnd ? today : activeStart);
-    setDraft(vacation ? { id: vacation.id, startDate: vacation.startDate, endDate: vacation.endDate } : { startDate, endDate: startDate });
+    const startDate = selectedDay || (today >= activeStart && today <= activeEnd ? today : activeStart);
+    setDraft(vacation ?? { startDate, endDate: startDate });
     setEditError("");
     setConfirmDelete(false);
     dialog.current?.showModal();
   }
 
   async function submitVacation(remove = false) {
-    if (saving || !canEdit || (remove && !draft.id)) return;
+    if (saving || !canEdit || (remove && (!draft.id || draft.employeeId !== userId))) return;
     setSaving(true);
     setEditError("");
     setNotice("");
@@ -163,7 +165,7 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
       dialog.current?.close();
       if (!remove) {
         changeYear(Number(draft.startDate.slice(0, 4)));
-        setEmployeeId(userId);
+        setEmployeeId(draft.employeeId ?? userId);
       }
       setRevision((current) => current + 1);
       setNotice(remove ? "Отпуск удалён." : "Отпуск сохранён.");
@@ -178,50 +180,56 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
     <section className="section-view ltp2-calendar-page">
       <div className="section-hero">
         <span className="section-hero-icon" aria-hidden="true"><CalendarDays size={22} /></span>
-        <div><h1>Календарь отпусков</h1><p>Рабочее пространство 2ЛТП</p></div>
+        <div><h1>Календарь отпусков</h1><p>Рабочее пространство «Календарь»</p></div>
         <button className="text-button" type="button" onClick={onBack}><ArrowLeft size={15} /> Назад</button>
       </div>
 
-      {balance && (
-        <section className="panel ltp2-calendar-balance" aria-label={`Мой отпуск за ${year} год`}>
-          <h2>Мой отпуск <span>{year}</span></h2>
-          <dl>
-            <div><dt>Годовой лимит</dt><dd>{balance.allowanceDays === null ? "Не задан" : `${balance.allowanceDays} дн.`}</dd></div>
-            <div><dt>Запланировано</dt><dd>{balance.plannedDays} дн.</dd></div>
-            <div><dt>Осталось</dt><dd>{balance.remainingDays === null ? "—" : `${balance.remainingDays} дн.`}</dd></div>
-          </dl>
-          {balance.excessDays > 0 && <p>Сверх лимита — {balance.excessDays} дн.</p>}
-        </section>
-      )}
-      <section className="panel ltp2-calendar-filters" aria-label="Фильтры отпусков">
-        <label className="field-label">
-          <span>Сотрудник</span>
-          <select value={employeeId} onChange={(event) => setEmployeeId(event.target.value)}>
-            <option value="">Все сотрудники</option>
-            {loaded?.data?.employees.map(({ id, name }) => <option key={id} value={id}>{name}{id === userId ? " (вы)" : ""}</option>)}
-          </select>
-        </label>
-        <label className="field-label">
-          <span>Месяц</span>
-          <select value={monthFilter} onChange={(event) => setMonthFilter(event.target.value)}>
-            <option value="">Все месяцы</option>
-            {months.map(({ month, label }) => <option key={month} value={month}>{label}</option>)}
-          </select>
-        </label>
-        <label className="field-label"><span>Начало периода</span><input type="date" min={yearStart} max={yearEnd} value={from} onChange={(event) => changeDate("from", event.target.value)} /></label>
-        <label className="field-label"><span>Конец периода</span><input type="date" min={yearStart} max={yearEnd} value={to} onChange={(event) => changeDate("to", event.target.value)} /></label>
-        {(employeeId || monthFilter || from || to) && (
-          <button className="outline-button" type="button" onClick={() => { setEmployeeId(""); setMonthFilter(""); setFrom(""); setTo(""); }}><RotateCcw size={14} /> Сбросить фильтры</button>
+      {(balance || (loaded?.data?.employees.length ?? 0) > 1 || selectedDay) && <section className="panel ltp2-calendar-toolbar" aria-label="Сводка и фильтры отпусков">
+        {(balance || selectedEmployee) && (
+          <div className="ltp2-toolbar-balance" aria-label={`${balanceTitle}, отпуск за ${year} год`}>
+            <div className="ltp2-toolbar-balance-main">
+              <strong>{balanceTitle}</strong>
+              {balance && balance.remainingDays !== null && <span>Осталось <b>{balance.remainingDays} дн.</b></span>}
+            </div>
+            {balance && balance.allowanceDays !== null && balance.allowanceDays > 0 && (
+              <progress max={balance.allowanceDays} value={Math.min(balance.plannedDays, balance.allowanceDays)} aria-label="Доля запланированного отпуска" />
+            )}
+            <small>
+              {balance ? <>Запланировано {balance.plannedDays}{balance.allowanceDays !== null ? ` из ${balance.allowanceDays}` : ""} дн.
+                {balance.excessDays > 0 && <strong className="ltp2-toolbar-excess"> · Сверх лимита {balance.excessDays} дн.</strong>}
+              </> : "Данные об отпуске недоступны"}
+            </small>
+          </div>
         )}
-      </section>
+        <div className="ltp2-toolbar-filters">
+          {(loaded?.data?.employees.length ?? 0) > 1 && (
+            <>
+              <div className="ltp2-toolbar-toggle" role="group" aria-label="Чьи отпуска показывать">
+                <button type="button" aria-pressed={!employeeId} onClick={() => setEmployeeId("")}>Все</button>
+                <button type="button" aria-pressed={employeeId === userId} onClick={() => setEmployeeId(userId)}>Мои</button>
+              </div>
+              <select className="ltp2-toolbar-employee" aria-label="Выбрать сотрудника" value={employeeId === userId ? "" : employeeId} onChange={(event) => setEmployeeId(event.target.value)}>
+                <option value="">Сотрудник</option>
+                {loaded?.data?.employees.filter(({ id }) => id !== userId).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </>
+          )}
+          {selectedDay && (
+            <button className="outline-button" type="button" aria-label="Снять фильтр по дате" onClick={() => setSelectedDay("")}>
+              <RotateCcw size={14} /> {dayFormat.format(utcDate(selectedDay))}
+            </button>
+          )}
+        </div>
+      </section>}
 
       {notice && <p className="ltp2-calendar-notice" role="status">{notice}</p>}
+      {loaded?.data?.sourceWarning && <p className="ltp2-calendar-notice" role="status">{loaded.data.sourceWarning}</p>}
       <div className="ltp2-calendar-layout">
         <section className="panel ltp2-calendar-year" aria-labelledby="ltp2-calendar-year-heading">
           <div className="ltp2-calendar-bar">
             <div className="ltp2-calendar-year-caption">
               <h2 id="ltp2-calendar-year-heading">{year} год</h2>
-              <span className="ltp2-calendar-legend"><span aria-hidden="true" /> Запланирован отпуск</span>
+              <span className="ltp2-calendar-legend"><span aria-hidden="true" /> Отпуск</span>
             </div>
             <div className="ltp2-calendar-navigation">
               <button className="icon-button" type="button" aria-label="Предыдущий год" disabled={year === minYear} onClick={() => changeYear(year - 1)}><ChevronLeft size={18} /></button>
@@ -238,26 +246,28 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
                   {days.map((day, index) => {
                     if (!day) return <span key={index} className="ltp2-calendar-spacer" aria-hidden="true" />;
                     const inRange = day >= activeStart && day <= activeEnd;
-                    const names = inRange ? [...new Set(visibleVacations
+                    const ids = inRange ? [...new Set(visibleVacations
                       .filter((entry) => entry.startDate <= day && day <= entry.endDate)
-                      .map((entry) => people.get(entry.employeeId) ?? ""))] : [];
-                    const selected = day === from && day === to;
+                      .map((entry) => entry.employeeId))].sort() : [];
+                    const names = ids.map((id) => people.get(id) ?? "Сотрудник");
+                    const background = vacationBackground(ids.length);
+                    const selected = day === selectedDay;
                     const dayClass = ["ltp2-calendar-day", day === today && "is-today", !inRange && "is-muted", names.length > 0 && "has-vacation", index % 7 >= 5 && "is-weekend"].filter(Boolean).join(" ");
                     return (
                       <button key={day} className={dayClass} type="button" aria-pressed={selected}
+                        style={background ? { background } : undefined}
                         aria-label={`${dayFormat.format(utcDate(day))}${names.length ? `, в отпуске: ${names.join(", ")}` : ""}`}
                         title={names.length ? names.join(", ") : undefined}
                         onClick={() => {
-                          if (monthFilter && monthFilter !== month) setMonthFilter("");
-                          setFrom(selected ? "" : day);
-                          setTo(selected ? "" : day);
+                          setSelectedDay(selected ? "" : day);
                           const agenda = agendaRef.current;
                           if (!selected && agenda && agenda.getBoundingClientRect().top > window.innerHeight - 100) {
                             agenda.scrollIntoView({ block: "start" });
                           }
                         }}>
                         <span className="ltp2-calendar-day-number" aria-current={day === today ? "date" : undefined}>{Number(day.slice(-2))}</span>
-                        {names.length > 0 && <span className="ltp2-calendar-day-dot" aria-hidden="true" />}
+                        {names.length === 1 && <span className="ltp2-calendar-day-dot" aria-hidden="true" />}
+                        {names.length > 1 && <span className="ltp2-calendar-day-count" aria-hidden="true">{names.length}</span>}
                       </button>
                     );
                   })}
@@ -269,7 +279,7 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
 
         <section ref={agendaRef} className="panel ltp2-calendar-agenda" aria-labelledby="ltp2-calendar-agenda-heading">
           <div className="ltp2-calendar-bar">
-            <h2 id="ltp2-calendar-agenda-heading">Отпуска{from && from === to ? ` · ${dayFormat.format(utcDate(from))}` : ""}</h2>
+            <h2 id="ltp2-calendar-agenda-heading">Отпуска{selectedDay ? ` · ${dayFormat.format(utcDate(selectedDay))}` : ""}</h2>
             {canEdit && <button className="btn-primary" type="button" aria-haspopup="dialog" onClick={() => openEditor()}><Plus size={15} /> Добавить свой отпуск</button>}
           </div>
           {!loaded ? <p className="ltp2-calendar-placeholder" role="status">Загружаем отпуска…</p>
@@ -282,9 +292,11 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
               <ul className="ltp2-calendar-agenda-list">
                 {visibleVacations.map((vacation) => (
                   <li key={vacation.id}>
-                    <div><strong>{people.get(vacation.employeeId)}</strong><span>{periodLabel(vacation)}</span></div>
-                    {canEdit && vacation.employeeId === userId && (
-                      <button className="icon-button" type="button" aria-label={`Изменить отпуск ${periodLabel(vacation)}`} onClick={() => openEditor(vacation)}><Pencil size={16} /></button>
+                    <div><strong>
+                      {people.get(vacation.employeeId)}
+                    </strong><span>{periodLabel(vacation)}</span></div>
+                    {canEdit && !vacation.imported && (vacation.employeeId === userId || canEditTeam) && (
+                      <button className="icon-button" type="button" aria-label={`Изменить отпуск сотрудника ${people.get(vacation.employeeId)} за период ${periodLabel(vacation)}`} onClick={() => openEditor(vacation)}><Pencil size={16} /></button>
                     )}
                   </li>
                 ))}
@@ -297,6 +309,7 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
         <dialog ref={dialog} className="ltp2-vacation-dialog" aria-labelledby="ltp2-vacation-title" onCancel={(event) => { if (saving) event.preventDefault(); }}>
           <form onSubmit={(event) => { event.preventDefault(); void submitVacation(confirmDelete); }}>
             <h2 id="ltp2-vacation-title">{confirmDelete ? "Удалить отпуск?" : draft.id ? "Изменить отпуск" : "Добавить отпуск"}</h2>
+            {draft.employeeId && draft.employeeId !== userId && <p>{people.get(draft.employeeId)}</p>}
             {confirmDelete ? <p>Период исчезнет из календаря.</p> : (
               <div className="ltp2-vacation-fields">
                 <label className="field-label">
@@ -315,7 +328,7 @@ export default function Ltp2CalendarPage({ userId, canEdit, onBack }: {
             )}
             {editError && <p className="assignment-error" role="alert">{editError}</p>}
             <div className="ltp2-vacation-actions">
-              {draft.id && !confirmDelete && <button className="text-button ltp2-vacation-delete" type="button" disabled={saving} onClick={() => { setConfirmDelete(true); setEditError(""); }}>Удалить</button>}
+              {draft.id && draft.employeeId === userId && !confirmDelete && <button className="text-button ltp2-vacation-delete" type="button" disabled={saving} onClick={() => { setConfirmDelete(true); setEditError(""); }}>Удалить</button>}
               <div className="modal-actions">
                 <button className="outline-button" type="button" disabled={saving} onClick={() => {
                   if (confirmDelete) { setConfirmDelete(false); setEditError(""); }

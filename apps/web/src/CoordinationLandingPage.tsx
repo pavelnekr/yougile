@@ -3,7 +3,10 @@ import type { Section } from "./router.js";
 import { PORTAL_VERSION } from "./version";
 
 /** Главная страница пространства «Согласование/Оповещение». */
-export default function CoordinationLandingPage({ onNavigate }: { onNavigate: (section: Section) => void }) {
+export default function CoordinationLandingPage({ onNavigate, showSettings }: {
+  onNavigate: (section: Section) => void;
+  showSettings: boolean;
+}) {
   return (
     <section className="section-view coordination-landing-page">
       <div className="eyebrow"><span className="eyebrow-line" /> ПИСЬМО СОГЛАСОВАНИЯ АВР · ОТПРАВКА ПО SMTP</div>
@@ -14,7 +17,7 @@ export default function CoordinationLandingPage({ onNavigate }: { onNavigate: (s
         </div>
       </div>
 
-      <section className="actions-grid coordination-landing-grid" aria-label="Сценарии раздела">
+      <section className="actions-grid coordination-landing-grid coordination-scenario-grid" aria-label="Сценарии раздела">
         <button className="action-card" onClick={() => onNavigate("Согласование АВР")}>
           <div className="action-card-top">
             <span className="action-icon blue"><FileText size={19} /></span>
@@ -25,26 +28,31 @@ export default function CoordinationLandingPage({ onNavigate }: { onNavigate: (s
           <span className="action-link">Открыть сценарий <ArrowRight size={15} /></span>
         </button>
         <button className="action-card" type="button" onClick={() => onNavigate("Актирование АВР")}>
-          <div className="action-card-top"><span className="action-icon green"><ClipboardCheck size={19} /></span></div>
+          <div className="action-card-top">
+            <span className="action-icon green"><ClipboardCheck size={19} /></span>
+            <span className="action-number">02</span>
+          </div>
           <h3>Актирование АВР</h3>
           <span className="action-link">Открыть сценарий <ArrowRight size={15} /></span>
         </button>
       </section>
 
-      <div className="coordination-landing-divider" aria-hidden="true" />
-
-      <h2 className="coordination-settings-group-title">Настройки рабочего пространства</h2>
-
-      <section className="actions-grid coordination-landing-grid" aria-label="Настройки раздела">
-        <button className="action-card" onClick={() => onNavigate("Настройки согласования")}>
-          <div className="action-card-top">
-            <span className="action-icon orange"><Settings2 size={19} /></span>
-          </div>
-          <h3>Настройки</h3>
-          <p>Управляйте получателями писем и шаблоном письма для сценариев этого пространства.</p>
-          <span className="action-link">Открыть настройки <ArrowRight size={15} /></span>
-        </button>
-      </section>
+      {showSettings && (
+        <>
+          <div className="coordination-landing-divider" aria-hidden="true" />
+          <h2 className="coordination-settings-group-title">Настройки рабочего пространства</h2>
+          <section className="actions-grid coordination-landing-grid" aria-label="Настройки раздела">
+            <button className="action-card" onClick={() => onNavigate("Настройки согласования")}>
+              <div className="action-card-top">
+                <span className="action-icon orange"><Settings2 size={19} /></span>
+              </div>
+              <h3>Настройки</h3>
+              <p>Управляйте получателями писем и шаблоном письма для сценариев этого пространства.</p>
+              <span className="action-link">Открыть настройки <ArrowRight size={15} /></span>
+            </button>
+          </section>
+        </>
+      )}
 
       <footer className="page-footer">
         <span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span>

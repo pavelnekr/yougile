@@ -4,9 +4,9 @@ import { apiFetch } from "./apiClient";
 
 type Groups = { regions: Record<string, string>; contractors: Record<string, string> };
 type GroupFields = { name: string; emails: string[] }[];
-const endpoint = "/api/coordination/operator-contacts/cc-directory";
 
-export default function CoordinationCcDirectory() {
+export default function CoordinationCcDirectory({ apiPrefix }: { apiPrefix: string }) {
+  const endpoint = `${apiPrefix}/operator-contacts/cc-directory`;
   const [groups, setGroups] = useState<Groups | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -23,7 +23,7 @@ export default function CoordinationCcDirectory() {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Не удалось загрузить адреса.");
     });
     return () => controller.abort();
-  }, []);
+  }, [endpoint]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

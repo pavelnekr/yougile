@@ -5,6 +5,7 @@ const envSchema = z.object({
   API_PORT: z.coerce.number().int().positive().default(4000),
   WEB_ORIGIN: z.string().url().default("http://localhost:5173"),
   DATABASE_URL: z.string().min(1),
+  PRODUCTION_CALENDAR_DATABASE_URL: z.string().default(""),
   REDIS_URL: z.string().min(1),
   JWT_SECRET: z.string().min(32),
   // Ключ самостоятельной регистрации в портале. Пустое значение не ломает старт

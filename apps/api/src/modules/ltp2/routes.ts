@@ -1,9 +1,11 @@
-import { PortalRole, Prisma, type PrismaClient } from "@prisma/client";
+import { PortalRole, Prisma, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireRole, requireWorkspaceAccess } from "../auth/service.js";
 import { annotateLog } from "../logs/service.js";
 import { countVacationDays, defaultVacationAllowance, vacationUsage } from "./allowance.js";
+import { config } from "../../config.js";
+import { normalizeEngineerName } from "../../lib/engineer-name.js";
 
 const calendarDate = z.string().date().refine((value) => value >= "1900-01-01", "Укажите дату начиная с 1900 года.");
 const vacationSchema = z.object({ startDate: calendarDate, endDate: calendarDate }).strict()
@@ -12,6 +14,14 @@ const yearSchema = z.coerce.number().int().min(1900).max(9999);
 const querySchema = z.object({ year: yearSchema });
 const allowanceQuery = z.object({ employeeId: z.string().min(1).max(100), year: yearSchema });
 const allowanceUpdate = allowanceQuery.extend({ days: z.number().int().min(0).max(366).nullable() }).strict();
+const productionDayStatus = z.enum(["work", "vacation", "sick_leave", "business_trip", "training_or_onboarding"]);
+const productionDayUpdate = z.object({
+  date: calendarDate.refine((date) => date.startsWith("2026-")),
+  position: z.number().int().positive().max(10000),
+  engineerId: z.string().min(1).max(250),
+  expectedStatus: productionDayStatus.nullable(),
+  status: productionDayStatus.nullable()
+}).strict();
 
 function dateOnly(value: string) {
   return new Date(`${value}T00:00:00.000Z`);
@@ -21,11 +31,71 @@ function samePeriod(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
+function calendarBalance(allowanceDays: number, plannedDays: number) {
+  return {
+    allowanceDays,
+    plannedDays,
+    remainingDays: Math.max(0, allowanceDays - plannedDays),
+    excessDays: Math.max(0, plannedDays - allowanceDays)
+  };
+}
+
 export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaClient) {
   const readAccess = requireWorkspaceAccess("LTP2");
   const writeAccess = requireWorkspaceAccess("LTP2", true);
   const adminOnly = requireRole(PortalRole.ADMIN);
   const teamAccess = [readAccess, requireRole(PortalRole.ADMIN, PortalRole.MANAGER)];
+  const calendarDb = config.PRODUCTION_CALENDAR_DATABASE_URL
+    ? new PrismaClient({ datasources: { db: { url: config.PRODUCTION_CALENDAR_DATABASE_URL } } })
+    : null;
+  app.addHook("onClose", async () => { await calendarDb?.$disconnect(); });
+
+  app.get("/api/ltp2/production-calendar", { preHandler: readAccess }, async (request, reply) => {
+    if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
+    reply.header("Cache-Control", "no-store");
+    try {
+      const [engineers, days, roster] = await Promise.all([
+        calendarDb.$queryRaw`SELECT engineer_key AS id, full_name AS name, service, shift_number AS shift
+          FROM production_calendar.engineers ORDER BY full_name, engineer_key`,
+        calendarDb.$queryRaw`SELECT engineer_key AS "engineerId", schedule_date::text AS date, service, shift_number AS shift, status,
+          (to_jsonb(d)->>'roster_position')::integer AS "rosterPosition", to_jsonb(d)->>'roster_color' AS "rosterColor"
+          FROM production_calendar.engineer_days d
+          WHERE schedule_date >= DATE '2026-01-01' AND schedule_date < DATE '2027-01-01'
+          ORDER BY schedule_date`,
+        calendarDb.$queryRaw`SELECT month_start::text AS "monthStart", roster_position AS "position",
+          engineer_key AS id, display_name AS name, service, shift_number AS shift, roster_color AS color
+          FROM production_calendar.monthly_roster
+          WHERE month_start >= DATE '2026-01-01' AND month_start < DATE '2027-01-01'
+          ORDER BY month_start, roster_position`
+      ]);
+      return { engineers, days, roster };
+    } catch {
+      request.log.error("Production calendar database query failed");
+      return reply.code(503).send({ error: "Не удалось загрузить производственный календарь." });
+    }
+  });
+
+  app.put("/api/ltp2/production-calendar/day", { preHandler: [writeAccess, requireRole(PortalRole.ADMIN, PortalRole.MANAGER)] }, async (request, reply) => {
+    const parsed = productionDayUpdate.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Проверьте дату и отметку графика." });
+    if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
+    const { date, position, engineerId, expectedStatus, status } = parsed.data;
+    try {
+      const [result] = await calendarDb.$queryRaw<{ outcome: string }[]>`
+        SELECT production_calendar.set_day_status(
+          ${date}::date, ${position}::integer, ${engineerId}::text, ${expectedStatus}::text, ${status}::text
+        ) AS outcome
+      `;
+      if (result?.outcome === "missing") return reply.code(404).send({ error: "Строка инженера не найдена в графике на этот месяц." });
+      if (result?.outcome === "conflict") return reply.code(409).send({ error: "Отметка уже изменилась или относится к другой смене. Обновите график." });
+      if (result?.outcome !== "saved") return reply.code(400).send({ error: "Не удалось применить отметку к выбранному дню." });
+      annotateLog(request, { details: { section: "production-calendar", date, engineerId, expectedStatus, status } });
+      return reply.code(204).send();
+    } catch {
+      request.log.error("Production calendar day update failed");
+      return reply.code(503).send({ error: "Не удалось сохранить отметку в производственном календаре." });
+    }
+  });
 
   app.get("/api/ltp2/vacations", { preHandler: readAccess }, async (request, reply) => {
     const parsed = querySchema.safeParse(request.query);
@@ -41,6 +111,7 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
       select: {
         id: true,
         displayName: true,
+        ltp2VacationAllowances: { where: { year }, select: { days: true } },
         ltp2Vacations: {
           where: { startDate: { lte: yearEnd }, endDate: { gte: yearStart } },
           orderBy: [{ startDate: "asc" }, { id: "asc" }],
@@ -48,28 +119,79 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
         }
       }
     });
-    const allowance = await prisma.ltp2VacationAllowance.findUnique({
-      where: { employeeId_year: { employeeId: userId, year } },
-      select: { days: true }
-    });
-    const plannedDays = countVacationDays(team.find(({ id }) => id === userId)?.ltp2Vacations ?? [], yearStart, yearEnd);
-    const allowanceDays = allowance?.days ?? defaultVacationAllowance;
-    return {
-      balance: {
-        allowanceDays,
-        plannedDays,
-        remainingDays: Math.max(0, allowanceDays - plannedDays),
-        excessDays: Math.max(0, plannedDays - allowanceDays)
-      },
-      employees: team.map(({ id, displayName }) => ({ id, name: displayName })),
-      vacations: team.flatMap(({ id, ltp2Vacations }) =>
+    const employees: { id: string; name: string; balance: {
+      allowanceDays: number | null; plannedDays: number; remainingDays: number | null; excessDays: number;
+    } }[] = team.map(({ id, displayName, ltp2VacationAllowances, ltp2Vacations }) => ({
+      id,
+      name: displayName,
+      balance: calendarBalance(
+        ltp2VacationAllowances[0]?.days ?? defaultVacationAllowance,
+        countVacationDays(ltp2Vacations, yearStart, yearEnd)
+      )
+    }));
+    const vacations = team.flatMap(({ id, ltp2Vacations }) =>
         ltp2Vacations.map(({ id: vacationId, startDate, endDate }) => ({
           id: vacationId,
           employeeId: id,
           startDate: startDate.toISOString().slice(0, 10),
-          endDate: endDate.toISOString().slice(0, 10)
+          endDate: endDate.toISOString().slice(0, 10),
+          imported: false
         }))
-      )
+    );
+    let sourceWarning: string | undefined;
+    if (year === 2026) {
+      try {
+        if (!calendarDb) throw new Error("Calendar database not configured");
+        const engineers = await calendarDb.$queryRaw<{ key: string; name: string; days: string[] }[]>`
+          SELECT e.engineer_key AS key, e.full_name AS name,
+            COALESCE(array_agg(d.schedule_date::text ORDER BY d.schedule_date)
+              FILTER (WHERE d.schedule_date IS NOT NULL), ARRAY[]::text[]) AS days
+          FROM production_calendar.engineers e
+          LEFT JOIN production_calendar.engineer_days d ON d.engineer_key = e.engineer_key
+            AND d.status = 'vacation' AND d.schedule_date BETWEEN ${yearStart}::date AND ${yearEnd}::date
+          GROUP BY e.engineer_key, e.full_name ORDER BY e.full_name, e.engineer_key
+        `;
+        const namesInSource = new Map<string, number>();
+        for (const engineer of engineers) {
+          const name = normalizeEngineerName(engineer.name);
+          namesInSource.set(name, (namesInSource.get(name) ?? 0) + 1);
+        }
+        for (const engineer of engineers) {
+          const name = normalizeEngineerName(engineer.name);
+          const matches = namesInSource.get(name) === 1
+            ? employees.filter((employee) => normalizeEngineerName(employee.name) === name)
+            : [];
+          const employee = matches.length === 1 ? matches[0] : undefined;
+          const id = employee?.id ?? `production:${engineer.key}`;
+          const existing = vacations.filter((period) => period.employeeId === id);
+          let period: (typeof vacations)[number] | undefined;
+          for (const day of engineer.days) {
+            if (existing.some(({ startDate, endDate }) => startDate <= day && day <= endDate)) continue;
+            if (period && dateOnly(day).getTime() - dateOnly(period.endDate).getTime() === 86_400_000) {
+              period.endDate = day;
+            } else {
+              period = { id: `production:${engineer.key}:${day}`, employeeId: id, startDate: day, endDate: day, imported: true };
+              vacations.push(period);
+            }
+          }
+          if (employee) {
+            const allPeriods = vacations.filter((entry) => entry.employeeId === id)
+              .map(({ startDate, endDate }) => ({ startDate: dateOnly(startDate), endDate: dateOnly(endDate) }));
+            employee.balance = calendarBalance(employee.balance.allowanceDays ?? defaultVacationAllowance, countVacationDays(allPeriods, yearStart, yearEnd));
+          } else {
+            employees.push({ id, name: engineer.name, balance: { ...calendarBalance(0, engineer.days.length), allowanceDays: null, remainingDays: null, excessDays: 0 } });
+          }
+        }
+      } catch {
+        request.log.warn("Production calendar vacations could not be loaded");
+        sourceWarning = "Отпуска из производственного графика сейчас недоступны.";
+      }
+    }
+    return {
+      balance: employees.find(({ id }) => id === userId)?.balance ?? calendarBalance(defaultVacationAllowance, 0),
+      employees: employees.sort((a, b) => a.name.localeCompare(b.name, "ru")),
+      vacations,
+      sourceWarning
     };
   });
 
@@ -179,9 +301,14 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
     annotateLog(request, { details: { section: "ltp2-vacations" } });
     const parsed = vacationSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Проверьте даты отпуска." });
+    const user = request.sessionUser!;
+    const editableEmployees: Prisma.Ltp2VacationWhereInput[] = [{ employeeId: user.id }];
+    if (user.role === PortalRole.MANAGER) {
+      editableEmployees.push({ employee: { managerId: user.id, active: true } });
+    }
     try {
       const result = await prisma.ltp2Vacation.updateMany({
-        where: { id: request.params.id, employeeId: request.sessionUser!.id },
+        where: { id: request.params.id, OR: editableEmployees },
         data: { startDate: dateOnly(parsed.data.startDate), endDate: dateOnly(parsed.data.endDate) }
       });
       if (!result.count) return reply.code(404).send({ error: "Отпуск не найден." });

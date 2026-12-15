@@ -69,7 +69,7 @@ export default function Ltp2VacationAllowancePanel({ employees }: { employees: E
 
   return (
     <details className="panel admin-vacation-allowance">
-      <summary>Лимиты отпусков 2ЛТП</summary>
+      <summary>Лимиты отпусков</summary>
       <form onSubmit={(event) => { event.preventDefault(); void saveAllowance(); }}>
         <label className="field-label">
           <span>Сотрудник</span>

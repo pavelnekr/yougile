@@ -191,7 +191,7 @@ function formatWorkDate(value: string): string {
  * Собирает тему и HTML-тело письма по тому же шаблону, что и узел
  * «node-формирование_письма» из воркфлоу.
  */
-export function buildLetter(source: ParsedLetterSource, fields: PreviewFields, template: LetterTemplate = defaultLetterTemplate): BuiltLetter {
+export function buildLetter(source: ParsedLetterSource, fields: PreviewFields, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate): BuiltLetter {
   const avrNumber = source.avrNumber ?? "";
   const site = source.site ?? "";
   const region = fields.region;
@@ -239,8 +239,8 @@ export function buildLetter(source: ParsedLetterSource, fields: PreviewFields, t
     algoTable
   };
   const render = (sourceText: string, values: Record<string, string>) => sourceText.replace(/{{([A-Za-z]+)}}/g, (token, key: string) => values[key] ?? token);
-  const defaultSubject = render(defaultLetterTemplate.subject, defaultValues);
-  const defaultBody = render(defaultLetterTemplate.body, defaultValues);
+  const defaultSubject = render(fallback.subject, defaultValues);
+  const defaultBody = render(fallback.body, defaultValues);
   const templateValues = { ...defaultValues, subject: defaultSubject, body: defaultBody };
   const subject = render(template.subject, templateValues);
   const body = render(template.body, templateValues);

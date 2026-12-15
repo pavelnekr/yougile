@@ -141,39 +141,39 @@ function readStored(value: unknown): StoredContacts | null {
   };
 }
 
-export async function getOperatorContactsMetadata(prisma: PrismaClient) {
-  const setting = await prisma.appSetting.findUnique({ where: { key: operatorContactsSettingKey } });
+export async function getOperatorContactsMetadata(prisma: PrismaClient, key = operatorContactsSettingKey) {
+  const setting = await prisma.appSetting.findUnique({ where: { key } });
   const stored = readStored(setting?.value);
   return stored ? { configured: true, rowCount: stored.rowCount, importedAt: stored.importedAt, importedBy: stored.importedBy } : { configured: false, rowCount: 0, importedAt: null, importedBy: null };
 }
 
-export async function saveOperatorContacts(prisma: PrismaClient, rows: OperatorContactRow[], importedBy: string | null) {
+export async function saveOperatorContacts(prisma: PrismaClient, rows: OperatorContactRow[], importedBy: string | null, key = operatorContactsSettingKey) {
   const importedAt = new Date().toISOString();
   const ciphertext = encryptOperatorContacts(JSON.stringify(rows));
   const value: StoredContacts = { version: 1, rowCount: rows.length, importedAt, importedBy, ciphertext };
   await prisma.appSetting.upsert({
-    where: { key: operatorContactsSettingKey },
-    create: { key: operatorContactsSettingKey, value },
+    where: { key },
+    create: { key, value },
     update: { value }
   });
   return { rowCount: rows.length, importedAt, importedBy };
 }
 
-export async function clearOperatorContacts(prisma: PrismaClient): Promise<boolean> {
-  const result = await prisma.appSetting.deleteMany({ where: { key: operatorContactsSettingKey } });
+export async function clearOperatorContacts(prisma: PrismaClient, key = operatorContactsSettingKey): Promise<boolean> {
+  const result = await prisma.appSetting.deleteMany({ where: { key } });
   return result.count > 0;
 }
 
-export async function loadOperatorContacts(prisma: PrismaClient): Promise<OperatorContactsSnapshot | null> {
-  const setting = await prisma.appSetting.findUnique({ where: { key: operatorContactsSettingKey } });
+export async function loadOperatorContacts(prisma: PrismaClient, key = operatorContactsSettingKey): Promise<OperatorContactsSnapshot | null> {
+  const setting = await prisma.appSetting.findUnique({ where: { key } });
   const stored = readStored(setting?.value);
   if (!stored) return null;
   const rows = JSON.parse(decryptOperatorContacts(stored.ciphertext)) as OperatorContactRow[];
   return { rows, importedAt: stored.importedAt, importedBy: stored.importedBy };
 }
 
-export async function resolveOperatorRecipients(prisma: PrismaClient, siteNumber: string): Promise<{ recipients: string[]; directoryImportedAt: string }> {
-  const snapshot = await loadOperatorContacts(prisma);
+export async function resolveOperatorRecipients(prisma: PrismaClient, siteNumber: string, key = operatorContactsSettingKey): Promise<{ recipients: string[]; directoryImportedAt: string }> {
+  const snapshot = await loadOperatorContacts(prisma, key);
   if (!snapshot) {
     throw new OperatorContactsLookupError("DIRECTORY_MISSING", 503, "Справочник email операторов не загружен. Загрузите актуальный XLSX в настройках.");
   }

@@ -9,6 +9,7 @@ import {
   Mail,
   RefreshCw,
   Send,
+  Settings,
   Upload
 } from "lucide-react";
 import { useStepScroll } from "./useStepScroll";
@@ -55,17 +56,17 @@ function parseRecipientInput(value: string): string[] {
   return value.split(/[;,\n\r]+/).map((address) => address.trim()).filter(Boolean);
 }
 
-/**
- * Подраздел «Согласование АВР»: DOCX-план → письмо согласования АВР → SMTP.
- * Открывается карточкой на странице раздела «Согласование/Оповещение»
- * (CoordinationLandingPage) по адресу `/coordination/avr`.
- *
- * Шаги страницы: загрузка файла с реквизитами, предпросмотр с редактированием
- * темы и текста, отправка по явному подтверждению. Пока оператор не нажал
- * «Отправить письмо», наружу ничего не уходит — как и в остальных сценариях
- * портала, запись только после подтверждения.
- */
-export default function CoordinationPage({ onBack }: { onBack?: () => void }) {
+/** Предпросмотр письма по DOCX и отправка после подтверждения. */
+export default function CoordinationPage({ onBack, onSettings, scenario = "approval" }: {
+  onBack: () => void;
+  onSettings: () => void;
+  scenario?: "approval" | "acts";
+}) {
+  const isActs = scenario === "acts";
+  const apiPrefix = isActs ? "/api/coordination/acts" : "/api/coordination";
+  const title = isActs ? "Актирование АВР" : "Согласование АВР";
+  const letterType = isActs ? "актирования" : "согласования";
+  const settingsLabel = `Настройки ${letterType} АВР`;
   const [config, setConfig] = useState<CoordinationConfig | null>(null);
   const [configError, setConfigError] = useState("");
 
@@ -104,7 +105,7 @@ export default function CoordinationPage({ onBack }: { onBack?: () => void }) {
     const controller = new AbortController();
     const loadConfig = async () => {
       try {
-        const response = await apiFetch("/api/coordination/config", { signal: controller.signal });
+        const response = await apiFetch(`${apiPrefix}/config`, { signal: controller.signal });
         const data = await response.json() as CoordinationConfig & { error?: string };
         if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить конфигурацию оповещений.");
         setConfig({ smtpConfigured: Boolean(data.smtpConfigured) });
@@ -115,7 +116,7 @@ export default function CoordinationPage({ onBack }: { onBack?: () => void }) {
     };
     void loadConfig();
     return () => controller.abort();
-  }, []);
+  }, [apiPrefix]);
 
   const canBuild = Boolean(file && region.trim() && contractor && workDate);
   const smtpReady = Boolean(config?.smtpConfigured);
@@ -137,7 +138,7 @@ export default function CoordinationPage({ onBack }: { onBack?: () => void }) {
       body.append("region", region.trim());
       body.append("contractor", contractor);
       body.append("workDate", workDate);
-      const response = await apiFetch("/api/coordination/preview", { method: "POST", body });
+      const response = await apiFetch(`${apiPrefix}/preview`, { method: "POST", body });
       const data = await response.json() as LetterPreview & { error?: string };
       if (!response.ok) throw new Error(data.error ?? "Не удалось собрать письмо из документа.");
       if (typeof data.subject !== "string" || typeof data.body !== "string") {
@@ -161,7 +162,7 @@ export default function CoordinationPage({ onBack }: { onBack?: () => void }) {
     setSending(true);
     setError("");
     try {
-      const response = await apiFetch("/api/coordination/send", {
+      const response = await apiFetch(`${apiPrefix}/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -373,21 +374,22 @@ export default function CoordinationPage({ onBack }: { onBack?: () => void }) {
 
   return (
     <section className="section-view assignment-page coordination-page">
-      <div className="eyebrow"><span className="eyebrow-line" /> ПИСЬМО СОГЛАСОВАНИЯ АВР · ОТПРАВКА ПО SMTP</div>
-      <div className="sites-page-heading">
+      <div className="eyebrow"><span className="eyebrow-line" /> ПИСЬМО {letterType.toUpperCase()} АВР · ОТПРАВКА ПО SMTP</div>
+      <header className="section-hero sites-page-heading">
         <div>
-          <h1>Согласование АВР</h1>
-          <p>Загрузите DOCX-план работ — портал соберёт письмо согласования АВР. Проверьте тему и текст, затем отправьте получателям.</p>
+          <h1>{title}</h1>
+          <p>Загрузите DOCX-план работ — портал соберёт письмо {letterType} АВР. Проверьте тему и текст, затем отправьте получателям.</p>
         </div>
         <div className="coordination-heading-actions">
           {(preview || sent) && <span className="sites-total">{countRu(preview ? parseRecipientInput(recipientInput).length : sent?.recipients.length ?? 0, recipientForms)}</span>}
-          {onBack && (
-            <button className="text-button" onClick={onBack}>
-              <ArrowLeft size={14} /> Назад
-            </button>
-          )}
+          <button type="button" className="text-button" onClick={onBack}>
+            <ArrowLeft size={14} aria-hidden="true" /> Назад
+          </button>
+          <button type="button" className="icon-button" onClick={onSettings} aria-label={settingsLabel} title={settingsLabel}>
+            <Settings size={17} aria-hidden="true" />
+          </button>
         </div>
-      </div>
+      </header>
 
       {error && <div className="assignment-error"><AlertCircle size={15} />{error}</div>}
 

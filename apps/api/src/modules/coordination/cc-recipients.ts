@@ -3,7 +3,7 @@ import { z } from "zod";
 import { encryptCoordinationCc, decryptCoordinationCc } from "../../integrations/yougile/token-crypto.js";
 import { contractorOptions, contractorSchema, type PreviewFields } from "./schema.js";
 
-const settingKey = "coordination:cc-directory";
+export const ccDirectorySettingKey = "coordination:cc-directory";
 const regions = ["ЦФО", "СЗФО", "СФО", "ЮФО", "ЮСКФО", "ДНР", "ЛНР", "ПФО", "УФО", "ДФО", "КРЫМ"] as const;
 const recipients = z.array(z.string().trim().max(254).email()).max(15);
 
@@ -13,15 +13,15 @@ export const ccDirectorySchema = z.object({
 });
 type CcDirectory = z.infer<typeof ccDirectorySchema>;
 
-export async function loadCcDirectory(prisma: PrismaClient): Promise<CcDirectory> {
-  const setting = await prisma.appSetting.findUnique({ where: { key: settingKey } });
+export async function loadCcDirectory(prisma: PrismaClient, key = ccDirectorySettingKey): Promise<CcDirectory> {
+  const setting = await prisma.appSetting.findUnique({ where: { key } });
   if (!setting) return { regions: {}, contractors: {} };
   return ccDirectorySchema.parse(JSON.parse(decryptCoordinationCc(z.string().parse(setting.value))));
 }
 
-export async function saveCcDirectory(prisma: PrismaClient, directory: CcDirectory) {
+export async function saveCcDirectory(prisma: PrismaClient, directory: CcDirectory, key = ccDirectorySettingKey) {
   const value = encryptCoordinationCc(JSON.stringify(directory));
-  await prisma.appSetting.upsert({ where: { key: settingKey }, create: { key: settingKey, value }, update: { value } });
+  await prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
 }
 
 export function ccDirectoryFields(directory: CcDirectory) {
@@ -31,8 +31,8 @@ export function ccDirectoryFields(directory: CcDirectory) {
   };
 }
 
-export async function getSuggestedCc(prisma: PrismaClient, { region, contractor }: Pick<PreviewFields, "region" | "contractor">): Promise<string[]> {
-  const directory = await loadCcDirectory(prisma);
+export async function getSuggestedCc(prisma: PrismaClient, { region, contractor }: Pick<PreviewFields, "region" | "contractor">, key = ccDirectorySettingKey): Promise<string[]> {
+  const directory = await loadCcDirectory(prisma, key);
   const knownRegion = regions.find((name) => name === region);
   return [...(knownRegion ? directory.regions[knownRegion] ?? [] : []), ...(directory.contractors[contractor] ?? [])];
 }

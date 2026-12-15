@@ -66,7 +66,60 @@ function TemplateFieldPicker({ disabled, label, onInsert }: { disabled: boolean;
   );
 }
 
-export default function CoordinationSettingsPage({ onBack, canManageCcDirectory }: { onBack: () => void; canManageCcDirectory: boolean }) {
+function CoordinationSettingsHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <header className="section-hero portal-config-hero">
+      <span className="section-hero-icon" aria-hidden="true"><SlidersHorizontal size={24} /></span>
+      <div><h1>{title}</h1><p>Согласование/Оповещение</p></div>
+      <button className="text-button" type="button" onClick={onBack}><ArrowLeft size={16} aria-hidden="true" /> Назад</button>
+    </header>
+  );
+}
+
+export default function CoordinationSettingsPage({ onBack, canManageCcDirectory, scenario }: {
+  onBack: () => void;
+  canManageCcDirectory: boolean;
+  scenario?: SettingsGroup;
+}) {
+  const [active, setActive] = useState<{ group: SettingsGroup; item: SettingsItem }>({ group: scenario ?? "approval", item: "template" });
+  const apiPrefix = active.group === "acts" ? "/api/coordination/acts" : "/api/coordination";
+  const title = scenario === "acts" ? "Настройки актирования АВР" : scenario === "approval" ? "Настройки согласования АВР" : "Настройки";
+
+  return (
+    <section className="section-view portal-config-page coordination-settings-page">
+      <CoordinationSettingsHeader title={title} onBack={onBack} />
+      <div className="portal-config-layout">
+        <nav className="portal-config-tabs" aria-label={scenario ? title : "Настройки по сценариям"}>
+          {settingsGroups.filter(({ id }) => !scenario || id === scenario).map(({ id: group, title: groupTitle }) => (
+            <div className="portal-config-tab-group" role="group" aria-label={groupTitle} key={group}>
+              {!scenario && <div className="portal-config-tab-group-label" aria-hidden="true">{groupTitle}</div>}
+              {settingsItems.filter(({ id }) => id !== "cc" || canManageCcDirectory).map(({ id: item, title, icon: Icon }) => {
+                const selected = active.group === group && active.item === item;
+                return (
+                  <button key={item} type="button" aria-pressed={selected} aria-controls="coordination-settings-content"
+                    className={`portal-config-tab${selected ? " portal-config-tab-active" : ""}`}
+                    onClick={() => setActive({ group, item })}>
+                    <Icon size={17} aria-hidden="true" />
+                    <span>{title}</span>
+                    {selected && <ChevronRight className="portal-config-tab-arrow" size={16} aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+        <div className="portal-config-section" id="coordination-settings-content">
+          <LetterTemplateSettings key={active.group} apiPrefix={apiPrefix} hidden={active.item !== "template"} />
+          {active.item === "operators" && <div className="operator-contacts-panel coordination-directory-panel"><OperatorContactsSettings key={active.group} apiPrefix={apiPrefix} /></div>}
+          {active.item === "cc" && canManageCcDirectory && <div className="operator-contacts-panel coordination-directory-panel"><CoordinationCcDirectory key={active.group} apiPrefix={apiPrefix} /></div>}
+        </div>
+      </div>
+      <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Изменения применяются к новым письмам</span></footer>
+    </section>
+  );
+}
+
+function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidden: boolean }) {
   const [template, setTemplate] = useState(emptyTemplate);
   const [savedTemplate, setSavedTemplate] = useState(emptyTemplate);
   const [ccRecipients, setCcRecipients] = useState<string[]>([]);
@@ -77,7 +130,6 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [active, setActive] = useState<{ group: SettingsGroup; item: SettingsItem }>({ group: "approval", item: "template" });
   const [previewOpen, setPreviewOpen] = useState(false);
   const [bodyFormatting, setBodyFormatting] = useState(emptyFormatting);
   const subjectRef = useRef<HTMLInputElement>(null);
@@ -87,7 +139,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
 
   useEffect(() => {
     const controller = new AbortController();
-    void apiFetch("/api/coordination/config", { signal: controller.signal })
+    void apiFetch(`${apiPrefix}/config`, { signal: controller.signal })
       .then(async (response) => {
         const data = await response.json() as { template?: typeof emptyTemplate; ccRecipients?: string[]; error?: string };
         if (!response.ok || !data.template) throw new Error(data.error ?? "Не удалось загрузить настройки.");
@@ -103,7 +155,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, []);
+  }, [apiPrefix]);
 
   useEffect(() => {
     if (!loading && bodyEditorRef.current) {
@@ -128,7 +180,6 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
   const ccChanged = JSON.stringify(recipients) !== JSON.stringify(savedCcRecipients);
   const templateChanged = template.subject !== savedTemplate.subject || template.body !== savedTemplate.body;
   const templateDisabled = saving;
-  const activeTitle = settingsItems.find(({ id }) => id === active.item)?.title;
 
   const commitAddresses = (value: string) => {
     const addresses = parseAddresses(value);
@@ -232,7 +283,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
     let templateSaved = false;
     try {
       if (templateChanged) {
-        const response = await apiFetch("/api/coordination/template", {
+        const response = await apiFetch(`${apiPrefix}/template`, {
           method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(nextTemplate)
         });
         const data = await response.json() as { template?: typeof emptyTemplate; error?: string };
@@ -242,7 +293,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
         templateSaved = true;
       }
       if (ccChanged) {
-        const response = await apiFetch("/api/coordination/avr-cc-recipients", {
+        const response = await apiFetch(`${apiPrefix}/avr-cc-recipients`, {
           method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recipients })
         });
         const data = await response.json() as { recipients?: string[]; error?: string };
@@ -261,34 +312,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
   };
 
   return (
-    <section className="section-view portal-config-page coordination-settings-page">
-      <header className="section-hero portal-config-hero">
-        <span className="section-hero-icon" aria-hidden="true"><SlidersHorizontal size={24} /></span>
-        <div><h1>Настройки</h1><p>Согласование/Оповещение</p></div>
-        <button className="text-button" type="button" onClick={onBack}><ArrowLeft size={16} /> Назад</button>
-      </header>
-      <div className="portal-config-layout">
-        <nav className="portal-config-tabs" aria-label="Настройки по сценариям">
-          {settingsGroups.map(({ id: group, title }) => (
-            <div className="portal-config-tab-group" role="group" aria-label={title} key={group}>
-              <div className="portal-config-tab-group-label" aria-hidden="true">{title}</div>
-              {settingsItems.filter(({ id }) => id !== "cc" || canManageCcDirectory).map(({ id: item, title, icon: Icon }) => {
-                const selected = active.group === group && active.item === item;
-                return (
-                  <button key={item} type="button" aria-pressed={selected} aria-controls="coordination-settings-content"
-                    className={`portal-config-tab${selected ? " portal-config-tab-active" : ""}`}
-                    onClick={() => setActive({ group, item })}>
-                    <Icon size={17} aria-hidden="true" />
-                    <span>{title}</span>
-                    {selected && <ChevronRight className="portal-config-tab-arrow" size={16} aria-hidden="true" />}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-        <div className="portal-config-section" id="coordination-settings-content">
-          <div hidden={active.group !== "approval" || active.item !== "template"}>
+    <div hidden={hidden}>
         {loading ? <div className="portal-config-loading"><LoaderCircle size={16} className="template-spinner" /> Загружаем настройки…</div>
           : loadError ? <div className="portal-config-feedback portal-config-feedback-error" role="alert">{loadError}</div>
           : (
@@ -401,19 +425,6 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory 
               </section>
             </div>
           )}
-          </div>
-          {active.group === "approval" && active.item === "operators" && <div className="operator-contacts-panel coordination-directory-panel"><OperatorContactsSettings /></div>}
-          {active.group === "approval" && active.item === "cc" && canManageCcDirectory && <div className="operator-contacts-panel coordination-directory-panel"><CoordinationCcDirectory /></div>}
-          {active.group === "acts" && (
-            <section aria-labelledby="coordination-acts-settings-title">
-              <div className="portal-config-section-heading">
-                <div><h2 id="coordination-acts-settings-title">{activeTitle}</h2><p>Настройки для актирования АВР появятся после подключения сценария.</p></div>
-              </div>
-            </section>
-          )}
-        </div>
-      </div>
-      <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Изменения применяются к новым письмам</span></footer>
-    </section>
+    </div>
   );
 }

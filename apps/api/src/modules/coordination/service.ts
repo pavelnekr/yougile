@@ -45,9 +45,9 @@ function sanitizeLetterTemplateBody(body: string): string {
   });
 }
 
-export async function loadCoordinationCcRecipients(prisma: PrismaClient): Promise<string[]> {
+export async function loadCoordinationCcRecipients(prisma: PrismaClient, key = coordinationCcRecipientsSettingKey): Promise<string[]> {
   try {
-    const setting = await prisma.appSetting.findUnique({ where: { key: coordinationCcRecipientsSettingKey } });
+    const setting = await prisma.appSetting.findUnique({ where: { key } });
     const value = setting?.value;
     if (!Array.isArray(value)) return [];
     return [...new Set(value.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim()))].slice(0, 20);
@@ -56,36 +56,36 @@ export async function loadCoordinationCcRecipients(prisma: PrismaClient): Promis
   }
 }
 
-export async function saveCoordinationCcRecipients(prisma: PrismaClient, recipients: string[]): Promise<void> {
+export async function saveCoordinationCcRecipients(prisma: PrismaClient, recipients: string[], key = coordinationCcRecipientsSettingKey): Promise<void> {
   await prisma.appSetting.upsert({
-    where: { key: coordinationCcRecipientsSettingKey },
-    create: { key: coordinationCcRecipientsSettingKey, value: recipients },
+    where: { key },
+    create: { key, value: recipients },
     update: { value: recipients }
   });
 }
 
-export async function loadLetterTemplate(prisma: PrismaClient): Promise<LetterTemplate> {
+export async function loadLetterTemplate(prisma: PrismaClient, key = letterTemplateSettingKey, fallback = defaultLetterTemplate): Promise<LetterTemplate> {
   try {
-    const setting = await prisma.appSetting.findUnique({ where: { key: letterTemplateSettingKey } });
+    const setting = await prisma.appSetting.findUnique({ where: { key } });
     const value = setting?.value as Partial<LetterTemplate> | null;
     return {
-      subject: typeof value?.subject === "string" && value.subject !== "{{subject}}" ? value.subject : defaultLetterTemplate.subject,
+      subject: typeof value?.subject === "string" && value.subject !== "{{subject}}" ? value.subject : fallback.subject,
       body: typeof value?.body === "string" && value.body !== "{{body}}"
-        ? sanitizeLetterTemplateBody(value.body) || defaultLetterTemplate.body
-        : defaultLetterTemplate.body
+        ? sanitizeLetterTemplateBody(value.body) || fallback.body
+        : fallback.body
     };
   } catch {
-    return { ...defaultLetterTemplate };
+    return { ...fallback };
   }
 }
 
-export async function saveLetterTemplate(prisma: PrismaClient, template: LetterTemplate): Promise<LetterTemplate | null> {
+export async function saveLetterTemplate(prisma: PrismaClient, template: LetterTemplate, key = letterTemplateSettingKey): Promise<LetterTemplate | null> {
   const body = sanitizeLetterTemplateBody(template.body).trim();
   if (!body) return null;
   const sanitized = { ...template, body };
   await prisma.appSetting.upsert({
-    where: { key: letterTemplateSettingKey },
-    create: { key: letterTemplateSettingKey, value: sanitized },
+    where: { key },
+    create: { key, value: sanitized },
     update: { value: sanitized }
   });
   return sanitized;
@@ -252,10 +252,10 @@ export function isSmtpConfigured(settings: SmtpSettings): boolean {
  * Разбирает DOCX и собирает письмо. Mammoth превращает документ в HTML —
  * дальше работают те же регулярные выражения, что и в n8n.
  */
-export async function buildLetterFromDocx(buffer: Buffer, fields: PreviewFields, template: LetterTemplate = defaultLetterTemplate): Promise<BuiltLetter> {
+export async function buildLetterFromDocx(buffer: Buffer, fields: PreviewFields, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate): Promise<BuiltLetter> {
   const converted = await mammoth.convertToHtml({ buffer });
   const source = parseLetterSource(converted.value);
-  return buildLetter(source, fields, template);
+  return buildLetter(source, fields, template, fallback);
 }
 
 export type SendResult = {
