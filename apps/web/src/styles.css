@@ -2629,15 +2629,14 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .production-calendar-scroll { overflow-x: auto; }
 .production-calendar-scroll table { width: var(--calendar-width); table-layout: fixed; border-spacing: 0; font-size: 12px; line-height: 1.35; }
 .production-calendar-scroll th, .production-calendar-scroll td { border-right: 1px solid #dce4ef; border-bottom: 1px solid #dce4ef; }
-.production-calendar-scroll .production-calendar-group-start > :is(th, td) { border-top: 2px solid #9bacc4; }
+.production-calendar-scroll .production-calendar-shift-heading > td { padding: 0; border-top: 2px solid #9bacc4; background: #f3f6fa; color: #3f536e; font-size: 11px; }
 .production-calendar-scroll .production-calendar-service-heading > td { padding: 0; border-top: 3px solid #526783; background: #e5edf7; color: #263c59; }
-.production-calendar-service-heading strong { position: sticky; left: 0; display: inline-block; max-width: var(--calendar-name-width); padding: 4px 10px; line-height: 1.25; }
+:is(.production-calendar-service-heading, .production-calendar-shift-heading) strong { position: sticky; left: 0; display: inline-block; max-width: var(--calendar-name-width); padding: 4px 10px; line-height: 1.25; }
 .production-calendar-scroll thead th { height: var(--calendar-header-height); padding: 0; }
 .production-calendar-scroll th:first-child { width: var(--calendar-name-width); border-right-color: #c5d2e5; text-align: left; }
 .production-calendar-scroll tbody th:first-child { position: sticky; left: 0; padding: 5px 10px; overflow-wrap: anywhere; }
 .production-calendar-scroll tbody th { z-index: 1; background: white; }
 .production-calendar-scroll tbody th strong { font-weight: 600; }
-.production-calendar-scroll tbody th small { display: block; margin-top: 1px; overflow: hidden; color: #53657c; font-size: 11px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .production-calendar-day { min-width: 30px; padding: 2px 3px; text-align: center; }
 .production-calendar-scroll td.is-weekend { background: #eef0f5; }
 @media (max-width: 560px) { .production-calendar-grid { --calendar-name-width: 157px; } }

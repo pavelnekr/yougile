@@ -249,6 +249,7 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
                 <tbody>{rows.map(({ entry, days }, index) => {
                   const previous = rows[index - 1]?.entry;
                   const startsService = previous?.service !== entry.service;
+                  const startsShift = entry.shift !== null && (startsService || previous?.shift !== entry.shift);
                   const dutyLevel = entry.service.match(/\((L[12])\)$/)?.[1];
                   const serviceTitle = dutyLevel ? `Дежурная смена ${dutyLevel}` : entry.service;
                   return (
@@ -258,10 +259,14 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
                       <td colSpan={dates.length + 1}><strong>{serviceTitle}</strong></td>
                     </tr>
                   )}
-                  <tr className={!startsService && previous?.shift !== entry.shift ? "production-calendar-group-start" : undefined}>
+                  {startsShift && (
+                    <tr className="production-calendar-shift-heading">
+                      <td colSpan={dates.length + 1}><strong>Смена {entry.shift}</strong></td>
+                    </tr>
+                  )}
+                  <tr>
                     <th scope="row" style={entry.color ? { backgroundColor: entry.color } : undefined}>
                       <strong>{entry.name}</strong>
-                      {entry.shift !== null && <small>Смена {entry.shift}</small>}
                     </th>
                     {dates.map((date) => {
                       const key = date.toISOString().slice(0, 10);
