@@ -180,7 +180,6 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
         }
         return { ...current, days: updated };
       });
-      setNotice(`Обновлено ячеек: ${days.length}. ${status ? statuses[status].label : "Без отметки"}.`);
     } catch (reason) {
       setEditError(reason instanceof Error ? reason.message : "Не удалось сохранить отметку.");
     } finally {
@@ -283,7 +282,6 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
               <Pencil size={15} /> {editing ? "Завершить редактирование" : "Редактировать график"}
             </button>}
           </div>
-          {editing && <p className="production-calendar-period-hint">Чтобы заполнить несколько ячеек, выделите их перетаскиванием мышью.</p>}
           {notice && <p className="production-calendar-message" role="status">{notice}</p>}
           {editError && <p className="production-calendar-message assignment-error" role="alert">{editError}</p>}
           <ul className="production-calendar-legend" aria-label="Обозначения">
