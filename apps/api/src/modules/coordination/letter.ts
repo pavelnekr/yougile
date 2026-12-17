@@ -1,4 +1,3 @@
-import type { PreviewFields } from "./schema.js";
 
 /**
  * Разбор DOCX (через HTML из mammoth) и сборка письма.
@@ -191,7 +190,7 @@ function formatWorkDate(value: string): string {
  * Собирает тему и HTML-тело письма по тому же шаблону, что и узел
  * «node-формирование_письма» из воркфлоу.
  */
-export function buildLetter(source: ParsedLetterSource, fields: PreviewFields, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate): BuiltLetter {
+export function buildLetter(source: ParsedLetterSource, fields: { region: string; contractor: string; workDate: string }, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate): BuiltLetter {
   const avrNumber = source.avrNumber ?? "";
   const site = source.site ?? "";
   const region = fields.region;

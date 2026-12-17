@@ -38,6 +38,8 @@ export type Section =
   | "Согласование АВР"
   | "Настройки согласования АВР"
   | "Актирование АВР"
+  | "Акт возврата оборудования"
+  | "Формирование письма АВР"
   | "Настройки актирования АВР"
   | "Настройки согласования"
   | "Планирование Работ"
@@ -77,6 +79,8 @@ export const sectionSlugs: Record<Section, string> = {
   "Согласование АВР": "coordination/avr",
   "Настройки согласования АВР": "coordination/avr/settings",
   "Актирование АВР": "coordination/avr-acts",
+  "Акт возврата оборудования": "coordination/avr-acts/equipment-return",
+  "Формирование письма АВР": "coordination/avr-acts/letter",
   "Настройки актирования АВР": "coordination/avr-acts/settings",
   "Настройки согласования": "coordination/settings",
   "Планирование Работ": "planning",

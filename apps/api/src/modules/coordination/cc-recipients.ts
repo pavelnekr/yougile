@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { encryptCoordinationCc, decryptCoordinationCc } from "../../integrations/yougile/token-crypto.js";
-import { contractorOptions, contractorSchema, type PreviewFields } from "./schema.js";
+import { contractorOptions, contractorSchema } from "./schema.js";
 
 export const ccDirectorySettingKey = "coordination:cc-directory";
 const regions = ["ЦФО", "СЗФО", "СФО", "ЮФО", "ЮСКФО", "ДНР", "ЛНР", "ПФО", "УФО", "ДФО", "КРЫМ"] as const;
@@ -31,10 +31,11 @@ export function ccDirectoryFields(directory: CcDirectory) {
   };
 }
 
-export async function getSuggestedCc(prisma: PrismaClient, { region, contractor }: Pick<PreviewFields, "region" | "contractor">, key = ccDirectorySettingKey): Promise<string[]> {
+export async function getSuggestedCc(prisma: PrismaClient, { region, contractor }: { region: string; contractor: string }, key = ccDirectorySettingKey): Promise<string[]> {
   const directory = await loadCcDirectory(prisma, key);
   const knownRegion = regions.find((name) => name === region);
-  return [...(knownRegion ? directory.regions[knownRegion] ?? [] : []), ...(directory.contractors[contractor] ?? [])];
+  const knownContractor = contractorOptions.find((name) => name === contractor);
+  return [...(knownRegion ? directory.regions[knownRegion] ?? [] : []), ...(knownContractor ? directory.contractors[knownContractor] ?? [] : [])];
 }
 
 export function mergeCcRecipients(to: readonly string[], cc: readonly string[]): string[] {

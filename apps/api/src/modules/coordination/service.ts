@@ -12,29 +12,38 @@ import type { PreviewFields, SendLetter } from "./schema.js";
 export const mailRecipientsSettingKey = "coordination:mail-recipients";
 export const coordinationCcRecipientsSettingKey = "coordination:avr-cc-recipients";
 export const letterTemplateSettingKey = "coordination:letter-template";
+const inlineImagePattern = /^data:image\/(png|jpeg|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
 
-function sanitizeLetterTemplateBody(body: string): string {
+export function sanitizeLetterTemplateBody(body: string, allowImages = false): string {
   return sanitizeHtml(body, {
-    allowedTags: [...sanitizeHtml.defaults.allowedTags, "font"],
+    allowedTags: [...sanitizeHtml.defaults.allowedTags, "font", ...(allowImages ? ["img"] : [])],
     allowedAttributes: {
       "*": ["style"],
       a: ["href"],
+      img: ["src", "alt", "width"],
       font: ["face", "size", "color", "style"],
       table: ["border", "cellpadding", "cellspacing"],
       td: ["align", "colspan", "rowspan"],
       th: ["align", "colspan", "rowspan"]
     },
     allowedSchemes: ["http", "https", "mailto"],
+    allowedSchemesByTag: { img: ["https", "data"] },
     allowProtocolRelative: false,
     // Template variables may expand to HTML, so substitution is limited to text.
     transformTags: {
       "*": (tagName, attribs) => ({
         tagName,
-        attribs: Object.fromEntries(Object.entries(attribs).filter(([, value]) => !value.includes("{{")))
+        attribs: Object.fromEntries(Object.entries(attribs).filter(([name, value]) =>
+          !value.includes("{{") &&
+          (tagName !== "img" || name !== "width" || /^[1-9]\d{0,3}$/.test(value)) &&
+          (tagName !== "img" || name !== "src" || /^https:\/\//i.test(value) ||
+            (inlineImagePattern.test(value) && value.length <= 350000))
+        ))
       })
     },
     allowedStyles: {
       "*": {
+        color: [/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i, /^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/i],
         "font-family": [/^[\w "'-]+(?:,\s*[\w "'-]+)*$/],
         "font-size": [/^\d+(?:\.\d+)?(?:pt|px|em|rem|%)$/i],
         "font-weight": [/^(?:normal|bold|[1-9]00)$/i],
@@ -263,12 +272,33 @@ export type SendResult = {
   recipientCount: number;
 };
 
+type MailAttachment = { filename: string; content: Buffer; contentType: string; cid?: string };
+
+export function embedMailImages(html: string) {
+  const attachments: MailAttachment[] = [];
+  const body = html.replace(/(<img\b[^>]*\bsrc=")(data:image\/[^"]+)(")/g, (tag, start: string, source: string, end: string) => {
+    const image = inlineImagePattern.exec(source);
+    if (!image) return tag;
+    const [, format, payload] = image;
+    const cid = `act-image-${attachments.length + 1}@portal`;
+    attachments.push({ filename: `image-${attachments.length + 1}.${format}`, content: Buffer.from(payload, "base64"), contentType: `image/${format}`, cid });
+    return `${start}cid:${cid}${end}`;
+  });
+  return { body, attachments };
+}
+
 /**
  * Отправляет письмо по SMTP. Настройки передаются из AppSetting (или значений по
  * умолчанию из окружения). Ошибки транспорта оборачиваются в понятный русский
  * текст для оператора, детали уходят в лог сервера.
  */
-export async function sendLetter(letter: SendLetter, recipients: string[], cc: string[], settings: SmtpSettings): Promise<SendResult> {
+export async function sendLetter(
+  letter: Pick<SendLetter, "subject"> & ({ body: string } | { text: string }),
+  recipients: string[],
+  cc: string[],
+  settings: SmtpSettings,
+  attachments: MailAttachment[] = []
+): Promise<SendResult> {
   if (!isSmtpConfigured(settings)) {
     throw new Error("SMTP не настроен: укажите SMTP_HOST в настройках портала.");
   }
@@ -294,7 +324,8 @@ export async function sendLetter(letter: SendLetter, recipients: string[], cc: s
       to: recipients.join(", "),
       ...(cc.length > 0 ? { cc: cc.join(", ") } : {}),
       subject: letter.subject,
-      html: letter.body
+      ...("text" in letter ? { text: letter.text } : { html: letter.body }),
+      ...(attachments.length ? { attachments } : {})
     });
     return { messageId: info.messageId ?? null, recipientCount: recipients.length };
   } finally {

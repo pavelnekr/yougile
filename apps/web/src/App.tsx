@@ -177,6 +177,8 @@ const workspaceBySection: Partial<Record<Section, string>> = {
   "Согласование АВР": "COORDINATION",
   "Настройки согласования АВР": "COORDINATION",
   "Актирование АВР": "COORDINATION",
+  "Акт возврата оборудования": "COORDINATION",
+  "Формирование письма АВР": "COORDINATION",
   "Настройки актирования АВР": "COORDINATION",
   "Настройки согласования": "COORDINATION",
   "Планирование Работ": "WORK_PLANNING"
@@ -508,6 +510,8 @@ function App() {
     "Согласование АВР": "Согласование/Оповещение",
     "Настройки согласования АВР": "Согласование/Оповещение",
     "Актирование АВР": "Согласование/Оповещение",
+    "Акт возврата оборудования": "Согласование/Оповещение",
+    "Формирование письма АВР": "Согласование/Оповещение",
     "Настройки актирования АВР": "Согласование/Оповещение",
     "Настройки согласования": "Согласование/Оповещение"
   };
@@ -748,17 +752,21 @@ function App() {
             />
           ) : activeSection === "Настройки согласования АВР" ? (
             <CoordinationSettingsPage key="approval" scenario="approval" canManageCcDirectory={isAdmin} onBack={() => chooseSection("Согласование АВР")} />
-          ) : activeSection === "Актирование АВР" ? (
+          ) : activeSection === "Актирование АВР" || activeSection === "Акт возврата оборудования" || activeSection === "Формирование письма АВР" ? (
             <CoordinationPage
               key="acts"
               scenario="acts"
-              onBack={() => chooseSection("Согласование/Оповещение")}
+              actScenario={activeSection === "Актирование АВР" ? undefined : activeSection}
+              canSendAct={sessionUser.role !== "VIEWER"}
+              onBack={() => chooseSection(activeSection === "Актирование АВР" ? "Согласование/Оповещение" : "Актирование АВР")}
               onSettings={() => chooseSection("Настройки актирования АВР")}
             />
           ) : activeSection === "Настройки актирования АВР" ? (
-            <CoordinationSettingsPage key="acts" scenario="acts" canManageCcDirectory={isAdmin} onBack={() => chooseSection("Актирование АВР")} />
+            <CoordinationSettingsPage key="acts" scenario="acts" canManageCcDirectory={isAdmin}
+              canEditDefaults={sessionUser.role !== "VIEWER"} onBack={() => chooseSection("Актирование АВР")} />
           ) : activeSection === "Настройки согласования" ? (
-            <CoordinationSettingsPage key="workspace" canManageCcDirectory={isAdmin} onBack={() => chooseSection("Согласование/Оповещение")} />
+            <CoordinationSettingsPage key="workspace" canManageCcDirectory={isAdmin}
+              canEditDefaults={sessionUser.role !== "VIEWER"} onBack={() => chooseSection("Согласование/Оповещение")} />
           ) : activeSection === "Планирование Работ" ? (
             <PlanningWorkPage canEdit={sessionUser.role !== "VIEWER"} />
           ) : activeSection === "Площадки" ? (
@@ -2374,7 +2382,7 @@ export function AssignmentPage({
   );
 }
 
-function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "Календарь" | "Календарь отпусков" | "Производственный календарь" | "Настройки календаря" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Актирование АВР" | "Настройки актирования АВР" | "Настройки согласования" | "Настройки согласования АВР" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
+function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "Календарь" | "Календарь отпусков" | "Производственный календарь" | "Настройки календаря" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Актирование АВР" | "Акт возврата оборудования" | "Формирование письма АВР" | "Настройки актирования АВР" | "Настройки согласования" | "Настройки согласования АВР" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
   const content = {
     "Снять инженеров": {
       icon: UsersRound,

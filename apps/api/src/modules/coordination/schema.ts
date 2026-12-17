@@ -28,6 +28,23 @@ const emailSchema = z.string().trim()
   .max(254, "Адрес слишком длинный.")
   .email("Проверьте адрес электронной почты.");
 
+export const equipmentReturnSendSchema = z.object({ recipient: emailSchema });
+
+const actEmployeeSchema = z.object({
+  name: z.string().trim().min(1, "Укажите имя сотрудника.").max(120),
+  email: emailSchema,
+  mailTemplate: z.string().trim().max(450000, "Шаблон письма с изображениями превышает допустимый размер.").default(""),
+  mailTemplateFormat: z.enum(["text", "html"]).default("text")
+});
+
+export const actDefaultsSchema = z.object({
+  employees: z.tuple([actEmployeeSchema.nullable(), actEmployeeSchema.nullable()]),
+  activeEmployee: z.union([z.literal(0), z.literal(1)]).nullable()
+}).refine(({ employees, activeEmployee }) => activeEmployee === null || employees[activeEmployee] !== null,
+  "Заполните имя и email активного сотрудника.");
+
+export type ActDefaults = z.infer<typeof actDefaultsSchema>;
+
 // Письмо после предпросмотра: адресаты, тема и тело редактируются оператором до отправки.
 // Тело — HTML (письмо формируется таблицами), поэтому верхняя граница щедрая,
 // но ограничена, чтобы в одном запросе нельзя было перегрузить SMTP-сервер.

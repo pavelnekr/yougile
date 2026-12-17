@@ -4,6 +4,8 @@ import { apiFetch } from "./apiClient";
 import { insertLetterLineBreak } from "./coordinationEditor";
 import OperatorContactsSettings from "./OperatorContactsSettings.js";
 import CoordinationCcDirectory from "./CoordinationCcDirectory.js";
+import CoordinationActDefaults from "./CoordinationActDefaults";
+import EquipmentReturnPreview from "./EquipmentReturnPreview";
 import { PORTAL_VERSION } from "./version";
 
 const emptyTemplate = { subject: "", body: "" };
@@ -16,7 +18,9 @@ const settingsGroups = [{ id: "approval", title: "Согласование АВ�
 const settingsItems = [
   { id: "template", title: "Шаблон письма", icon: FileText },
   { id: "operators", title: "Email операторов", icon: ContactRound },
-  { id: "cc", title: "Копия писем АВР", icon: Mail }
+  { id: "cc", title: "Копия писем АВР", icon: Mail },
+  { id: "equipment-return", title: "Шаблон акта возврата оборудования", icon: FileText },
+  { id: "defaults", title: "Настройки по умолчанию", icon: SlidersHorizontal }
 ] as const;
 type SettingsItem = typeof settingsItems[number]["id"];
 type SettingsGroup = typeof settingsGroups[number]["id"];
@@ -76,9 +80,10 @@ function CoordinationSettingsHeader({ title, onBack }: { title: string; onBack: 
   );
 }
 
-export default function CoordinationSettingsPage({ onBack, canManageCcDirectory, scenario }: {
+export default function CoordinationSettingsPage({ onBack, canManageCcDirectory, canEditDefaults = false, scenario }: {
   onBack: () => void;
   canManageCcDirectory: boolean;
+  canEditDefaults?: boolean;
   scenario?: SettingsGroup;
 }) {
   const [active, setActive] = useState<{ group: SettingsGroup; item: SettingsItem }>({ group: scenario ?? "approval", item: "template" });
@@ -93,7 +98,9 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
           {settingsGroups.filter(({ id }) => !scenario || id === scenario).map(({ id: group, title: groupTitle }) => (
             <div className="portal-config-tab-group" role="group" aria-label={groupTitle} key={group}>
               {!scenario && <div className="portal-config-tab-group-label" aria-hidden="true">{groupTitle}</div>}
-              {settingsItems.filter(({ id }) => id !== "cc" || canManageCcDirectory).map(({ id: item, title, icon: Icon }) => {
+              {settingsItems.filter(({ id }) =>
+                (id !== "cc" || canManageCcDirectory) && (group === "acts" || (id !== "equipment-return" && id !== "defaults"))
+              ).map(({ id: item, title, icon: Icon }) => {
                 const selected = active.group === group && active.item === item;
                 return (
                   <button key={item} type="button" aria-pressed={selected} aria-controls="coordination-settings-content"
@@ -112,9 +119,175 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
           <LetterTemplateSettings key={active.group} apiPrefix={apiPrefix} hidden={active.item !== "template"} />
           {active.item === "operators" && <div className="operator-contacts-panel coordination-directory-panel"><OperatorContactsSettings key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "cc" && canManageCcDirectory && <div className="operator-contacts-panel coordination-directory-panel"><CoordinationCcDirectory key={active.group} apiPrefix={apiPrefix} /></div>}
+          {active.item === "equipment-return" && <EquipmentReturnSettings apiPrefix={apiPrefix} />}
+          {active.item === "defaults" && <CoordinationActDefaults canEdit={canEditDefaults} />}
         </div>
       </div>
       <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Изменения применяются к новым письмам</span></footer>
+    </section>
+  );
+}
+
+type MontageEntry = { montage: string; representative: string; signatureName: string; powerNumber: string; powerDate: string };
+type EquipmentReturnDraft = { numberFormat: string; paragraphs: string[]; montageEntries: MontageEntry[] };
+const equipmentReturnParagraphLabels = ["Подзаголовок", "Вводная часть", "Пункт 1. Передача оборудования", "Пункт 2. Ответственность сторон", "Пункт 3. Экземпляры акта"];
+
+function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
+  const endpoint = `${apiPrefix}/equipment-return-template`;
+  const [draft, setDraft] = useState<EquipmentReturnDraft | null>(null);
+  const [previewDraft, setPreviewDraft] = useState<EquipmentReturnDraft | null>(null);
+  const [previewHtml, setPreviewHtml] = useState("");
+  const [previewError, setPreviewError] = useState("");
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void apiFetch(endpoint, { signal: controller.signal }).then(async (response) => {
+      const data = await response.json() as EquipmentReturnDraft & { error?: string };
+      if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить настройки шаблона.");
+      if (!controller.signal.aborted) {
+        setDraft(data);
+        setPreviewDraft(data);
+      }
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Не удалось загрузить настройки шаблона.");
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [endpoint]);
+
+  useEffect(() => {
+    if (!previewDraft) return;
+    const controller = new AbortController();
+    setPreviewLoading(true);
+    setPreviewError("");
+    void apiFetch(`${endpoint}/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(previewDraft),
+      signal: controller.signal
+    }).then(async (response) => {
+      const data = await response.json() as { html?: string; error?: string };
+      if (!response.ok || !data.html) throw new Error(data.error ?? "Не удалось подготовить предпросмотр.");
+      if (!controller.signal.aborted) setPreviewHtml(data.html);
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) setPreviewError(reason instanceof Error ? reason.message : "Не удалось подготовить предпросмотр.");
+    }).finally(() => { if (!controller.signal.aborted) setPreviewLoading(false); });
+    return () => controller.abort();
+  }, [endpoint, previewDraft]);
+
+  const save = async () => {
+    if (!draft || saving) return;
+    setSaving(true);
+    setSaved(false);
+    setError("");
+    try {
+      const response = await apiFetch(endpoint, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(draft)
+      });
+      const data = await response.json() as EquipmentReturnDraft & { error?: string };
+      if (!response.ok) throw new Error(data.error ?? "Не удалось сохранить настройки шаблона.");
+      setDraft(data);
+      setPreviewDraft(data);
+      setSaved(true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось сохранить настройки шаблона.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const canSave = draft?.numberFormat.trim() && draft.paragraphs.every((text) => text.trim())
+    && draft.montageEntries.every(({ montage }) => montage.trim());
+
+  const setMontageEntries = (montageEntries: MontageEntry[]) => {
+    if (!draft) return;
+    setDraft({ ...draft, montageEntries });
+    setSaved(false);
+  };
+
+  const editMontageEntry = (index: number, field: keyof MontageEntry, value: string) => {
+    if (!draft) return;
+    setMontageEntries(draft.montageEntries.map((entry, row) => row === index ? { ...entry, [field]: value } : entry));
+  };
+
+  return (
+    <section className="coordination-settings-subsection equipment-return-settings">
+      <h2>Шаблон акта возврата оборудования</h2>
+      <p>В таблицу акта попадают позиции с отметкой «Замена не потребовалась» из выбранной сводки.</p>
+      <a href={`${endpoint}/docx`} download>Скачать исходный шаблон Word</a>
+      {loading && <p role="status">Загружаем шаблон…</p>}
+      {draft && <div className="equipment-return-editor">
+        <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+          <label htmlFor="equipment-return-number">Формат номера акта
+            <input id="equipment-return-number" value={draft.numberFormat} maxLength={120} disabled={saving}
+              aria-describedby="equipment-return-number-help" onChange={(event) => { setDraft({ ...draft, numberFormat: event.target.value }); setSaved(false); }} />
+          </label>
+          <p id="equipment-return-number-help"><code>{"{{region}}"}</code> — ФО, <code>{"{{site}}"}</code> — ID УС, <code>{"{{avrNumber}}"}</code> — номер АВР.</p>
+          {equipmentReturnParagraphLabels.map((label, index) => (
+            <label key={label}>
+              {label}
+              <textarea rows={index === 0 ? 2 : index === 1 ? 7 : 3} maxLength={4000} disabled={saving}
+                aria-describedby={index === 1 ? "equipment-return-montage-variables" : undefined}
+                value={draft.paragraphs[index] ?? ""} onChange={(event) => {
+                  const text = event.target.value;
+                  setDraft({ ...draft, paragraphs: draft.paragraphs.map((part, i) => i === index ? text : part) });
+                  setSaved(false);
+                }} />
+            </label>
+          ))}
+          <p id="equipment-return-montage-variables">Вводная часть использует переменные <code>{"{{montageRepresentative}}"}</code>, <code>{"{{montagePowerNumber}}"}</code> и <code>{"{{montagePowerDate}}"}</code> для данных исполнителя.</p>
+          <details className="equipment-return-montage">
+            <summary>Данные по монтажу</summary>
+            <p>Введите значение из столбца «Монтаж». Остальные поля можно оставить пустыми. В акте на их месте будут линии для заполнения. Предпросмотр использует первую запись из списка.</p>
+            {draft.montageEntries.map((entry, index) => (
+              <fieldset key={index} disabled={saving}>
+                <legend>{entry.montage || "Новая запись"}</legend>
+                <label>Значение «Монтаж»
+                  <input value={entry.montage} maxLength={120} onChange={(event) => editMontageEntry(index, "montage", event.target.value)} />
+                </label>
+                <label>Представитель после слов «в лице»
+                  <input value={entry.representative} maxLength={300} onChange={(event) => editMontageEntry(index, "representative", event.target.value)} />
+                </label>
+                <label>ФИО для подписи исполнителя
+                  <input value={entry.signatureName} maxLength={120} placeholder="Фамилия И. О."
+                    onChange={(event) => editMontageEntry(index, "signatureName", event.target.value)} />
+                </label>
+                <div className="equipment-return-montage-authorization">
+                  <label>Номер доверенности
+                    <input value={entry.powerNumber} maxLength={120} onChange={(event) => editMontageEntry(index, "powerNumber", event.target.value)} />
+                  </label>
+                  <label>Дата доверенности
+                    <input type="date" value={entry.powerDate} onChange={(event) => editMontageEntry(index, "powerDate", event.target.value)} />
+                  </label>
+                </div>
+                <button type="button" className="text-button" onClick={() => setMontageEntries(draft.montageEntries.filter((_, row) => row !== index))}>
+                  Удалить запись
+                </button>
+              </fieldset>
+            ))}
+            <button type="button" className="outline-button" disabled={saving || draft.montageEntries.length >= 100}
+              onClick={() => setMontageEntries([...draft.montageEntries, { montage: "", representative: "", signatureName: "", powerNumber: "", powerDate: "" }])}>
+              Добавить запись
+            </button>
+          </details>
+          <button type="submit" className="btn-primary" disabled={saving || !canSave}>{saving ? "Сохранение…" : "Сохранить шаблон"}</button>
+        </form>
+        <section className="equipment-return-preview" aria-labelledby="equipment-return-preview-title">
+          <h3 id="equipment-return-preview-title">Предпросмотр на тестовых данных</h3>
+          <button type="button" className="outline-button" disabled={previewLoading || !canSave}
+            onClick={() => setPreviewDraft({ ...draft })}>{previewLoading ? "Подготовка…" : "Обновить предпросмотр"}</button>
+          {previewError && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{previewError}</div>}
+          {previewHtml && <EquipmentReturnPreview html={previewHtml} />}
+        </section>
+      </div>}
+      {error && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</div>}
+      {saved && <div className="portal-config-feedback portal-config-feedback-success" role="status">Шаблон сохранён.</div>}
     </section>
   );
 }
@@ -413,7 +586,7 @@ function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidd
                 <p className="coordination-settings-hint">Пример заполнения</p>
                 <div className="coordination-preview-paper">
                   <dl>
-                    <dt>Кому</dt><dd>operator@example.ru <span>(по площадке из DOCX)</span></dd>
+                    <dt>Кому</dt><dd>operator@example.ru <span>(по площадке из файла)</span></dd>
                     <dt>Копия</dt><dd>{recipients.join(", ") || "—"}</dd>
                   </dl>
                   <h3>{renderExample(template.subject) || "Без темы"}</h3>
