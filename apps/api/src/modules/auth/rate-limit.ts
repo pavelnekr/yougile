@@ -83,12 +83,19 @@ export function clearRateLimit(key: string) {
   windows.delete(key);
 }
 
-// Лимиты «тяжёлых» роутов. Оба считаются по пользователю (см. rateLimitPerUser).
-//
+// Лимиты «тяжёлых» роутов считаются по пользователю (см. rateLimitPerUser).
+// У каждого свой счётчик (scope): предпросмотры не должны расходовать лимит
+// отправки писем, а отправка — лимит проверки работ.
+export type UserRateLimit = RateLimit & {
+  /** Имя счётчика: у каждого лимита свой, общий счётчик блокировал бы чужие действия. */
+  scope: string;
+};
+
 // Предпросмотр: он перечитывает задачи из YouGile построчно, поэтому и нормальный
 // темп оператора, и ускоренный двойными кликами упираются в эти же 30 запросов
 // за окно — дальше только вред.
-export const previewRateLimit: RateLimit = {
+export const previewRateLimit: UserRateLimit = {
+  scope: "preview",
   limit: 30,
   message: "Слишком много предпросмотров подряд. Обновите страницу через несколько минут."
 };
@@ -96,7 +103,8 @@ export const previewRateLimit: RateLimit = {
 // Проверка работ: один запрос синхронно читает чаты всех выбранных площадок
 // с паузой 4 секунды — это минуты работы и десятки запросов к YouGile. Пять
 // запусков за окно — уже щедро: повторная проверка тех же строк редко нужна.
-export const workCheckRateLimit: RateLimit = {
+export const workCheckRateLimit: UserRateLimit = {
+  scope: "work-check",
   limit: 5,
   message: "Слишком много запусков проверки работ. Попробуйте через 15 минут."
 };
@@ -105,12 +113,14 @@ export const workCheckRateLimit: RateLimit = {
 // поэтому лимит жёсткий. Один оператор редко рассылает больше десяти писем
 // за четверть часа, а горячие клики по кнопке «Отправить» не должны
 // превращаться в десятки одинаковых писем у получателей.
-export const sendLetterRateLimit: RateLimit = {
+export const sendLetterRateLimit: UserRateLimit = {
+  scope: "send-letter",
   limit: 10,
   message: "Слишком много писем подряд. Подождите несколько минут и отправьте снова."
 };
 
-export const operatorContactsViewRateLimit: RateLimit = {
+export const operatorContactsViewRateLimit: UserRateLimit = {
+  scope: "operator-contacts-view",
   limit: 10,
   message: "Слишком много запросов на просмотр справочника. Попробуйте позже."
 };
@@ -127,7 +137,7 @@ export const operatorContactsViewRateLimit: RateLimit = {
  * за общим прокси IP-лимит блокировал бы всех сотрудников офиса разом — та же
  * причина, по которой логин считает по логину.
  */
-export function rateLimitPerUser(limit: RateLimit) {
+export function rateLimitPerUser(limit: UserRateLimit) {
   return async function heavyRateLimitHook(
     request: FastifyRequest,
     reply: FastifyReply
@@ -136,7 +146,7 @@ export function rateLimitPerUser(limit: RateLimit) {
     const userId = request.sessionUser?.id;
     if (!userId) return;
 
-    const key = `heavy:${userId}`;
+    const key = `heavy:${limit.scope}:${userId}`;
     const blocked = rateLimitState(key, limit);
     if (!blocked) {
       recordRateLimit(key);
