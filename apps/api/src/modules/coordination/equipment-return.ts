@@ -21,11 +21,8 @@ export const equipmentReturnMailBody = `
 <p>Уважаемые коллеги, убедительная просьба использовать при ответе опцию «ответить всем»</p>
 <p>С уважением,<br>
 ____________________<br>
-Специалист по проектному управлению<br>
-АО «Данные – центр обработки и автоматизации»<br>
 Телефон: ____________________<br>
-✉ <a href="mailto:____________________">____________________</a><br>
-____________________</p>
+Email: ____________________</p>
 <p>_____________________________________<br>
 КОНФИДЕНЦИАЛЬНО<br>
 Это электронное сообщение и любые документы, приложенные к нему, содержат конфиденциальную информацию. Строго запрещено использование не по назначению, передача третьим лицам и распространение, в том числе на публичных ресурсах, информации, содержащейся в настоящем сообщении. Получатель этого сообщения уведомляется, что в случае нарушения этого требования он наравне с работодателем может быть привлечен к ответственности за разглашение конфиденциальной информации. Если Вы получили это сообщение по ошибке, пожалуйста, сообщите об этом отправителю по электронной почте и удалите это сообщение. Использование, копирование, распространение информации, содержащейся в настоящем сообщении, а также осуществление любых действий на основе этой информации, строго запрещено.</p>`;
@@ -50,6 +47,7 @@ export const equipmentReturnSettingsSchema = z.object({
     "Формат должен содержать переменные {{region}}, {{site}} и {{avrNumber}}."
   ),
   paragraphs: z.array(z.string().trim().min(1).max(4000)).length(5).optional(),
+  customerSignatureName: z.string().trim().max(120).default(""),
   montageEntries: z.array(z.object({
     montage: z.string().trim().min(1).max(120),
     representative: z.string().trim().max(300).default(""),
@@ -65,7 +63,7 @@ export const equipmentReturnSettingsSchema = z.object({
 export async function loadEquipmentReturnSettings(prisma: PrismaClient) {
   const stored = await prisma.appSetting.findUnique({ where: { key: settingKey } });
   const parsed = equipmentReturnSettingsSchema.safeParse(stored?.value);
-  const settings = parsed.success ? parsed.data : { numberFormat: defaultNumberFormat, montageEntries: [] };
+  const settings = parsed.success ? parsed.data : { numberFormat: defaultNumberFormat, montageEntries: [], customerSignatureName: "" };
   const paragraphs = settings.paragraphs ?? editableParagraphs((await openTemplate()).document).map(wordText);
   return { ...settings, paragraphs: paragraphs.map(addMontagePlaceholders) };
 }
@@ -213,7 +211,7 @@ function updateEditableParagraph(paragraph: Element, draft: string | undefined, 
 
 export async function buildEquipmentReturnAct(
   entry: Pick<ActWorkbookEntry, "region" | "siteNumber" | "avrNumber" | "returnEquipment">,
-  { numberFormat, paragraphs, montageEntries = [] }: Pick<EquipmentReturnSettings, "numberFormat" | "paragraphs"> & Partial<Pick<EquipmentReturnSettings, "montageEntries">>
+  { numberFormat, paragraphs, montageEntries = [], customerSignatureName = "" }: Pick<EquipmentReturnSettings, "numberFormat" | "paragraphs"> & Partial<Pick<EquipmentReturnSettings, "montageEntries" | "customerSignatureName">>
 ) {
   const values: Record<string, string> = { region: entry.region, site: entry.siteNumber, avrNumber: entry.avrNumber };
   const number = numberFormat.replace(/\{\{(region|site|avrNumber)\}\}/g, (_, name: string) => values[name]);
@@ -238,15 +236,19 @@ export async function buildEquipmentReturnAct(
       : "_______________"
   };
   editableParagraphs(document).forEach((paragraph, index) => updateEditableParagraph(paragraph, paragraphs?.[index], representativeValues));
-  if (authorization?.signatureName) {
+  if (authorization?.signatureName || customerSignatureName) {
     const signatureTable = wordElements(document, "tbl").find((item) => item.textContent?.includes("Оборудование передал:"));
     const signatureRow = signatureTable && wordElements(signatureTable, "tr")[1];
-    const signatureCell = signatureRow && wordElements(signatureRow, "tc")[0];
-    const signatureParagraph = signatureCell && wordElements(signatureCell, "p").find((paragraph) => /\/\s*_{5,}/.test(wordText(paragraph)));
-    const signatureText = signatureParagraph && wordElements(signatureParagraph, "t").map((run) => run.textContent).join("");
-    const namePlaceholder = signatureText && /\/\s*_{5,}(?=\s*\/)/.exec(signatureText);
-    if (!signatureParagraph || !namePlaceholder) throw new Error("В шаблоне отсутствует поле ФИО в подписи исполнителя.");
-    replaceWordRange(signatureParagraph, namePlaceholder.index + 1, namePlaceholder.index + namePlaceholder[0].length, ` ${authorization.signatureName}`);
+    const cells = signatureRow ? wordElements(signatureRow, "tc") : [];
+    [authorization?.signatureName, customerSignatureName].forEach((name, index) => {
+      if (!name) return;
+      const cell = cells[index];
+      const paragraph = cell && wordElements(cell, "p").find((item) => /\/\s*_{5,}/.test(wordText(item)));
+      const text = paragraph && wordElements(paragraph, "t").map((run) => run.textContent).join("");
+      const placeholder = text && /\/\s*_{5,}(?=\s*\/)/.exec(text);
+      if (!paragraph || !placeholder) throw new Error("В шаблоне отсутствует поле ФИО в подписи.");
+      replaceWordRange(paragraph, placeholder.index + 1, placeholder.index + placeholder[0].length, ` ${name}`);
+    });
   }
   for (const [index, item] of entry.returnEquipment.entries()) {
     const row = sampleRow.cloneNode(true) as Element;

@@ -129,7 +129,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
 }
 
 type MontageEntry = { montage: string; representative: string; signatureName: string; powerNumber: string; powerDate: string };
-type EquipmentReturnDraft = { numberFormat: string; paragraphs: string[]; montageEntries: MontageEntry[] };
+type EquipmentReturnDraft = { numberFormat: string; paragraphs: string[]; montageEntries: MontageEntry[]; customerSignatureName: string };
 const equipmentReturnParagraphLabels = ["Подзаголовок", "Вводная часть", "Пункт 1. Передача оборудования", "Пункт 2. Ответственность сторон", "Пункт 3. Экземпляры акта"];
 
 function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
@@ -242,6 +242,10 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
             </label>
           ))}
           <p id="equipment-return-montage-variables">Вводная часть использует переменные <code>{"{{montageRepresentative}}"}</code>, <code>{"{{montagePowerNumber}}"}</code> и <code>{"{{montagePowerDate}}"}</code> для данных исполнителя.</p>
+          <label>ФИО для подписи заказчика
+            <input value={draft.customerSignatureName} maxLength={120} disabled={saving}
+              onChange={(event) => { setDraft({ ...draft, customerSignatureName: event.target.value }); setSaved(false); }} />
+          </label>
           <details className="equipment-return-montage">
             <summary>Данные по монтажу</summary>
             <p>Введите значение из столбца «Монтаж». Остальные поля можно оставить пустыми. В акте на их месте будут линии для заполнения. Предпросмотр использует первую запись из списка.</p>

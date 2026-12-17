@@ -100,9 +100,7 @@ export async function saveLetterTemplate(prisma: PrismaClient, template: LetterT
   return sanitized;
 }
 
-// Получатели по умолчанию — те же адреса, что были зашиты в n8n-воркфлоу.
-// Пока их никто не менял, письмо уходит тем же людям, что и раньше.
-export const defaultMailRecipients = ["recipient1@example.com", "recipient2@example.com"];
+const defaultMailRecipients: string[] = [];
 
 function normalizeRecipients(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
