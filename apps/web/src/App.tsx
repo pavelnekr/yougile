@@ -556,7 +556,7 @@ function App() {
           </a>
         </div>
 
-        <p className="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</p>
+        <p className="nav-caption">Menu</p>
         <nav id="portal-sidebar-navigation" className="navigation" aria-label="Основная навигация">
           {visibleNavigation.map(({ label, icon: Icon, number }) => (
             <div className="nav-group" key={label}>
@@ -607,6 +607,15 @@ function App() {
               )}
             </div>
           ))}
+          <div className="nav-personal">
+            <button type="button" title={sidebarCollapsed ? "Личный кабинет" : undefined} aria-label="Личный кабинет"
+              aria-current={activeSection === "Личный кабинет" ? "page" : undefined}
+              className={`nav-link ${activeSection === "Личный кабинет" ? "nav-link-active" : ""}`}
+              onClick={() => chooseSection("Личный кабинет")}>
+              <UserRound size={18} strokeWidth={1.8} aria-hidden="true" />
+              <span className="nav-link-label">Личный кабинет</span>
+            </button>
+          </div>
         </nav>
 
         <div className="sidebar-bottom">

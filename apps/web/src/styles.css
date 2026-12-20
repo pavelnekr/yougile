@@ -497,10 +497,13 @@ button { color: inherit; }
 .profile-copy strong { overflow: hidden; color: #384256; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .profile-copy small { color: #99a1b0; font-size: 10px; }
 .profile > svg { color: #8992a1; }
-.nav-caption { margin: 31px 10px 10px; color: #a0a8b5; font-size: 9px; font-weight: 700; letter-spacing: 1.05px; }
-.navigation { display: grid; gap: 4px; }
+.nav-caption { margin: 0 11px 8px; color: #606d81; font-size: 12px; font-weight: 600; }
+.navigation { display: grid; min-height: 0; gap: 4px; align-content: start; overflow-y: auto; }
+.nav-personal { display: grid; margin-top: 8px; padding-top: 8px; border-top: 1px solid #dfe5ef; }
+.navigation :is(.nav-link, .nav-sub-link):focus-visible { outline: 2px solid #526bc6; outline-offset: -3px; }
 .nav-group { display: grid; gap: 2px; }
-.nav-link { display: flex; min-height: 41px; align-items: center; gap: 11px; padding: 8px 11px; border: 0; border-radius: 7px; color: #717b8d; background: transparent; text-align: left; font-size: 12px; line-height: 1.3; cursor: pointer; }
+.nav-link { display: flex; min-height: 41px; align-items: center; gap: 11px; padding: 8px 11px; border: 1px solid transparent; border-radius: 7px; color: #425169; background: transparent; text-align: left; font-size: 12px; line-height: 1.3; cursor: pointer; }
+.nav-link:hover { background: #eaf0fa; }
 .nav-link-label { min-width: 0; flex: 1; }
 .nav-numbered-icon { display: grid; width: 18px; height: 18px; flex: 0 0 18px; place-items: center; }
 .nav-numbered-icon > * { grid-area: 1 / 1; }
@@ -510,8 +513,7 @@ button { color: inherit; }
 .nav-sub-link { display: flex; min-height: 32px; align-items: center; padding: 5px 8px; border: 0; border-radius: 6px; color: #778195; background: transparent; text-align: left; font-size: 10px; line-height: 1.35; cursor: pointer; }
 .nav-sub-link:hover { color: #465fc1; background: #f6f7fc; }
 .nav-sub-link-active { color: #3e5ed2; background: #eff2ff; font-weight: 600; }
-.nav-link-active { color: #3e5ed2; background: #eff2ff; font-weight: 600; }
-.nav-link-active:before { position: absolute; left: 0; width: 3px; height: 25px; border-radius: 0 3px 3px 0; background: #4a67dd; content: ""; }
+.nav-link-active, .nav-link-active:hover { border-color: #cbd7ee; color: #354eab; background: #fff; font-weight: 600; }
 .nav-count { display: grid; width: 20px; height: 20px; margin-left: auto; place-items: center; border-radius: 6px; color: #828da1; background: #f0f2f6; font-size: 9px; }
 .sidebar-bottom { margin-top: auto; }
 .profile { display: flex; width: 100%; align-items: center; gap: 10px; margin-top: 14px; padding: 13px 4px 2px; border: 0; border-top: 1px solid #edf0f5; background: none; text-align: left; cursor: pointer; }
@@ -1869,13 +1871,13 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .admin-page-header { justify-content: space-between; flex-wrap: wrap; margin-bottom: 15px; }
 .admin-page-mark { display: grid; width: 39px; height: 39px; flex: 0 0 auto; place-items: center; border-radius: 9px; color: var(--account-accent); background: #eaf0fc; }
 .admin-page-mark svg { width: 20px; height: 20px; }
-.admin-page-title h1 { margin: 0; color: var(--account-ink); font-size: clamp(21px, 2.2vw, 25px); line-height: 1.2; }
-.admin-page-title p { margin: 2px 0 0; color: var(--account-muted); font-size: 12px; }
+.admin-page-title h1 { margin: 0; color: var(--account-ink); font-size: clamp(19px, 2vw, 22px); line-height: 1.2; }
+.admin-page-title p { margin: 2px 0 0; color: var(--account-muted); font-size: 11px; }
 .admin-header-actions { flex-wrap: wrap; gap: 7px; }
-.admin-page :is(.outline-button, .btn-primary) { min-height: var(--account-control-height); height: auto; justify-content: center; gap: 6px; padding-inline: 10px; font-size: 12px; }
+.admin-page :is(.outline-button, .btn-primary) { min-height: var(--account-control-height); height: auto; justify-content: center; gap: 6px; padding-inline: 10px; font-size: 11px; }
 .admin-page .outline-button:disabled { opacity: .55; cursor: not-allowed; }
 .admin-page :is(button, input, select):focus-visible { outline: 2px solid var(--account-accent); outline-offset: 2px; }
-.admin-page .admin-feedback { margin-bottom: 8px; padding: 7px 9px; font-size: 12px; }
+.admin-page .admin-feedback { margin-bottom: 8px; padding: 7px 9px; font-size: 11px; }
 .admin-page .admin-feedback svg { flex: 0 0 auto; }
 
 .admin-directory { display: grid; grid-template-columns: minmax(330px, 2fr) minmax(0, 3fr); align-items: start; gap: 12px; }
@@ -1883,17 +1885,17 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .admin-employee-details:focus { outline: 2px solid var(--account-accent); outline-offset: 2px; }
 .admin-list-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; padding: 12px; border-bottom: 1px solid var(--account-line); }
 .admin-list-title { display: flex; grid-column: 1 / -1; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
-.admin-list-title h2, .admin-profile-name h2 { margin: 0; color: var(--account-ink); font-size: 16px; line-height: 1.25; overflow-wrap: anywhere; }
-.admin-list-title > span { color: var(--account-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.admin-list-title h2, .admin-profile-name h2 { margin: 0; color: var(--account-ink); font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
+.admin-list-title > span { color: var(--account-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .admin-search { display: flex; min-width: 0; align-items: center; gap: 7px; padding: 0 9px; border: 1px solid #d3ddeb; border-radius: 7px; color: var(--account-muted); background: #fff; }
 .admin-search:focus-within { border-color: var(--account-accent); box-shadow: 0 0 0 1px var(--account-accent); }
 .admin-search > svg { flex: 0 0 auto; }
-.admin-search input { width: 100%; min-width: 0; height: calc(var(--account-control-height) - 2px); padding: 0; border: 0; color: var(--account-ink); background: transparent; font: inherit; font-size: 12px; }
+.admin-search input { width: 100%; min-width: 0; height: calc(var(--account-control-height) - 2px); padding: 0; border: 0; color: var(--account-ink); background: transparent; font: inherit; font-size: 11px; }
 .admin-page .admin-search input:focus-visible { outline: none; }
 .admin-search input::placeholder { color: var(--account-muted); }
 .admin-search input::-webkit-search-cancel-button { appearance: none; }
 .admin-search button { display: grid; width: 24px; height: 26px; flex: 0 0 auto; place-items: center; padding: 0; border: 0; border-radius: 4px; color: inherit; background: transparent; cursor: pointer; }
-.admin-directory-select { min-width: 0; min-height: var(--account-control-height); padding: 0 20px 0 8px; border: 1px solid #d3ddeb; border-radius: 7px; color: var(--account-ink); background: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+.admin-directory-select { min-width: 0; min-height: var(--account-control-height); padding: 0 20px 0 8px; border: 1px solid #d3ddeb; border-radius: 7px; color: var(--account-ink); background: #fff; font: inherit; font-size: 11px; cursor: pointer; }
 .admin-directory-select:disabled { color: var(--account-muted); background: #f3f6fa; opacity: 1; cursor: default; }
 .admin-list-header .admin-directory-select { max-width: 157px; }
 
@@ -1906,35 +1908,35 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .admin-employee-avatar { display: grid; width: 32px; height: 32px; flex: 0 0 auto; place-items: center; border-radius: 7px; color: #355087; background: #e6edf9; font-size: 11px; font-weight: 700; }
 .admin-employee-label { display: grid; min-width: 0; gap: 1px; }
 .admin-employee-label > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.admin-employee-label strong { font-size: 13px; }
+.admin-employee-label strong { font-size: 12px; }
 .admin-employee-label small, .admin-employee-label > span { color: var(--account-muted); font-size: 11px; }
 .admin-account-status { display: inline-flex; align-items: center; justify-self: start; padding: 3px 6px; border-radius: 5px; font-size: 11px; font-weight: 650; }
 .admin-account-status.is-active { color: #24654c; background: #e6f4ed; }
 .admin-account-status.is-blocked { color: #954337; background: #f9ece9; }
 .admin-row-chevron { color: #637695; }
-.admin-directory-empty { display: flex; min-height: 102px; align-items: center; justify-content: center; gap: 8px; padding: 12px; color: var(--account-muted); font-size: 13px; text-align: center; }
+.admin-directory-empty { display: flex; min-height: 102px; align-items: center; justify-content: center; gap: 8px; padding: 12px; color: var(--account-muted); font-size: 12px; text-align: center; }
 
 .admin-profile-header { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; padding: 12px 14px; border-bottom: 1px solid var(--account-line); border-radius: 10px 10px 0 0; background: #f7f9fd; }
-.admin-profile-header .admin-employee-avatar { width: 38px; height: 38px; font-size: 13px; }
+.admin-profile-header .admin-employee-avatar { width: 38px; height: 38px; font-size: 12px; }
 .admin-profile-name { min-width: 0; flex: 1 1 150px; }
-.admin-profile-name p { margin: 3px 0 0; color: var(--account-muted); font-size: 12px; overflow-wrap: anywhere; }
+.admin-profile-name p { margin: 3px 0 0; color: var(--account-muted); font-size: 11px; overflow-wrap: anywhere; }
 .admin-profile-section { display: grid; gap: 8px; padding: 12px 14px; }
 .admin-profile-section + .admin-profile-section { border-top: 1px solid var(--account-line); }
-.admin-profile-section h3 { margin: 0; color: var(--account-ink); font-size: 14px; }
+.admin-profile-section h3 { margin: 0; color: var(--account-ink); font-size: 13px; }
 .admin-profile-activity { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
-.admin-profile-activity dt { color: var(--account-muted); font-size: 12px; }
-.admin-profile-activity dd { margin: 3px 0 0; color: var(--account-ink); font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.admin-profile-activity dt { color: var(--account-muted); font-size: 11px; }
+.admin-profile-activity dd { margin: 3px 0 0; color: var(--account-ink); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .admin-profile-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-.admin-profile-fields label { display: grid; min-width: 0; gap: 4px; color: var(--account-muted); font-size: 12px; }
+.admin-profile-fields label { display: grid; min-width: 0; gap: 4px; color: var(--account-muted); font-size: 11px; }
 .admin-profile-workspaces { display: grid; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 8px; margin: 0; padding: 0; border: 0; }
-.admin-profile-workspaces legend { margin-bottom: 2px; padding: 0; color: var(--account-muted); font-size: 12px; }
-.admin-profile-workspaces label, .admin-profile-workspaces p { display: flex; align-items: center; gap: 6px; min-height: 26px; margin: 0; color: var(--account-ink); font-size: 13px; overflow-wrap: anywhere; }
+.admin-profile-workspaces legend { margin-bottom: 2px; padding: 0; color: var(--account-muted); font-size: 11px; }
+.admin-profile-workspaces label, .admin-profile-workspaces p { display: flex; align-items: center; gap: 6px; min-height: 26px; margin: 0; color: var(--account-ink); font-size: 12px; overflow-wrap: anywhere; }
 .admin-profile-workspaces label { cursor: pointer; }
 .admin-profile-workspaces input { width: 16px; height: 16px; flex: 0 0 auto; margin: 0; accent-color: var(--account-accent); }
 .admin-profile-workspaces p { grid-column: 1 / -1; }
 .admin-profile-workspaces p svg { color: #36755b; }
-.admin-profile-action { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px 12px; color: var(--account-ink); font-size: 13px; }
-.admin-profile-action small { display: block; margin-top: 2px; color: var(--account-muted); font-size: 12px; }
+.admin-profile-action { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px 12px; color: var(--account-ink); font-size: 12px; }
+.admin-profile-action small { display: block; margin-top: 2px; color: var(--account-muted); font-size: 11px; }
 .admin-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .admin-page .admin-profile-danger { border-color: #ecd5d0; color: #963c31; }
 .admin-page .admin-profile-danger:hover:not(:disabled) { background: #fdf2ef; }
@@ -2562,7 +2564,8 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .fixture-toggle .fixture-toggle-active { color: #2b3549; background: #fff; box-shadow: 0 1px 2px rgba(24, 34, 58, .12); }
 
 /* Desktop sidebar collapse: the rail keeps every destination visible as an icon. */
-.sidebar-brand-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px 32px 0; }
+.sidebar { background: #f5f7fc; border-right-color: #e1e7f1; }
+.sidebar-brand-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 14px; padding-bottom: 15px; border-bottom: 1px solid #dfe5ef; }
 .sidebar-brand-row .brand { min-width: 0; margin: 0; }
 .sidebar-collapse-button { position: fixed; z-index: 6; top: 50%; left: 252px; display: grid; width: 30px; height: 36px; place-items: center; transform: translate(-50%, -50%); border: 1px solid #e7ebf2; border-radius: 9px; color: #778296; background: #fff; box-shadow: 0 3px 10px #1d2b4b12; cursor: pointer; transition: left var(--dur-modal) var(--ease-in-out), background-color var(--dur-ui) ease, border-color var(--dur-ui) ease, color var(--dur-ui) ease; }
 .sidebar-collapse-button:focus-visible { outline: 2px solid #8296e7; outline-offset: 2px; }
@@ -2616,7 +2619,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   color: #fff;
   font-size: 12px;
 }
-.admin-employee-details .admin-profile-name h2 { font-size: 15px; }
+.admin-employee-details .admin-profile-name h2 { font-size: 14px; }
 .admin-profile-name .admin-profile-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; font-size: 11px; }
 .admin-profile-nav {
   display: flex;
