@@ -635,11 +635,16 @@ function App() {
         </nav>
 
         <div className="sidebar-bottom">
-          <button className="profile" type="button" onClick={() => void signOut()} title={sidebarCollapsed ? `Выйти из портала · ${sessionUser.displayName}` : "Выйти из портала"}>
-            <span className="profile-avatar">{sessionUser.avatarData ? <img src={sessionUser.avatarData} alt="" /> : sessionUser.displayName.slice(0, 1).toLocaleUpperCase("ru")}</span>
-            <span className="profile-copy"><strong>{sessionUser.displayName}</strong><small>{sessionUser.login} · выход</small></span>
-            <LogOut size={15} />
-          </button>
+          <div className="sidebar-profile-card">
+            <button className="profile" type="button" onClick={() => chooseSection("Личный кабинет")}
+              aria-label={`Личный кабинет · ${sessionUser.displayName}`} title={sessionUser.displayName}>
+              <span className="profile-avatar" aria-hidden="true">{sessionUser.avatarData ? <img src={sessionUser.avatarData} alt="" /> : avatarInitial(sessionUser.displayName)}</span>
+              <span className="profile-copy"><strong>{sessionUser.displayName}</strong><small>{sessionUser.login}</small></span>
+            </button>
+            <button className="sidebar-profile-logout" type="button" onClick={() => void signOut()} aria-label="Выйти из портала" title="Выйти из портала">
+              <LogOut size={15} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </aside>
 
