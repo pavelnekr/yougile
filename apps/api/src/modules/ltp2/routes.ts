@@ -167,6 +167,23 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
     }
   });
 
+  app.get("/api/ltp2/vacations/me", async (request, reply) => {
+    const employeeId = request.sessionUser?.id;
+    if (!employeeId) return reply.code(401).send({ error: "Требуется вход в портал." });
+    const parsed = querySchema.safeParse(request.query);
+    if (!parsed.success) return reply.code(400).send({ error: "Укажите корректный год календаря." });
+    const { year } = parsed.data;
+    reply.header("Cache-Control", "no-store");
+    const vacations = await prisma.ltp2Vacation.findMany({
+      where: { employeeId, startDate: { lte: dateOnly(`${year}-12-31`) }, endDate: { gte: dateOnly(`${year}-01-01`) } },
+      orderBy: [{ startDate: "asc" }, { id: "asc" }],
+      select: { id: true, startDate: true, endDate: true }
+    });
+    return { vacations: vacations.map(({ id, startDate, endDate }) => ({
+      id, startDate: startDate.toISOString().slice(0, 10), endDate: endDate.toISOString().slice(0, 10)
+    })) };
+  });
+
   app.get("/api/ltp2/vacations", { preHandler: readAccess }, async (request, reply) => {
     const parsed = querySchema.safeParse(request.query);
     if (!parsed.success) return reply.code(400).send({ error: "Укажите корректный год календаря." });

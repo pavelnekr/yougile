@@ -75,6 +75,7 @@ import { apiFetch, onSessionExpired } from "./apiClient.js";
 import { useStepScroll } from "./useStepScroll.js";
 import { countRu, siteForms, taskForms } from "./plural.js";
 import { avatarInitial } from "./avatar.js";
+import ProfileCalendar from "./ProfileCalendar";
 import ActiveOperationsPanel from "./ActiveOperationsPanel.js";
 import CompletedOperationsPanel from "./CompletedOperationsPanel.js";
 import { PORTAL_VERSION } from "./version";
@@ -960,6 +961,7 @@ function ProfilePage({ user, onBack, onUserUpdated }: { user: PortalUser; onBack
             <button className="btn-primary profile-save-button" type="submit" disabled={passwordBusy}><LockKeyhole size={14} />{passwordBusy ? "Обновляем…" : "Изменить пароль"}</button>
           </form>
         </section>
+        <ProfileCalendar key={user.id} userId={user.id} />
       </div>
       <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Личный кабинет</span></footer>
     </section>
