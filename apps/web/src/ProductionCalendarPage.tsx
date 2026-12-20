@@ -362,7 +362,7 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
                     </tr>
                   )}
                   <tr>
-                    <th scope="row" style={entry.color ? { backgroundColor: entry.color } : undefined}>
+                    <th scope="row" style={entry.color ? { "--calendar-roster-color": entry.color } as CSSProperties : undefined}>
                       <strong>{entry.name}</strong>
                     </th>
                     {dates.map((date, column) => {

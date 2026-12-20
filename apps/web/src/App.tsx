@@ -40,7 +40,7 @@ import {
   TrendingUp,
   Network,
   UsersRound,
-  UserRound
+  UserRound, Moon, Sun
 } from "lucide-react";
 import XlsxAssignmentPage from "./XlsxAssignmentPage.js";
 import { SavedCommentTemplatePicker, useSavedCommentTemplates } from "./SavedCommentTemplatePicker";
@@ -251,6 +251,17 @@ function SitesPausedNote({ className = "sites-message" }: { className?: string }
 }
 
 function App() {
+  const [darkTheme, setDarkTheme] = useState(() => {
+    try { return localStorage.getItem("portal-theme") === "dark"; }
+    catch { return false; }
+  });
+
+  function toggleTheme() {
+    const next = !darkTheme;
+    setDarkTheme(next);
+    try { localStorage.setItem("portal-theme", next ? "dark" : "light"); }
+    catch { /* The theme still works for the current session. */ }
+  }
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem("portal-sidebar-collapsed") === "true";
@@ -546,7 +557,7 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={darkTheme ? "dark" : undefined}>
       {mobileNavOpen && <button className="mobile-scrim" aria-label="Закрыть меню" onClick={() => setMobileNavOpen(false)} />}
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
         <div className="sidebar-brand-row">
@@ -614,6 +625,11 @@ function App() {
               onClick={() => chooseSection("Личный кабинет")}>
               <UserRound size={18} strokeWidth={1.8} aria-hidden="true" />
               <span className="nav-link-label">Личный кабинет</span>
+            </button>
+            <button type="button" className="nav-link" title={darkTheme ? "Включить светлую тему" : "Включить тёмную тему"}
+              aria-label="Тёмная тема" aria-pressed={darkTheme} onClick={toggleTheme}>
+              {darkTheme ? <Sun size={18} strokeWidth={1.8} aria-hidden="true" /> : <Moon size={18} strokeWidth={1.8} aria-hidden="true" />}
+              <span className="nav-link-label">{darkTheme ? "Светлая тема" : "Тёмная тема"}</span>
             </button>
           </div>
         </nav>
