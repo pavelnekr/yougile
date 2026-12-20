@@ -30,7 +30,7 @@ export type BuiltLetter = {
   warnings: string[];
 };
 
-export type LetterTemplate = { subject: string; body: string };
+export type LetterTemplate = { subject: string; body: string; variables?: { warranty: string; pgso: string; pgsoContractNumber?: string; pgsoDate?: string; warrantyDate?: string } };
 
 export const defaultLetterTemplate: LetterTemplate = {
   subject: "Согласование АВР №{{avrNumber}} на УС ID{{site}}, {{region}}",
@@ -190,7 +190,7 @@ function formatWorkDate(value: string): string {
  * Собирает тему и HTML-тело письма по тому же шаблону, что и узел
  * «node-формирование_письма» из воркфлоу.
  */
-export function buildLetter(source: ParsedLetterSource, fields: { region: string; contractor: string; workDate: string }, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate): BuiltLetter {
+export function buildLetter(source: ParsedLetterSource, fields: { region: string; contractor: string; workDate: string }, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate, act?: { coverage: "warranty" | "pgso" | "mixed"; requests: string }): BuiltLetter {
   const avrNumber = source.avrNumber ?? "";
   const site = source.site ?? "";
   const region = fields.region;
@@ -241,8 +241,34 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
   const defaultSubject = render(fallback.subject, defaultValues);
   const defaultBody = render(fallback.body, defaultValues);
   const templateValues = { ...defaultValues, subject: defaultSubject, body: defaultBody };
-  const subject = render(template.subject, templateValues);
-  const body = render(template.body, templateValues);
+  const variables = template.variables ?? fallback.variables;
+  let coverageText = "";
+  let coverageHtml = "";
+  if (act && variables) {
+    const contract = variables.pgsoContractNumber?.replace(/^№\s*/, "") || "";
+    const describe = (html: boolean) => {
+      const bold = (value: string) => html ? "<strong>" + escapeHtml(value) + "</strong>" : value;
+      const warranty = "договора " + bold("ГАРАНТИИ") +
+        (variables.warrantyDate ? " " + bold(formatWorkDate(variables.warrantyDate) + "г.") : "");
+      const pgso = "договора № " + bold(contract) + (variables.pgsoDate ? " " + bold(formatWorkDate(variables.pgsoDate) + "г.") : "");
+      const agreement = act.coverage === "mixed" ? pgso + " и " + warranty : act.coverage === "pgso" ? pgso : warranty;
+      return "В рамках " + agreement + " проведены АВР по запросу № " + bold(act.requests) + " на УС " + bold(site) + ".";
+    };
+    coverageText = describe(false);
+    coverageHtml = describe(true);
+  }
+  const subject = render(template.subject, variables ? {
+    ...templateValues,
+    coverage: coverageText,
+    warranty: variables.warranty.replace(/\r?\n/g, " "),
+    pgso: variables.pgso.replace(/\r?\n/g, " ")
+  } : templateValues);
+  const body = render(template.body, variables ? {
+    ...templateValues,
+    coverage: coverageHtml,
+    warranty: escapeHtml(variables.warranty).replace(/\r?\n/g, "<br>"),
+    pgso: escapeHtml(variables.pgso).replace(/\r?\n/g, "<br>")
+  } : templateValues);
 
   return {
     subject,

@@ -17,6 +17,7 @@ import { useStepScroll } from "./useStepScroll";
 import { apiFetch } from "./apiClient";
 import { CoordinationActDialog, CoordinationActScenarioCards, type CoordinationActScenario } from "./CoordinationActScenarios";
 import EquipmentReturnPreview from "./EquipmentReturnPreview";
+import { sanitizeEditorHtml } from "./sanitizeEditorHtml";
 import { insertLetterLineBreak } from "./coordinationEditor";
 import { countRu, equipmentForms, recipientForms, stepForms } from "./plural";
 import { PORTAL_VERSION } from "./version";
@@ -112,6 +113,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [workDate, setWorkDate] = useState("");
 
   const [preview, setPreview] = useState<LetterPreview | null>(null);
+  const [letterAttachments, setLetterAttachments] = useState<File[]>([]);
+  const letterAttachmentInput = useRef<HTMLInputElement>(null);
   const showPreview = showLetter && Boolean(preview);
   const [actSummary, setActSummary] = useState<ActWorkSummary | null>(null);
   const [returnPreviewOpen, setReturnPreviewOpen] = useState(false);
@@ -177,6 +180,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const clearActSummary = () => {
     setActSummary(null);
+    setLetterAttachments([]);
     setReturnPreviewOpen(false);
     setReturnPreviewHtml("");
     setReturnSentRecipient("");
@@ -319,18 +323,22 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setSending(true);
     setError("");
     try {
-      const response = await apiFetch(`${apiPrefix}/send`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subject: preview.subject,
-          body: preview.body,
-          siteNumber: preview.siteNumber,
-          directoryImportedAt: preview.directoryImportedAt,
-          recipients: parseRecipientInput(recipientInput),
-          cc: parseRecipientInput(ccInput)
-        })
+      const letter = JSON.stringify({
+        subject: preview.subject,
+        body: preview.body,
+        siteNumber: preview.siteNumber,
+        directoryImportedAt: preview.directoryImportedAt,
+        recipients: parseRecipientInput(recipientInput),
+        cc: parseRecipientInput(ccInput)
       });
+      let request: RequestInit = { method: "POST", headers: { "Content-Type": "application/json" }, body: letter };
+      if (isActs && letterAttachments.length) {
+        const form = new FormData();
+        form.append("letter", letter);
+        for (const attachment of letterAttachments) form.append("attachments", attachment);
+        request = { method: "POST", body: form };
+      }
+      const response = await apiFetch(`${apiPrefix}/send`, request);
       const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string };
       if (!response.ok || !data.sent) throw new Error(data.error ?? "Не удалось отправить письмо.");
       setSent({ recipients: data.recipients ?? [], cc: data.cc ?? [], subject: preview.subject });
@@ -378,7 +386,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setTableToolbar(null);
     if (bodyMode !== "rendered") return;
     const element = letterRef.current;
-    if (element) element.innerHTML = latestBodyRef.current;
+    if (element) element.innerHTML = sanitizeEditorHtml(latestBodyRef.current);
   }, [bodyMode, bodyRevision, showPreview]);
 
   // Панель показывается, пока курсор над таблицей. Позицию меняем только через
@@ -753,6 +761,29 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       )}
       {actSummary && actScenario === "Формирование письма АВР" && (
         <>
+          {!sent && (
+            <div className="panel coordination-form-panel">
+              <input ref={letterAttachmentInput} type="file" multiple hidden disabled={busy} onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? []);
+                setLetterAttachments((current) => [...current, ...files]);
+                event.currentTarget.value = "";
+              }} />
+              <button type="button" className="outline-button coordination-build-button" disabled={busy} onClick={() => letterAttachmentInput.current?.click()}>
+                <Upload size={15} aria-hidden="true" /> Загрузить вложения
+              </button>
+              {letterAttachments.length > 0 && (
+                <ul aria-label="Вложения письма">
+                  {letterAttachments.map((attachment, index) => (
+                    <li key={index}>
+                      {attachment.name}{" "}
+                      <button type="button" className="text-button" disabled={busy} aria-label={`Удалить вложение ${attachment.name}`}
+                        onClick={() => setLetterAttachments((current) => current.filter((_, item) => item !== index))}>Удалить</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {!preview && !sent && (
             <div className="panel coordination-form-panel">
               <button type="button" className="btn-primary coordination-build-button" disabled={busy} onClick={() => void loadWorkStep("preview")}>
@@ -846,6 +877,13 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                     aria-label="Текст письма"
                     onKeyDown={insertLetterLineBreak}
                     onInput={(event) => updateBody(event.currentTarget.innerHTML)}
+                    onPaste={(event) => {
+                      event.preventDefault();
+                      const html = sanitizeEditorHtml(event.clipboardData.getData("text/html"));
+                      if (html.trim()) document.execCommand("insertHTML", false, html);
+                      else document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+                    }}
+                    onDrop={(event) => event.preventDefault()}
                     onMouseMove={handleLetterMouseMove}
                   />
                   {tableToolbar && (
@@ -881,7 +919,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   className="coordination-body-source"
                   value={preview.body}
                   rows={16}
-                  maxLength={100_000}
+                  maxLength={750_000}
                   onChange={(event) => updateBody(event.target.value)}
                   aria-label="HTML-код письма"
                 />

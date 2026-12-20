@@ -1,11 +1,13 @@
 import ExcelJS from "exceljs";
 
+export const actCoverageColumn = "Гарантия / ПГСО";
+
 export const actSummaryColumns = [
   "№",
   "№ запроса",
   "ID УС",
   "ФО",
-  "Гарантия / ПГСО",
+  actCoverageColumn,
   "Монтаж",
   "Дата проведения АВР (выезд на УС)",
   "Наименование оборудования",
@@ -28,6 +30,24 @@ export type ActWorkbookEntry = {
 
 function normalizeHeader(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "avrNumber">) {
+  const replacementIndex = actSummaryColumns.indexOf("Замена не потребовалась");
+  const coverageIndex = actSummaryColumns.indexOf(actCoverageColumn);
+  const equipmentIndex = actSummaryColumns.indexOf("Наименование оборудования");
+  const requestIndex = actSummaryColumns.indexOf("№ запроса");
+  const rows = entry.workRows.filter((row) => normalizeHeader(row[replacementIndex] ?? "") !== "замена не потребовалась");
+  const types = new Set(rows.map((row) => normalizeHeader(row[coverageIndex] ?? "")));
+  const hasWarranty = types.has("гарантия");
+  const hasPgso = types.has("пгсо");
+  const valid = types.size > 0 && [...types].every((type) => type === "гарантия" || type === "пгсо");
+  return {
+    rowCount: rows.length,
+    coverage: valid ? (hasWarranty && hasPgso ? "mixed" as const : hasWarranty ? "warranty" as const : "pgso" as const) : undefined,
+    equipment: [...new Set(rows.map((row) => row[equipmentIndex]).filter(Boolean))],
+    requests: [...new Set(rows.map((row) => (row[requestIndex] ?? "").trim()).filter(Boolean))].join(", ") || entry.avrNumber
+  };
 }
 
 function cellValue(cell: ExcelJS.Cell) {

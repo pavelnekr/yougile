@@ -5,7 +5,7 @@ import sanitizeHtml from "sanitize-html";
 import { config } from "../../config.js";
 import { decryptSmtpPassword, encryptSmtpPassword } from "../../integrations/yougile/token-crypto.js";
 import { buildLetter, defaultLetterTemplate, parseLetterSource, type BuiltLetter, type LetterTemplate } from "./letter.js";
-import type { PreviewFields, SendLetter } from "./schema.js";
+import { actLetterVariablesSchema, type PreviewFields, type SendLetter } from "./schema.js";
 
 // Ключ настройки со списком получателей. Живёт в AppSetting, как и столбцы
 // «Конфигурации портала»: правка не требует миграции и применяется сразу.
@@ -14,13 +14,17 @@ export const coordinationCcRecipientsSettingKey = "coordination:avr-cc-recipient
 export const letterTemplateSettingKey = "coordination:letter-template";
 const inlineImagePattern = /^data:image\/(png|jpeg|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
 
+const richTextColor = /^(?:#[0-9a-f]{3}|#[0-9a-f]{6}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|[a-z]{1,20})$/i;
+const richTextIndent = /^\d{1,3}(?:\.\d+)?(?:pt|px|em)$/i;
+
 export function sanitizeLetterTemplateBody(body: string, allowImages = false): string {
   return sanitizeHtml(body, {
     allowedTags: [...sanitizeHtml.defaults.allowedTags, "font", ...(allowImages ? ["img"] : [])],
+    nonTextTags: ["script", "style", "textarea", "option", "iframe", "object", "embed", "svg", "math", "template", "noscript"],
     allowedAttributes: {
       "*": ["style"],
       a: ["href"],
-      img: ["src", "alt", "width"],
+      img: ["src", "alt", "width", "height"],
       font: ["face", "size", "color", "style"],
       table: ["border", "cellpadding", "cellspacing"],
       td: ["align", "colspan", "rowspan"],
@@ -35,7 +39,7 @@ export function sanitizeLetterTemplateBody(body: string, allowImages = false): s
         tagName,
         attribs: Object.fromEntries(Object.entries(attribs).filter(([name, value]) =>
           !value.includes("{{") &&
-          (tagName !== "img" || name !== "width" || /^[1-9]\d{0,3}$/.test(value)) &&
+          (tagName !== "img" || (name !== "width" && name !== "height") || /^[1-9]\d{0,3}$/.test(value)) &&
           (tagName !== "img" || name !== "src" || /^https:\/\//i.test(value) ||
             (inlineImagePattern.test(value) && value.length <= 350000))
         ))
@@ -43,13 +47,20 @@ export function sanitizeLetterTemplateBody(body: string, allowImages = false): s
     },
     allowedStyles: {
       "*": {
-        color: [/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i, /^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/i],
+        color: [richTextColor],
+        "background-color": [richTextColor],
+        "margin-left": [richTextIndent],
+        "padding-left": [richTextIndent],
         "font-family": [/^[\w "'-]+(?:,\s*[\w "'-]+)*$/],
         "font-size": [/^\d+(?:\.\d+)?(?:pt|px|em|rem|%)$/i],
         "font-weight": [/^(?:normal|bold|[1-9]00)$/i],
         "font-style": [/^(?:normal|italic|oblique)$/i],
+        "text-decoration": [/^(?:underline|line-through)(?: (?:underline|line-through))?$/i],
         "text-align": [/^(?:left|center|right|justify)$/i]
-      }
+      },
+      table: { width: [/^\d{1,4}(?:px|%)$/], border: [/^1px solid #[a-f\d]{3,6}$/i], "border-collapse": [/^collapse$/] },
+      td: { width: [/^\d{1,4}(?:px|%)$/], border: [/^1px solid #[a-f\d]{3,6}$/i] },
+      th: { width: [/^\d{1,4}(?:px|%)$/], border: [/^1px solid #[a-f\d]{3,6}$/i] }
     }
   });
 }
@@ -77,10 +88,12 @@ export async function loadLetterTemplate(prisma: PrismaClient, key = letterTempl
   try {
     const setting = await prisma.appSetting.findUnique({ where: { key } });
     const value = setting?.value as Partial<LetterTemplate> | null;
+    const variables = fallback.variables ? actLetterVariablesSchema.safeParse(value?.variables) : undefined;
     return {
+      ...(fallback.variables && { variables: variables?.success ? variables.data : fallback.variables }),
       subject: typeof value?.subject === "string" && value.subject !== "{{subject}}" ? value.subject : fallback.subject,
       body: typeof value?.body === "string" && value.body !== "{{body}}"
-        ? sanitizeLetterTemplateBody(value.body) || fallback.body
+        ? sanitizeLetterTemplateBody(value.body, true) || fallback.body
         : fallback.body
     };
   } catch {
@@ -89,8 +102,8 @@ export async function loadLetterTemplate(prisma: PrismaClient, key = letterTempl
 }
 
 export async function saveLetterTemplate(prisma: PrismaClient, template: LetterTemplate, key = letterTemplateSettingKey): Promise<LetterTemplate | null> {
-  const body = sanitizeLetterTemplateBody(template.body).trim();
-  if (!body) return null;
+  const body = sanitizeLetterTemplateBody(template.body, true).trim();
+  if (!body && (template.subject || template.body || !template.variables)) return null;
   const sanitized = { ...template, body };
   await prisma.appSetting.upsert({
     where: { key },
@@ -270,7 +283,7 @@ export type SendResult = {
   recipientCount: number;
 };
 
-type MailAttachment = { filename: string; content: Buffer; contentType: string; cid?: string };
+export type MailAttachment = { filename: string; content: Buffer; contentType: string; cid?: string };
 
 export function embedMailImages(html: string) {
   const attachments: MailAttachment[] = [];

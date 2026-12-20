@@ -1215,6 +1215,8 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-scenario-grid .action-card { display: flex; flex-direction: column; }
 .coordination-scenario-grid .action-card-top { width: 100%; align-items: flex-start; }
 .coordination-acts-scenarios { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 360px)); justify-content: center; margin-top: 13px; }
+.coordination-acts-scenarios .action-card { align-items: center; justify-content: center; text-align: center; }
+.coordination-acts-scenarios .action-card-top { justify-content: center; }
 .coordination-landing-divider { height: 1px; margin: 28px 0 24px; background: #e8ebf1; }
 .coordination-settings-group-title { margin: 0 0 14px; font: 700 14px "Segoe UI", sans-serif; color: #263146; }
 .coordination-settings-page {
@@ -2713,3 +2715,55 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .production-calendar-status-picker [data-status="empty"] { background: #eef1f5; color: #53657c; }
 @media (hover: hover) and (pointer: fine) { .production-calendar-status-picker button:hover { background: #e7effb; } }
 @media (pointer: coarse) { .production-calendar-status-picker button { min-height: 44px; } }
+
+.act-mail-editor .coordination-editor-toolbar :is(button, select, input):focus-visible {
+  outline: 2px solid #5367bf;
+  outline-offset: 2px;
+}
+
+.act-mail-editor .coordination-template-editor {
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+}
+
+.act-mail-editor .coordination-template-editor table {
+  border-collapse: collapse;
+  min-width: 14rem;
+}
+
+.act-mail-editor .coordination-template-editor :is(th, td) {
+  border: 1px solid #bac4d3;
+  min-width: 4rem;
+  padding: 0.35rem 0.5rem;
+}
+
+.coordination-letter-variables {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--coordination-line);
+  border-radius: 8px;
+}
+
+.coordination-letter-variables h3 {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.coordination-letter-variables .coordination-settings-hint {
+  margin: 0;
+}
+
+.coordination-letter-variables input {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  margin: 3px 0 0;
+  padding: 5px 7px;
+  border: 1px solid var(--coordination-line);
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+}

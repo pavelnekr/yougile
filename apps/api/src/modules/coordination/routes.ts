@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { PortalRole, type PrismaClient } from "@prisma/client";
 import { config } from "../../config.js";
@@ -5,13 +6,13 @@ import { YougileTokenEncryptionKeyError } from "../../integrations/yougile/token
 import { operatorContactsViewRateLimit, previewRateLimit, rateLimitPerUser, sendLetterRateLimit } from "../auth/rate-limit.js";
 import { requireRole, requireWorkspaceAccess } from "../auth/service.js";
 import { annotateLog, recordLog } from "../logs/service.js";
-import { actDefaultsSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
+import { actDefaultsSchema, actLetterVariablesSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
 import { loadActDefaults, loadActRecipient, saveActDefaults } from "./act-defaults.js";
 import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggestedCc, loadCcDirectory, mergeCcRecipients, saveCcDirectory } from "./cc-recipients.js";
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
 import { buildLetter } from "./letter.js";
-import { actSummaryColumns, parseActWorkbook } from "./letter-xlsx.js";
-import { buildEquipmentReturnAct, equipmentReturnActToHtml, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, saveEquipmentReturnSettings } from "./equipment-return.js";
+import { actSummaryColumns, parseActWorkbook, readActLetterRows } from "./letter-xlsx.js";
+import { buildEquipmentReturnAct, previewEquipmentReturnEntry, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, saveEquipmentReturnSettings } from "./equipment-return.js";
 import {
   buildLetterFromDocx,
   coordinationCcRecipientsSettingKey,
@@ -26,7 +27,9 @@ import {
   saveCoordinationCcRecipients,
   saveLetterTemplate,
   saveSmtpSettings,
+  sanitizeLetterTemplateBody,
   sendLetter,
+  type MailAttachment,
   type SmtpSettings
 } from "./service.js";
 
@@ -125,7 +128,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
     const ccRecipientsKey = coordinationCcRecipientsSettingKey + suffix;
     const ccDirectoryKey = ccDirectorySettingKey + suffix;
     const contactsKey = operatorContactsSettingKey + suffix;
-    const templateFallback = scenario === "acts" ? { subject: "", body: "" } : undefined;
+    const templateFallback = isActs ? { subject: "", body: "", variables: { warranty: "", pgso: "" } } : undefined;
 
     app.get(`${prefix}/config`, { preHandler: readAccess }, async (_request, reply) => {
       try {
@@ -155,8 +158,16 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       }
     });
 
-    app.put(`${prefix}/template`, { preHandler: readAccess }, async (request, reply) => {
-      const parsed = letterTemplateSchema.safeParse(request.body);
+    app.put(`${prefix}/template`, { preHandler: readAccess, bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
+      const schema = isActs
+        ? letterTemplateSchema.extend({
+          subject: z.string().trim().max(500),
+          body: z.string().trim().max(500_000),
+          variables: actLetterVariablesSchema.optional()
+        }).refine(({ subject, body, variables }) => Boolean(subject && body || !subject && !body && variables),
+          "Укажите тему и текст письма.")
+        : letterTemplateSchema;
+      const parsed = schema.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Проверьте шаблон письма." });
       try {
         const template = await saveLetterTemplate(prisma, parsed.data, templateKey);
@@ -376,15 +387,15 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           let document: Buffer;
           try {
             const settings = await loadEquipmentReturnSettings(prisma);
+            if (path === equipmentReturnPreviewPath) return { html: await previewEquipmentReturnEntry(entry, settings) };
             document = await buildEquipmentReturnAct(entry, settings);
-            if (path === equipmentReturnPreviewPath) return { html: await equipmentReturnActToHtml(document) };
           } catch (error) {
             app.log.error({ err: error }, "Could not build equipment return act");
             return reply.code(500).send({ error: "Не удалось сформировать акт возврата оборудования." });
           }
           if (!mail) return reply.type(docxType).send(document);
 
-          const subject = `Акт возврата оборудования — АВР №${entry.avrNumber}, УС ID ${entry.siteNumber}`;
+          const subject = `Актирование АВР ${entry.avrNumber}, УС ${entry.siteNumber} возврат`;
           const details = { siteNumber: entry.siteNumber, avrNumber: entry.avrNumber, recipientCount: 1 };
           try {
             const smtp = await loadSmtpSettings(prisma, (message) => app.log.warn({ module: "coordination" }, message));
@@ -422,13 +433,27 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         }
         const letterFields = entry ?? approvalFields.data;
         if (!letterFields) return reply.code(400).send({ error: "Проверьте данные формы." });
+        const actRows = entry && readActLetterRows(entry);
+        if (actRows && !actRows.rowCount) {
+          return reply.code(422).send({ error: "В выбранной сводке нет строк, требующих замены оборудования." });
+        }
+        if (actRows && [template.subject, template.body].some((value) => value.includes("{{coverage}}"))) {
+          if (!actRows.coverage) {
+            return reply.code(422).send({ error: "Проверьте значения «Гарантия» и «ПГСО» в строках с заменой оборудования." });
+          }
+          const variables = template.variables;
+          if ((actRows.coverage !== "warranty" && (!variables?.pgsoContractNumber || !variables.pgsoDate)) ||
+              (actRows.coverage !== "pgso" && !variables?.warrantyDate)) {
+            return reply.code(409).send({ error: "Заполните номер договора и нужную дату в переменных шаблона письма актирования." });
+          }
+        }
         const letter = entry
           ? buildLetter({
               site: entry.siteNumber,
               avrNumber: entry.avrNumber,
-              equipment: [...entry.equipment].map((name, index) => ({ number: String(index + 1), name })),
+              equipment: (actRows?.equipment ?? []).map((name, index) => ({ number: String(index + 1), name })),
               steps: []
-            }, entry, template, templateFallback)
+            }, entry, template, templateFallback, actRows?.coverage ? { coverage: actRows.coverage, requests: actRows.requests } : undefined)
           : await buildLetterFromDocx(buffer, approvalFields.data!, template, templateFallback);
         const siteNumber = extractSiteNumber(letter.extracted.site);
         if (!siteNumber) {
@@ -477,12 +502,12 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       app.post(equipmentReturnPreviewPath, previewAccess, preview);
       app.post(equipmentReturnSendPath, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, preview);
       app.get(`${prefix}/equipment-return-template`, { preHandler: readAccess }, async () => loadEquipmentReturnSettings(prisma));
-      app.post(`${prefix}/equipment-return-template/preview`, previewAccess, async (request, reply) => {
+      app.post(`${prefix}/equipment-return-template/preview`, { ...previewAccess, bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
         const parsed = equipmentReturnSettingsSchema.safeParse(request.body);
         if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message });
         return { html: await previewEquipmentReturnAct(parsed.data) };
       });
-      app.put(`${prefix}/equipment-return-template`, { preHandler: writeAccess }, async (request, reply) => {
+      app.put(`${prefix}/equipment-return-template`, { preHandler: writeAccess, bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
         const parsed = equipmentReturnSettingsSchema.safeParse(request.body);
         if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message });
         return saveEquipmentReturnSettings(prisma, parsed.data);
@@ -492,11 +517,43 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           .send(await readEquipmentReturnTemplate()));
     }
 
-    app.post(`${prefix}/send`, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, async (request, reply) => {
-      const parsed = sendLetterSchema.safeParse(request.body);
+    app.post(`${prefix}/send`, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)], bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
+      let payload: unknown = request.body;
+      const attachments: MailAttachment[] = [];
+      if (isActs && request.isMultipart()) {
+        payload = undefined;
+        let totalBytes = 0;
+        try {
+          for await (const part of request.parts({ limits: { files: 20, fields: 1, parts: 21, fileSize: config.UPLOAD_MAX_BYTES, fieldSize: 3 * 1024 * 1024 } })) {
+            if (part.type === "field") {
+              if (part.fieldname !== "letter" || part.valueTruncated) return reply.code(400).send({ error: "Проверьте данные письма." });
+              payload = JSON.parse(String(part.value));
+              continue;
+            }
+            const content = await part.toBuffer();
+            totalBytes += content.length;
+            if (part.file.truncated || totalBytes > config.UPLOAD_MAX_BYTES) {
+              return reply.code(413).send({ error: "Превышен допустимый размер вложений." });
+            }
+            const filename = part.filename.split(/[\\/]/).pop()?.replace(/[\x00-\x1F\x7F]/g, "").trim();
+            if (part.fieldname !== "attachments" || !filename) return reply.code(400).send({ error: "Не удалось определить имя вложения." });
+            attachments.push({ filename, content, contentType: "application/octet-stream" });
+          }
+        } catch (error) {
+          if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 413) {
+            return reply.code(413).send({ error: "Превышен допустимый размер или количество вложений. Можно прикрепить до 20 файлов." });
+          }
+          return reply.code(400).send({ error: "Не удалось прочитать письмо и вложения." });
+        }
+      }
+      const parsed = sendLetterSchema.safeParse(payload);
       if (!parsed.success) {
         return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Проверьте тему и текст письма." });
       }
+
+      const safeBody = sanitizeLetterTemplateBody(parsed.data.body, true).trim();
+      if (!safeBody) return reply.code(400).send({ error: "Текст письма пуст." });
+      const inline = embedMailImages(safeBody);
 
       let directory: Awaited<ReturnType<typeof resolveOperatorRecipients>>;
       try {
@@ -527,7 +584,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       };
 
       try {
-        const result = await sendLetter(parsed.data, recipients, cc, smtpSettings);
+        const result = await sendLetter({ subject: parsed.data.subject, body: inline.body }, recipients, cc, smtpSettings, [...attachments, ...inline.attachments]);
         void recordLog(prisma, {
           ...logBase,
           action: `POST ${prefix}/send`,

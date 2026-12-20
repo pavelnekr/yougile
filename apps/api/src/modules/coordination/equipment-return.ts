@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import type { PrismaClient } from "@prisma/client";
@@ -5,6 +6,7 @@ import JSZip from "jszip";
 import mammoth from "mammoth";
 import sanitizeHtml from "sanitize-html";
 import { z } from "zod";
+import { sanitizeLetterTemplateBody } from "./service.js";
 import type { ActWorkbookEntry } from "./letter-xlsx.js";
 
 const templateFile = new URL("../../../assets/equipment-return.docx", import.meta.url);
@@ -46,7 +48,8 @@ export const equipmentReturnSettingsSchema = z.object({
     (value) => numberFields.every((field) => value.includes(field)) && !/[{}]/.test(value.replace(/\{\{(?:region|site|avrNumber)\}\}/g, "")),
     "Формат должен содержать переменные {{region}}, {{site}} и {{avrNumber}}."
   ),
-  paragraphs: z.array(z.string().trim().min(1).max(4000)).length(5).optional(),
+  paragraphs: z.array(z.string().trim().max(4000)).length(5).optional(),
+  formattedParagraphs: z.array(z.string().max(500000)).length(5).optional(),
   customerSignatureName: z.string().trim().max(120).default(""),
   montageEntries: z.array(z.object({
     montage: z.string().trim().min(1).max(120),
@@ -65,11 +68,14 @@ export async function loadEquipmentReturnSettings(prisma: PrismaClient) {
   const parsed = equipmentReturnSettingsSchema.safeParse(stored?.value);
   const settings = parsed.success ? parsed.data : { numberFormat: defaultNumberFormat, montageEntries: [], customerSignatureName: "" };
   const paragraphs = settings.paragraphs ?? editableParagraphs((await openTemplate()).document).map(wordText);
-  return { ...settings, paragraphs: paragraphs.map(addMontagePlaceholders) };
+  const formattedParagraphs = "formattedParagraphs" in settings ? settings.formattedParagraphs?.map((html) => sanitizeLetterTemplateBody(html, true)) : undefined;
+  return { ...settings, formattedParagraphs, paragraphs: paragraphs.map(addMontagePlaceholders) };
 }
 
 export async function saveEquipmentReturnSettings(prisma: PrismaClient, settings: EquipmentReturnSettings) {
-  const value = settings.paragraphs ? { ...settings, paragraphs: settings.paragraphs.map(addMontagePlaceholders) } : settings;
+  const value = { ...settings };
+  if (value.paragraphs) value.paragraphs = value.paragraphs.map(addMontagePlaceholders);
+  if (value.formattedParagraphs) value.formattedParagraphs = value.formattedParagraphs.map((html) => sanitizeLetterTemplateBody(html, true));
   await prisma.appSetting.upsert({
     where: { key: settingKey },
     create: { key: settingKey, value },
@@ -209,9 +215,273 @@ function updateEditableParagraph(paragraph: Element, draft: string | undefined, 
   }
 }
 
+const relationshipNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const packageRelationshipNs = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+async function richDocumentAssets(zip: JSZip) {
+  const parse = async (path: string) => new DOMParser().parseFromString(await zip.file(path)!.async("string"), "application/xml");
+  const path = "word/_rels/document.xml.rels";
+  const relationships = await parse(path);
+  const contentTypes = await parse("[Content_Types].xml");
+  const numberingPath = "word/numbering.xml";
+  const numbering = await parse(numberingPath);
+  const lastId = (element: string, attribute: string) => Math.max(0,
+    ...wordElements(numbering, element).map((item) => Number(item.getAttributeNS(wordNamespace, attribute))));
+  let abstractId = lastId("abstractNum", "abstractNumId");
+  let numberId = lastId("num", "numId");
+  let numberingDirty = false;
+  let count = 0;
+  let dirty = false;
+
+  return {
+    add(type: "image" | "hyperlink", target: string) {
+      const id = ++count;
+      const relationship = relationships.createElementNS(packageRelationshipNs, "Relationship");
+      const key = "rIdActRich" + id;
+      relationship.setAttribute("Id", key);
+      relationship.setAttribute("Type", relationshipNs + "/" + type);
+      const data = type === "image" && /^data:image\/(png|jpeg|gif);base64,(.+)$/.exec(target);
+      if (data) {
+        const extension = data[1];
+        const media = "media/act-rich-" + id + "." + extension;
+        zip.file("word/" + media, Buffer.from(data[2], "base64"));
+        relationship.setAttribute("Target", media);
+        const override = contentTypes.createElementNS(contentTypes.documentElement.namespaceURI, "Override");
+        override.setAttribute("PartName", "/word/" + media);
+        override.setAttribute("ContentType", "image/" + extension);
+        contentTypes.documentElement.appendChild(override);
+      } else {
+        relationship.setAttribute("Target", target);
+        relationship.setAttribute("TargetMode", "External");
+      }
+      relationships.documentElement.appendChild(relationship);
+      dirty = true;
+      return { id, key, embedded: Boolean(data) };
+    },
+    list(ordered: boolean, depth: number) {
+      numberingDirty = true;
+      const make = (name: string) => numbering.createElementNS(wordNamespace, "w:" + name);
+      const set = (element: Element, name: string, value: string | number) =>
+        element.setAttributeNS(wordNamespace, "w:" + name, String(value));
+      const abstract = make("abstractNum");
+      set(abstract, "abstractNumId", ++abstractId);
+      numbering.documentElement.insertBefore(abstract, wordElements(numbering, "num")[0] ?? null);
+      const level = abstract.appendChild(make("lvl"));
+      set(level, "ilvl", 0);
+      for (const [name, value] of [["start", "1"], ["numFmt", ordered ? "decimal" : "bullet"], ["lvlText", ordered ? "%1." : "•"], ["lvlJc", "left"]]) {
+        set(level.appendChild(make(name)), "val", value);
+      }
+      const indent = level.appendChild(make("pPr")).appendChild(make("ind"));
+      set(indent, "left", 360 * (Math.min(depth, 8) + 1));
+      set(indent, "hanging", 240);
+      const num = numbering.documentElement.appendChild(make("num"));
+      set(num, "numId", ++numberId);
+      set(num.appendChild(make("abstractNumId")), "val", abstractId);
+      return String(numberId);
+    },
+    save() {
+      const serializer = new XMLSerializer();
+      if (numberingDirty) zip.file(numberingPath, serializer.serializeToString(numbering));
+      if (!dirty) return;
+      zip.file(path, serializer.serializeToString(relationships));
+      zip.file("[Content_Types].xml", serializer.serializeToString(contentTypes));
+    }
+  };
+}
+
+function escapeXml(value: string) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function renderFormattedParagraph(original: Element, html: string, values: Record<string, string>, assets: Awaited<ReturnType<typeof richDocumentAssets>>) {
+  const safe = sanitizeLetterTemplateBody(html, true);
+  const source = new DOMParser().parseFromString(
+    '<body>' + safe.replace(montagePlaceholders, (_, name: string) => escapeXml(values[name])).replace(/&nbsp;/g, "&#160;") + '</body>',
+    "application/xml"
+  );
+  const document = original.ownerDocument;
+  const make = (name: string) => document.createElementNS(wordNamespace, "w:" + name);
+  const set = (element: Element, name: string, value: string) => element.setAttributeNS(wordNamespace, "w:" + name, value);
+  const children = (element: Node) => Array.from(element.childNodes);
+  const colorHex = (value = "") => {
+    if (/^#[\da-f]{6}$/i.test(value)) return value.slice(1);
+    if (/^#[\da-f]{3}$/i.test(value)) return value.slice(1).replace(/./g, "$&$&");
+    const rgb = /^rgb\(\s*(\d+),\s*(\d+),\s*(\d+)\s*\)$/i.exec(value);
+    return rgb?.slice(1).map((part) => Math.min(255, Number(part)).toString(16).padStart(2, "0")).join("");
+  };
+  const css = (element: Element) => new Map((element.getAttribute("style") ?? "").split(";").map((item) => {
+    const [property, value] = item.split(":");
+    return [property.trim(), value?.trim()] as const;
+  }));
+  const createParagraph = (parent: Element, sourceElement?: Element) => {
+    const paragraph = original.cloneNode(false) as Element;
+    const originalProperties = wordElements(original, "pPr")[0];
+    if (originalProperties) paragraph.appendChild(originalProperties.cloneNode(true));
+    if (parent === original.parentNode) parent.insertBefore(paragraph, original);
+    else parent.appendChild(paragraph);
+    if (sourceElement) {
+      const styles = css(sourceElement);
+      const align = styles.get("text-align");
+      const indent = styles.get("margin-left") || styles.get("padding-left");
+      if (align) set(wordProperty(wordProperty(paragraph, "pPr", paragraph.firstChild), "jc"), "val", align === "justify" ? "both" : align);
+      if (indent || sourceElement.tagName === "blockquote") {
+        const value = parseFloat(indent ?? "24") * (indent?.endsWith("px") ? 15 : indent?.endsWith("em") ? 220 : 20);
+        set(wordProperty(wordProperty(paragraph, "pPr", paragraph.firstChild), "ind"), "left", String(Math.round(value)));
+      }
+    }
+    return paragraph;
+  };
+  const addText = (parent: Element, text: string, style: Record<string, string>) => {
+    if (!text) return;
+    const run = make("r");
+    parent.appendChild(run);
+    if (Object.keys(style).length) {
+      const properties = wordProperty(run, "rPr");
+      for (const [name, value] of Object.entries(style)) {
+        const item = wordProperty(properties, name);
+        if (name === "rFonts") {
+          set(item, "ascii", value);
+          set(item, "hAnsi", value);
+        } else if (name === "shd") {
+          set(item, "val", "clear");
+          set(item, "fill", value);
+        } else set(item, "val", value);
+      }
+    }
+    const element = make("t");
+    run.appendChild(element);
+    writeWordRun(element, text);
+  };
+  const inline = (node: Node, parent: Element, inherited: Record<string, string>) => {
+    if (node.nodeType === 3) return addText(parent, node.textContent ?? "", inherited);
+    if (node.nodeType !== 1) return;
+    const element = node as Element;
+    const tag = element.tagName;
+    if (tag === "br") return addText(parent, "\n", inherited);
+    const style = { ...inherited };
+    const styles = css(element);
+    const weight = styles.get("font-weight");
+    if (/^h[1-6]$/.test(tag)) {
+      style.b = "1";
+      style.sz = String([36, 30, 26, 24, 22, 22][Number(tag[1]) - 1]);
+    }
+    if (tag === "b" || tag === "strong" || weight === "bold" || Number(weight) >= 600) style.b = "1";
+    if (tag === "i" || tag === "em" || /^(italic|oblique)$/.test(styles.get("font-style") ?? "")) style.i = "1";
+    const decoration = styles.get("text-decoration") ?? "";
+    if (tag === "u" || decoration.includes("underline")) style.u = "single";
+    if (["s", "strike", "del"].includes(tag) || decoration.includes("line-through")) style.strike = "1";
+    if (tag === "sub" || tag === "sup") style.vertAlign = tag === "sub" ? "subscript" : "superscript";
+    const family = styles.get("font-family") || element.getAttribute("face");
+    if (family) style.rFonts = family.split(",")[0].replace(/["']/g, "");
+    const size = /^(\d+(?:\.\d+)?)(pt|px|em|rem|%)$/.exec(styles.get("font-size") ?? "");
+    if (size) {
+      const unit = { pt: 2, px: 1.5, em: 22, rem: 22, "%": 0.22 }[size[2]] ?? 2;
+      style.sz = String(Math.min(3276, Math.max(1, Math.round(Number(size[1]) * unit))));
+    }
+    const ink = colorHex(styles.get("color") || element.getAttribute("color") || "");
+    const highlight = colorHex(styles.get("background-color"));
+    if (ink) style.color = ink;
+    if (highlight) style.shd = highlight;
+    let container = parent;
+    const href = element.getAttribute("href") ?? "";
+    if (tag === "a" && /^(https?:\/\/|mailto:)/i.test(href)) {
+      container = make("hyperlink");
+      container.setAttributeNS(relationshipNs, "r:id", assets.add("hyperlink", href).key);
+      parent.appendChild(container);
+      style.u = "single";
+      style.color ??= "0563C1";
+    }
+    const image = element.getAttribute("src") ?? "";
+    if (tag === "img" && image) {
+      const { id, key, embedded } = assets.add("image", image);
+      const width = Math.min(600, Number(element.getAttribute("width")) || 320) * 9525;
+      const requestedWidth = Number(element.getAttribute("width")) || 320;
+      const requestedHeight = Number(element.getAttribute("height")) || requestedWidth * 0.75;
+      const height = Math.min(850 * 9525, Math.round(width * requestedHeight / requestedWidth));
+      const alt = escapeXml(element.getAttribute("alt") || "Изображение");
+      const drawing = new DOMParser().parseFromString(
+        '<w:r xmlns:w="' + wordNamespace + '" xmlns:r="' + relationshipNs +
+        '" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"' +
+        ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+        '<w:drawing><wp:inline><wp:extent cx="' + width + '" cy="' + height + '"/>' +
+        '<wp:docPr id="' + (1000 + id) + '" name="' + alt + '" descr="' + alt + '"/>' +
+        '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>' +
+        '<pic:nvPicPr><pic:cNvPr id="' + id + '" name="' + alt + '"/><pic:cNvPicPr/></pic:nvPicPr>' +
+        '<pic:blipFill><a:blip r:' + (embedded ? "embed" : "link") + '="' + key + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+        '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + width + '" cy="' + height + '"/></a:xfrm>' +
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>',
+        "application/xml"
+      );
+      parent.appendChild(document.importNode(drawing.documentElement, true));
+    }
+    for (const child of children(node)) inline(child, container, style);
+  };
+
+  const blockTags = /^(p|div|h[1-6]|blockquote|ul|ol|table|hr)$/;
+  const blocks = (nodes: Node[], parent: Element, listDepth = 0) => {
+    let paragraph: Element | undefined;
+    for (const node of nodes) {
+      const element = node.nodeType === 1 ? node as Element : undefined;
+      const tag = element?.tagName ?? "";
+      if (!element || !blockTags.test(tag)) {
+        if (node.nodeType === 3 && !node.textContent?.trim() && !paragraph) continue;
+        paragraph ??= createParagraph(parent);
+        inline(node, paragraph, {});
+        continue;
+      }
+      paragraph = undefined;
+      if ((tag === "div" || tag === "blockquote") && children(element).some((child) => child.nodeType === 1 && blockTags.test((child as Element).tagName))) {
+        blocks(children(element), parent);
+      } else if (tag === "table") {
+        const table = make("tbl");
+        if (parent === original.parentNode) parent.insertBefore(table, original);
+        else parent.appendChild(table);
+        const borders = wordProperty(wordProperty(table, "tblPr"), "tblBorders");
+        for (const side of ["top", "left", "bottom", "right", "insideH", "insideV"]) {
+          set(wordProperty(borders, side), "val", "single");
+        }
+        for (const htmlRow of Array.from(element.getElementsByTagName("tr"))) {
+          const row = table.appendChild(make("tr"));
+          for (const htmlCell of children(htmlRow).filter((cell) => /^(td|th)$/.test(cell.nodeName))) {
+            const cell = row.appendChild(make("tc"));
+            const span = Number((htmlCell as Element).getAttribute("colspan"));
+            if (span > 1 && span <= 99) set(wordProperty(wordProperty(cell, "tcPr"), "gridSpan"), "val", String(span));
+            blocks(children(htmlCell), cell);
+            if (cell.lastChild?.nodeName !== "w:p") createParagraph(cell);
+          }
+        }
+      } else if (tag === "ul" || tag === "ol") {
+        const numberId = assets.list(tag === "ol", listDepth);
+        for (const item of children(element).filter((child) => child.nodeName === "li")) {
+          const listParagraph = createParagraph(parent);
+          const numbering = wordProperty(wordProperty(listParagraph, "pPr", listParagraph.firstChild), "numPr");
+          set(wordProperty(numbering, "ilvl"), "val", "0");
+          set(wordProperty(numbering, "numId"), "val", numberId);
+          const contents = children(item);
+          for (const child of contents.filter((part) => !/^(ul|ol)$/.test(part.nodeName))) inline(child, listParagraph, {});
+          blocks(contents.filter((part) => /^(ul|ol)$/.test(part.nodeName)), parent, listDepth + 1);
+        }
+      } else {
+        const next = createParagraph(parent, element);
+        if (tag === "hr") {
+          const border = wordProperty(wordProperty(wordProperty(next, "pPr", next.firstChild), "pBdr"), "bottom");
+          set(border, "val", "single");
+        } else inline(element, next, {});
+      }
+    }
+  };
+  const parent = original.parentNode as Element;
+  blocks(children(source.documentElement), parent);
+  parent.removeChild(original);
+}
+
+type EquipmentReturnEntry = Pick<ActWorkbookEntry, "region" | "siteNumber" | "avrNumber" | "returnEquipment">;
+type EquipmentReturnBody = Pick<EquipmentReturnSettings, "numberFormat" | "paragraphs" | "formattedParagraphs"> & Partial<Pick<EquipmentReturnSettings, "montageEntries" | "customerSignatureName">>;
+
 export async function buildEquipmentReturnAct(
-  entry: Pick<ActWorkbookEntry, "region" | "siteNumber" | "avrNumber" | "returnEquipment">,
-  { numberFormat, paragraphs, montageEntries = [], customerSignatureName = "" }: Pick<EquipmentReturnSettings, "numberFormat" | "paragraphs"> & Partial<Pick<EquipmentReturnSettings, "montageEntries" | "customerSignatureName">>
+  entry: EquipmentReturnEntry,
+  { numberFormat, paragraphs, formattedParagraphs, montageEntries = [], customerSignatureName = "" }: EquipmentReturnBody,
+  previewSections?: Map<string, string>
 ) {
   const values: Record<string, string> = { region: entry.region, site: entry.siteNumber, avrNumber: entry.avrNumber };
   const number = numberFormat.replace(/\{\{(region|site|avrNumber)\}\}/g, (_, name: string) => values[name]);
@@ -235,7 +505,17 @@ export async function buildEquipmentReturnAct(
       ? authorization.powerDate.split("-").reverse().join(".")
       : "_______________"
   };
-  editableParagraphs(document).forEach((paragraph, index) => updateEditableParagraph(paragraph, paragraphs?.[index], representativeValues));
+  const assets = await richDocumentAssets(zip);
+  editableParagraphs(document).forEach((paragraph, index) => {
+    const formatted = formattedParagraphs?.[index];
+    if (formatted && previewSections) {
+      const marker = "ActSection" + randomUUID();
+      previewSections.set(marker, sanitizeLetterTemplateBody(formatted, true)
+        .replace(montagePlaceholders, (_, name: string) => escapeXml(representativeValues[name])));
+      setWordText(paragraph, marker);
+    } else if (formatted) renderFormattedParagraph(paragraph, formatted, representativeValues, assets);
+    else updateEditableParagraph(paragraph, paragraphs?.[index], representativeValues);
+  });
   if (authorization?.signatureName || customerSignatureName) {
     const signatureTable = wordElements(document, "tbl").find((item) => item.textContent?.includes("Оборудование передал:"));
     const signatureRow = signatureTable && wordElements(signatureTable, "tr")[1];
@@ -269,18 +549,62 @@ export async function buildEquipmentReturnAct(
   }
   sampleRow.parentNode?.removeChild(sampleRow);
   formatEquipmentTable(table);
+  assets.save();
   zip.file("word/document.xml", new XMLSerializer().serializeToString(document));
   return zip.generateAsync({ type: "nodebuffer" });
 }
 
 export async function equipmentReturnActToHtml(buffer: Buffer) {
   const { value } = await mammoth.convertToHtml({ buffer });
-  return sanitizeHtml(value);
+  const zip = await JSZip.loadAsync(buffer);
+  const xml = await zip.file("word/document.xml")?.async("string");
+  if (!xml) return sanitizeHtml(value);
+  const document = new DOMParser().parseFromString(xml, "application/xml");
+  const styled = new Map<string, string>();
+  const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  for (const paragraph of wordElements(document, "p")) {
+    const runs = wordElements(paragraph, "r");
+    if (!runs.some((run) => wordElements(run, "rFonts").length || wordElements(run, "u").length ||
+      wordElements(run, "color").some((color) => color.getAttributeNS(wordNamespace, "val") !== "000000") ||
+      wordElements(run, "sz").length)) continue;
+    styled.set(wordText(paragraph), runs.map((run) => {
+      const property = (name: string, attribute = "val") => wordElements(run, name)[0]?.getAttributeNS(wordNamespace, attribute);
+      const size = Number(property("sz"));
+      const family = property("rFonts", "ascii");
+      const color = property("color");
+      const style = [size > 0 && `font-size:${size / 2}pt`, family && `font-family:${family}`,
+        color && `color:#${color}`, wordElements(run, "b").length && "font-weight:bold",
+        wordElements(run, "i").length && "font-style:italic", property("u") && "text-decoration:underline"].filter(Boolean).join(";");
+      const text = Array.from(run.childNodes).map((node) => node.nodeName === "w:br" ? "<br>" :
+        node.nodeName === "w:t" ? escape(node.textContent ?? "") : "").join("");
+      return style ? `<span style="${escape(style)}">${text}</span>` : text;
+    }).join(""));
+  }
+  const preview = value.replace(/<(p|li)>([^]*?)<\/\1>/g, (whole, tag: string, html: string) => {
+    const parsed = new DOMParser().parseFromString(`<body>${sanitizeHtml(html, { allowedTags: [] }).replace(/&nbsp;/g, "&#160;")}</body>`, "application/xml");
+    const replacement = styled.get(parsed.documentElement.textContent?.trim() ?? "");
+    return replacement === undefined ? whole : `<${tag}>${replacement}</${tag}>`;
+  });
+  return sanitizeLetterTemplateBody(preview, true);
+}
+
+export async function previewEquipmentReturnEntry(entry: EquipmentReturnEntry, settings: EquipmentReturnBody) {
+  const sections = new Map<string, string>();
+  const document = await buildEquipmentReturnAct(entry, settings, sections);
+  let html = await equipmentReturnActToHtml(document);
+  for (const [marker, formatted] of sections) {
+    html = html.replace(/<(p|li|h[1-6])\b[^>]*>((?:(?!<\/?(?:p|li|h[1-6])\b)[\s\S])*)<\/\1>/g,
+      (whole, tag: string, content: string) => {
+        if (!content.includes(marker)) return whole;
+        return tag === "li" ? "<li>" + formatted + "</li>" : formatted;
+      });
+  }
+  return sanitizeLetterTemplateBody(html, true);
 }
 
 export async function previewEquipmentReturnAct(settings: EquipmentReturnSettings) {
   const montage = settings.montageEntries[0]?.montage;
-  const buffer = await buildEquipmentReturnAct({
+  return previewEquipmentReturnEntry({
     region: "УФО",
     siteNumber: "4034",
     avrNumber: "856",
@@ -289,5 +613,4 @@ export async function previewEquipmentReturnAct(settings: EquipmentReturnSetting
       { name: "Модуль питания", serial: "TEST-002", receivedDate: "2026-12-01", transferActNumber: "4034-856-2", montage }
     ]
   }, settings);
-  return equipmentReturnActToHtml(buffer);
 }

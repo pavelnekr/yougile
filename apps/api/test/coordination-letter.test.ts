@@ -30,3 +30,56 @@ test("собирает тему и безопасно экранирует да�
   assert.match(result.body, /Проверка &amp; запуск/);
   assert.deepEqual(result.warnings, []);
 });
+
+test("uses editable act variables in the subject and safely escapes them in the body", () => {
+  const result = buildLetter({
+    avrNumber: "856", site: "4034", equipment: [], steps: []
+  }, { region: "", contractor: "", workDate: "" }, {
+    subject: "{{warranty}} / {{pgso}}",
+    body: "<p>{{warranty}}</p><p>{{pgso}}</p>",
+    variables: { warranty: "Гарантия & сервис", pgso: "<ПГСО>\nДоговор" }
+  });
+
+  assert.equal(result.subject, "Гарантия & сервис / <ПГСО> Договор");
+  assert.equal(result.body, "<p>Гарантия &amp; сервис</p><p>&lt;ПГСО&gt;<br>Договор</p>");
+});
+
+test("builds all three act letter variants from workbook rows requiring replacement", async () => {
+  const { default: ExcelJS } = await import("exceljs");
+  const { parseActWorkbook, readActLetterRows } = await import("../src/modules/coordination/letter-xlsx.js");
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("АВР");
+  sheet.addRows([
+    ["№", "№ запроса", "ID УС", "Гарантия / ПГСО", "Наименование оборудования", "Замена не потребовалась"],
+    ["1", "11", "101", "Гарантия", "Первое"],
+    ["1", "11", "101", "ПГСО", "Исключить", "Замена не потребовалась"],
+    ["2", "22", "102", "пгсо", "Второе"],
+    ["3", "33", "103", "Гарантия", "Третье"],
+    ["3", "33", "103", "ПГСО", "Четвёртое"],
+    ["4", "44", "104", "ПГСО", "Без замены", "Замена не потребовалась"],
+    ["5", "55", "105", "", "Пятое"]
+  ]);
+  const entries = await parseActWorkbook(Buffer.from(await workbook.xlsx.writeBuffer()));
+  const template = {
+    subject: "{{avrNumber}}",
+    body: "<p>{{coverage}}</p>",
+    variables: {
+      warranty: "", pgso: "", pgsoContractNumber: "№ TEST / № 59",
+      pgsoDate: "2026-12-08", warrantyDate: "2026-12-03"
+    }
+  };
+  const render = (entry: typeof entries[number]) => {
+    const { coverage, requests } = readActLetterRows(entry);
+    assert.ok(coverage);
+    return buildLetter({
+      avrNumber: entry.avrNumber, site: entry.siteNumber, equipment: [], steps: []
+    }, entry, template, undefined, { coverage, requests }).body;
+  };
+
+  assert.equal(render(entries[0]), "<p>В рамках договора <strong>ГАРАНТИИ</strong> <strong>03.12.2026г.</strong> проведены АВР по запросу № <strong>11</strong> на УС <strong>101</strong>.</p>");
+  assert.equal(render(entries[1]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>08.12.2026г.</strong> проведены АВР по запросу № <strong>22</strong> на УС <strong>102</strong>.</p>");
+  assert.equal(render(entries[2]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>08.12.2026г.</strong> и договора <strong>ГАРАНТИИ</strong> <strong>03.12.2026г.</strong> проведены АВР по запросу № <strong>33</strong> на УС <strong>103</strong>.</p>");
+  assert.deepEqual(readActLetterRows(entries[0]).equipment, ["Первое"]);
+  assert.equal(readActLetterRows(entries[3]).rowCount, 0);
+  assert.equal(readActLetterRows(entries[4]).coverage, undefined);
+});

@@ -1,19 +1,25 @@
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
-import { ArrowLeft, Bold, CheckCircle2, ChevronRight, ContactRound, Eye, FileText, Italic, List, LoaderCircle, Mail, Save, SlidersHorizontal, X } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ChevronRight, ContactRound, Eye, FileText, LoaderCircle, Mail, Save, SlidersHorizontal, X } from "lucide-react";
 import { apiFetch } from "./apiClient";
-import { insertLetterLineBreak } from "./coordinationEditor";
 import OperatorContactsSettings from "./OperatorContactsSettings.js";
 import CoordinationCcDirectory from "./CoordinationCcDirectory.js";
 import CoordinationActDefaults from "./CoordinationActDefaults";
 import EquipmentReturnPreview from "./EquipmentReturnPreview";
+import ActMailTemplateEditor, { actMailTemplateHtml } from "./ActMailTemplateEditor";
+import { sanitizeEditorHtml } from "./sanitizeEditorHtml";
 import { PORTAL_VERSION } from "./version";
 
-const emptyTemplate = { subject: "", body: "" };
+type ActVariables = { warranty: string; pgso: string; pgsoContractNumber?: string; pgsoDate?: string; warrantyDate?: string };
+type Coverage = "warranty" | "pgso" | "mixed";
+const contractFields = [
+  ["pgsoContractNumber", "Номер договора ПГСО", "text"],
+  ["pgsoDate", "Дата договора ПГСО", "date"],
+  ["warrantyDate", "Дата гарантии", "date"]
+] as const;
+const emptyVariables: ActVariables = { warranty: "", pgso: "" };
+const variableFields = [["warranty", "Гарантия"], ["pgso", "ПГСО"]] as const;
+const emptyTemplate: { subject: string; body: string; variables?: ActVariables } = { subject: "", body: "" };
 const maxCcRecipients = 20;
-const fontSizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
-const nativeFontSize = "7";
-const fontFamilies = ["Arial", "Segoe UI", "Verdana", "Georgia", "Times New Roman", "Courier New"];
-const emptyFormatting = { size: "", family: "" };
 const settingsGroups = [{ id: "approval", title: "Согласование АВР" }, { id: "acts", title: "Актирование АВР" }] as const;
 const settingsItems = [
   { id: "template", title: "Шаблон письма", icon: FileText },
@@ -25,19 +31,6 @@ const settingsItems = [
 type SettingsItem = typeof settingsItems[number]["id"];
 type SettingsGroup = typeof settingsGroups[number]["id"];
 
-function readBodyFormatting(editor: HTMLDivElement) {
-  const selection = window.getSelection();
-  const anchor = selection?.anchorNode;
-  if (!anchor || !editor.contains(anchor)) return null;
-  if (!selection.isCollapsed) return emptyFormatting;
-
-  const element = anchor instanceof Element ? anchor : anchor.parentElement ?? editor;
-  const style = window.getComputedStyle(element);
-  const points = Math.round(Number.parseFloat(style.fontSize) * 75) / 100;
-  const primaryFamily = style.fontFamily.split(",")[0].trim().replace(/^["']|["']$/g, "");
-  const family = fontFamilies.find((name) => name.toLowerCase() === primaryFamily.toLowerCase()) ?? primaryFamily;
-  return { size: Number.isFinite(points) ? String(points) : "", family };
-}
 const templateFields = [
   ["avrNumber", "Номер АВР", "1284"],
   ["site", "Площадка", "004217"],
@@ -48,8 +41,21 @@ const templateFields = [
   ["algoTable", "Регламент работ", "<table><tr><th>Этап работ</th><th>Время</th></tr><tr><td>Замена коммутатора</td><td>30 мин</td></tr></table>"]
 ] as const;
 
-function renderExample(source: string, html = false) {
+function renderExample(source: string, html = false, variables?: ActVariables, coverage: Coverage = "warranty") {
   return source.replace(/{{([A-Za-z]+)}}/g, (token, key: string) => {
+    if (variables && key === "coverage") {
+      const bold = (value: string) => html ? "<strong>" + actMailTemplateHtml(value, "text") + "</strong>" : value;
+      const contract = variables.pgsoContractNumber?.replace(/^№\s*/, "") || "…";
+      const formatDate = (date: string) => date.split("-").reverse().join(".") + "г.";
+      const warranty = "договора " + bold("ГАРАНТИИ") + (variables.warrantyDate ? " " + bold(formatDate(variables.warrantyDate)) : "");
+      const pgso = "договора № " + bold(contract) + (variables.pgsoDate ? " " + bold(formatDate(variables.pgsoDate)) : "");
+      const agreement = coverage === "mixed" ? pgso + " и " + warranty : coverage === "pgso" ? pgso : warranty;
+      return `В рамках ${agreement} проведены АВР по запросу № ${bold("1284")} на УС ${bold("004217")}.`;
+    }
+    if (variables && (key === "warranty" || key === "pgso")) {
+      const value = variables[key];
+      return html ? actMailTemplateHtml(value, "text") : value.replace(/\r?\n/g, " ");
+    }
     const example = templateFields.find(([field]) => field === key)?.[2];
     return example === undefined ? token : html ? example : example.replace(/<[^>]+>/g, " ");
   });
@@ -59,13 +65,13 @@ function parseAddresses(value: string) {
   return value.split(/[;\r\n]/).map((part) => part.trim()).filter(Boolean);
 }
 
-function TemplateFieldPicker({ disabled, label, onInsert }: { disabled: boolean; label: string; onInsert: (token: string) => void }) {
+function TemplateFieldPicker({ disabled, label, onInsert, isActs = false }: { disabled: boolean; label: string; onInsert: (token: string) => void; isActs?: boolean }) {
   return (
     <select className="coordination-field-picker" aria-label={label} disabled={disabled} value="" onChange={(event) => {
       if (event.target.value) onInsert(`{{${event.target.value}}}`);
     }}>
       <option value="" disabled>+ Вставить переменную</option>
-      {templateFields.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      {(isActs ? [...templateFields, ["coverage", "Гарантия / ПГСО (из XLSM)"]] : templateFields).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
     </select>
   );
 }
@@ -107,7 +113,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
                     className={`portal-config-tab${selected ? " portal-config-tab-active" : ""}`}
                     onClick={() => setActive({ group, item })}>
                     <Icon size={17} aria-hidden="true" />
-                    <span>{title}</span>
+                    <span>{group === "acts" && item === "template" ? "Шаблон письма Актирование АВР" : title}</span>
                     {selected && <ChevronRight className="portal-config-tab-arrow" size={16} aria-hidden="true" />}
                   </button>
                 );
@@ -116,7 +122,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
           ))}
         </nav>
         <div className="portal-config-section" id="coordination-settings-content">
-          <LetterTemplateSettings key={active.group} apiPrefix={apiPrefix} hidden={active.item !== "template"} />
+          <LetterTemplateSettings key={active.group} apiPrefix={apiPrefix} isActs={active.group === "acts"} hidden={active.item !== "template"} />
           {active.item === "operators" && <div className="operator-contacts-panel coordination-directory-panel"><OperatorContactsSettings key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "cc" && canManageCcDirectory && <div className="operator-contacts-panel coordination-directory-panel"><CoordinationCcDirectory key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "equipment-return" && <EquipmentReturnSettings apiPrefix={apiPrefix} />}
@@ -129,12 +135,37 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
 }
 
 type MontageEntry = { montage: string; representative: string; signatureName: string; powerNumber: string; powerDate: string };
-type EquipmentReturnDraft = { numberFormat: string; paragraphs: string[]; montageEntries: MontageEntry[]; customerSignatureName: string };
-const equipmentReturnParagraphLabels = ["Подзаголовок", "Вводная часть", "Пункт 1. Передача оборудования", "Пункт 2. Ответственность сторон", "Пункт 3. Экземпляры акта"];
+type EquipmentReturnDraft = { numberFormat: string; paragraphs: string[]; formattedParagraphs?: string[]; montageEntries: MontageEntry[]; customerSignatureName: string };
+const equipmentReturnSeparator = '<div data-act-break contenteditable="false">———</div>';
+
+function equipmentReturnEditorHtml(draft: EquipmentReturnDraft) {
+  return draft.paragraphs.map((text, index) =>
+    `<div>${draft.formattedParagraphs?.[index] || actMailTemplateHtml(text, "text")}</div>`
+  ).join(equipmentReturnSeparator);
+}
+
+function readEquipmentReturnEditor(html: string) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const sections = [document.createElement("div")];
+  for (const node of Array.from(template.content.childNodes)) {
+    if (node instanceof Element && node.hasAttribute("data-act-break")) sections.push(document.createElement("div"));
+    else sections[sections.length - 1].appendChild(node);
+  }
+  return {
+    formattedParagraphs: sections.map((section) => (section.children.length > 1 || section.querySelector("p,h1,h2,h3,h4,h5,h6,b,strong,i,em,u,s,strike,del,font,[style],ul,ol,blockquote,a,img,table,hr,sub,sup,div div")) ? section.innerHTML : ""),
+    paragraphs: sections.map((section) => {
+      section.querySelectorAll("br").forEach((line) => line.replaceWith("\n"));
+      return section.textContent?.trim() ?? "";
+    })
+  };
+}
 
 function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
   const endpoint = `${apiPrefix}/equipment-return-template`;
   const [draft, setDraft] = useState<EquipmentReturnDraft | null>(null);
+  const [bodyHtml, setBodyHtml] = useState("");
+  const [bodyRevision, setBodyRevision] = useState(0);
   const [previewDraft, setPreviewDraft] = useState<EquipmentReturnDraft | null>(null);
   const [previewHtml, setPreviewHtml] = useState("");
   const [previewError, setPreviewError] = useState("");
@@ -151,6 +182,7 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
       if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить настройки шаблона.");
       if (!controller.signal.aborted) {
         setDraft(data);
+        setBodyHtml(equipmentReturnEditorHtml(data));
         setPreviewDraft(data);
       }
     }).catch((reason: unknown) => {
@@ -179,8 +211,12 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
     return () => controller.abort();
   }, [endpoint, previewDraft]);
 
+  const { paragraphs, formattedParagraphs } = readEquipmentReturnEditor(bodyHtml);
+  const validBody = paragraphs.length === 5 && paragraphs.every((text) => text.length > 0 && text.length <= 4000);
+  const canSave = draft?.numberFormat.trim() && validBody && draft.montageEntries.every(({ montage }) => montage.trim());
+
   const save = async () => {
-    if (!draft || saving) return;
+    if (!draft || !canSave || saving) return;
     setSaving(true);
     setSaved(false);
     setError("");
@@ -188,11 +224,13 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
       const response = await apiFetch(endpoint, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft)
+        body: JSON.stringify({ ...draft, paragraphs, formattedParagraphs })
       });
       const data = await response.json() as EquipmentReturnDraft & { error?: string };
       if (!response.ok) throw new Error(data.error ?? "Не удалось сохранить настройки шаблона.");
       setDraft(data);
+      setBodyHtml(equipmentReturnEditorHtml(data));
+      setBodyRevision((revision) => revision + 1);
       setPreviewDraft(data);
       setSaved(true);
     } catch (reason) {
@@ -201,9 +239,6 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
       setSaving(false);
     }
   };
-
-  const canSave = draft?.numberFormat.trim() && draft.paragraphs.every((text) => text.trim())
-    && draft.montageEntries.every(({ montage }) => montage.trim());
 
   const setMontageEntries = (montageEntries: MontageEntry[]) => {
     if (!draft) return;
@@ -229,18 +264,11 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
               aria-describedby="equipment-return-number-help" onChange={(event) => { setDraft({ ...draft, numberFormat: event.target.value }); setSaved(false); }} />
           </label>
           <p id="equipment-return-number-help"><code>{"{{region}}"}</code> — ФО, <code>{"{{site}}"}</code> — ID УС, <code>{"{{avrNumber}}"}</code> — номер АВР.</p>
-          {equipmentReturnParagraphLabels.map((label, index) => (
-            <label key={label}>
-              {label}
-              <textarea rows={index === 0 ? 2 : index === 1 ? 7 : 3} maxLength={4000} disabled={saving}
-                aria-describedby={index === 1 ? "equipment-return-montage-variables" : undefined}
-                value={draft.paragraphs[index] ?? ""} onChange={(event) => {
-                  const text = event.target.value;
-                  setDraft({ ...draft, paragraphs: draft.paragraphs.map((part, i) => i === index ? text : part) });
-                  setSaved(false);
-                }} />
-            </label>
-          ))}
+          <p id="equipment-return-body">Текст акта</p>
+          <ActMailTemplateEditor key={bodyRevision} initialHtml={bodyHtml} disabled={saving} labelId="equipment-return-body"
+            documentText onChange={(html) => { setBodyHtml(html); setSaved(false); }} />
+          <p id="equipment-return-body-help">Сохраните четыре разделителя «———» на отдельных строках. Они задают расположение текста в Word и таблицу между пунктами 1 и 2.</p>
+          {!validBody && <p role="alert">Заполните все пять частей текста. В каждой части может быть до 4000 символов.</p>}
           <p id="equipment-return-montage-variables">Вводная часть использует переменные <code>{"{{montageRepresentative}}"}</code>, <code>{"{{montagePowerNumber}}"}</code> и <code>{"{{montagePowerDate}}"}</code> для данных исполнителя.</p>
           <label>ФИО для подписи заказчика
             <input value={draft.customerSignatureName} maxLength={120} disabled={saving}
@@ -285,7 +313,7 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
         <section className="equipment-return-preview" aria-labelledby="equipment-return-preview-title">
           <h3 id="equipment-return-preview-title">Предпросмотр на тестовых данных</h3>
           <button type="button" className="outline-button" disabled={previewLoading || !canSave}
-            onClick={() => setPreviewDraft({ ...draft })}>{previewLoading ? "Подготовка…" : "Обновить предпросмотр"}</button>
+            onClick={() => setPreviewDraft({ ...draft, paragraphs, formattedParagraphs })}>{previewLoading ? "Подготовка…" : "Обновить предпросмотр"}</button>
           {previewError && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{previewError}</div>}
           {previewHtml && <EquipmentReturnPreview html={previewHtml} />}
         </section>
@@ -296,7 +324,7 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
   );
 }
 
-function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidden: boolean }) {
+function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: string; hidden: boolean; isActs: boolean }) {
   const [template, setTemplate] = useState(emptyTemplate);
   const [savedTemplate, setSavedTemplate] = useState(emptyTemplate);
   const [ccRecipients, setCcRecipients] = useState<string[]>([]);
@@ -308,11 +336,9 @@ function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidd
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [bodyFormatting, setBodyFormatting] = useState(emptyFormatting);
+  const [previewCoverage, setPreviewCoverage] = useState<Coverage>("warranty");
+  const [editorRevision, setEditorRevision] = useState(0);
   const subjectRef = useRef<HTMLInputElement>(null);
-  const bodyEditorRef = useRef<HTMLDivElement>(null);
-  const bodySelection = useRef<Range | null>(null);
-  const pendingFontSize = useRef<{ points: string; existing: Set<HTMLElement> } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -334,28 +360,11 @@ function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidd
     return () => controller.abort();
   }, [apiPrefix]);
 
-  useEffect(() => {
-    if (!loading && bodyEditorRef.current) {
-      bodyEditorRef.current.innerHTML = savedTemplate.body;
-      bodySelection.current = null;
-      pendingFontSize.current = null;
-    }
-  }, [loading, savedTemplate]);
-
-  useEffect(() => {
-    const updateFormatting = () => {
-      const editor = bodyEditorRef.current;
-      if (!editor || document.activeElement !== editor) return;
-      const formatting = readBodyFormatting(editor);
-      if (formatting) setBodyFormatting(formatting);
-    };
-    document.addEventListener("selectionchange", updateFormatting);
-    return () => document.removeEventListener("selectionchange", updateFormatting);
-  }, []);
-
   const recipients = [...ccRecipients, ...parseAddresses(addressInput)];
   const ccChanged = JSON.stringify(recipients) !== JSON.stringify(savedCcRecipients);
-  const templateChanged = template.subject !== savedTemplate.subject || template.body !== savedTemplate.body;
+  const variables = isActs ? template.variables ?? emptyVariables : undefined;
+  const variablesChanged = variables && [...variableFields, ...contractFields].some(([key]) => (variables[key] ?? "") !== (savedTemplate.variables?.[key] ?? ""));
+  const templateChanged = Boolean(variablesChanged) || template.subject !== savedTemplate.subject || template.body !== savedTemplate.body;
   const templateDisabled = saving;
 
   const commitAddresses = (value: string) => {
@@ -386,54 +395,6 @@ function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidd
     });
   };
 
-  const syncEditorBody = (editor: HTMLDivElement) => {
-    const pending = pendingFontSize.current;
-    if (pending) {
-      // The browser's editing command accepts legacy sizes. Store actual points in the email HTML.
-      editor.querySelectorAll<HTMLElement>(`font[size="${nativeFontSize}"]`).forEach((font) => {
-        if (pending.existing.has(font)) return;
-        font.style.fontSize = `${pending.points}pt`;
-        font.removeAttribute("size");
-      });
-    }
-    const body = editor.innerHTML;
-    setTemplate((current) => ({ ...current, body }));
-  };
-
-  const editBody = (command: string, value?: string) => {
-    const editor = bodyEditorRef.current;
-    if (!editor || templateDisabled) return;
-    editor.focus();
-    const selection = window.getSelection();
-    const range = bodySelection.current;
-    if (selection && range && editor.contains(range.commonAncestorContainer)) {
-      selection.removeAllRanges();
-      selection.addRange(range);
-    } else if (selection && !editor.contains(selection.anchorNode)) {
-      selection.selectAllChildren(editor);
-      selection.collapseToEnd();
-    }
-    const sizingSelection = command === "fontSize" && selection && !selection.isCollapsed;
-    if (command === "fontSize" && value) {
-      pendingFontSize.current = {
-        points: value,
-        existing: new Set(editor.querySelectorAll<HTMLElement>(`font[size="${nativeFontSize}"]`))
-      };
-      document.execCommand(command, false, nativeFontSize);
-    } else {
-      document.execCommand(command, false, value);
-    }
-    syncEditorBody(editor);
-    if (sizingSelection) pendingFontSize.current = null;
-    const formatting = readBodyFormatting(editor);
-    if (formatting) {
-      // Formatting at a caret applies to subsequent typing before there is an HTML element to inspect.
-      if (selection?.isCollapsed && command === "fontSize" && value) formatting.size = value;
-      if (selection?.isCollapsed && command === "fontName" && value) formatting.family = value;
-      setBodyFormatting(formatting);
-    }
-  };
-
   const saveSettings = async () => {
     if (saving || loading || loadError) return;
     setError("");
@@ -450,9 +411,10 @@ function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidd
       setError("Адреса для копии не должны повторяться.");
       return;
     }
-    const nextTemplate = { subject: template.subject.trim(), body: template.body.trim() };
-    if (templateChanged && (!nextTemplate.subject || !nextTemplate.body || nextTemplate.body.length > 100_000)) {
-      setError("Укажите тему и текст письма. Текст с форматированием может содержать до 100 000 символов.");
+    const nextTemplate = { subject: template.subject.trim(), body: template.body.trim(), variables };
+    const variablesOnly = isActs && !nextTemplate.subject && !nextTemplate.body;
+    if (templateChanged && !variablesOnly && (!nextTemplate.subject || !nextTemplate.body || nextTemplate.body.length > 500_000)) {
+      setError("Укажите тему и текст письма. Текст с форматированием может содержать до 500 000 символов.");
       return;
     }
 
@@ -467,6 +429,7 @@ function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidd
         if (!response.ok || !data.template) throw new Error(data.error ?? "Не удалось сохранить шаблон.");
         setTemplate(data.template);
         setSavedTemplate(data.template);
+        setEditorRevision((revision) => revision + 1);
         templateSaved = true;
       }
       if (ccChanged) {
@@ -526,52 +489,29 @@ function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidd
 
                 <div className="coordination-settings-field-header">
                   <label htmlFor="coordination-settings-subject">Тема</label>
-                  <TemplateFieldPicker disabled={saving} label="Вставить переменную в тему" onInsert={insertSubjectField} />
+                  <TemplateFieldPicker isActs={isActs} disabled={saving} label="Вставить переменную в тему" onInsert={insertSubjectField} />
                 </div>
                 <input className="coordination-subject-input" id="coordination-settings-subject" ref={subjectRef} value={template.subject} maxLength={500}
                   readOnly={templateDisabled} onChange={(event) => setTemplate((current) => ({ ...current, subject: event.target.value }))} />
 
                 <div className="coordination-settings-field-header">
                   <span id="coordination-settings-body-label">Текст письма</span>
-                  <TemplateFieldPicker disabled={saving} label="Вставить переменную в текст письма" onInsert={(token) => editBody("insertText", token)} />
                 </div>
-                <div className="coordination-editor-box">
-                  <div className="coordination-editor-toolbar" role="group" aria-label="Форматирование текста">
-                    <button type="button" disabled={saving} aria-label="Полужирный" title="Полужирный" onClick={() => editBody("bold")}><Bold size={16} /></button>
-                    <button type="button" disabled={saving} aria-label="Курсив" title="Курсив" onClick={() => editBody("italic")}><Italic size={16} /></button>
-                    <button type="button" disabled={saving} aria-label="Маркированный список" title="Маркированный список" onClick={() => editBody("insertUnorderedList")}><List size={17} /></button>
-                    <select className="coordination-editor-select" aria-label="Размер текста в пунктах" disabled={saving} value={bodyFormatting.size} onChange={(event) => editBody("fontSize", event.target.value)}>
-                      <option value="" disabled>Размер текста</option>
-                      {bodyFormatting.size && !fontSizes.includes(Number(bodyFormatting.size)) && <option value={bodyFormatting.size}>{bodyFormatting.size}</option>}
-                      {fontSizes.map((size) => <option key={size} value={size}>{size}</option>)}
-                    </select>
-                    <select className="coordination-editor-select" aria-label="Шрифт" disabled={saving} value={bodyFormatting.family} onChange={(event) => editBody("fontName", event.target.value)}>
-                      <option value="" disabled>Шрифт</option>
-                      {bodyFormatting.family && !fontFamilies.includes(bodyFormatting.family) && <option value={bodyFormatting.family}>{bodyFormatting.family}</option>}
-                      {fontFamilies.map((family) => <option key={family} value={family}>{family}</option>)}
-                    </select>
-                  </div>
-                  <div ref={bodyEditorRef} className="coordination-template-editor" contentEditable={!templateDisabled} suppressContentEditableWarning
-                    role="textbox" aria-labelledby="coordination-settings-body-label" aria-multiline="true" aria-readonly={templateDisabled} tabIndex={0}
-                    onKeyDown={insertLetterLineBreak}
-                    onInput={(event) => {
-                      syncEditorBody(event.currentTarget);
-                      const formatting = readBodyFormatting(event.currentTarget);
-                      if (formatting) setBodyFormatting(formatting);
-                    }}
-                    onPaste={(event) => {
-                      event.preventDefault();
-                      const text = event.clipboardData.getData("text/plain");
-                      if (text) document.execCommand("insertText", false, text);
-                    }}
-                    onBlur={(event) => {
-                      pendingFontSize.current = null;
-                      const selection = window.getSelection();
-                      bodySelection.current = selection?.rangeCount && event.currentTarget.contains(selection.anchorNode)
-                        ? selection.getRangeAt(0).cloneRange() : null;
-                    }}
-                  />
-                </div>
+                <ActMailTemplateEditor key={editorRevision} initialHtml={template.body} disabled={templateDisabled}
+                  labelId="coordination-settings-body-label" onChange={(body) => setTemplate((current) => ({ ...current, body }))}
+                  renderInsertField={(insert) => <TemplateFieldPicker isActs={isActs} disabled={saving} label="Вставить переменную в текст письма" onInsert={insert} />} />
+                {variables && (
+                  <section className="coordination-letter-variables" aria-labelledby="act-letter-variables">
+                    <h3 id="act-letter-variables">Переменные письма</h3>
+                    <p className="coordination-settings-hint">Вставьте «Гарантия / ПГСО (из XLSM)» в шаблон, чтобы текст выбирался по загруженному файлу.</p>
+                    {contractFields.map(([key, label, type]) => (
+                      <label key={key} className="field-label">{label}
+                        <input type={type} maxLength={type === "text" ? 150 : undefined} disabled={saving} value={variables[key] ?? ""}
+                          onChange={(event) => setTemplate({ ...template, variables: { ...variables, [key]: event.target.value } })} />
+                      </label>
+                    ))}
+                  </section>
+                )}
                 {error && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</div>}
                 {notice && <div className="portal-config-feedback portal-config-feedback-success" role="status"><CheckCircle2 size={15} />{notice}</div>}
                 <div className="coordination-settings-actions">
@@ -588,16 +528,22 @@ function LetterTemplateSettings({ apiPrefix, hidden }: { apiPrefix: string; hidd
               <section id="coordination-letter-preview" className={`coordination-letter-preview${previewOpen ? " coordination-letter-preview-open" : ""}`} aria-labelledby="coordination-preview-heading">
                 <h2 id="coordination-preview-heading">Предпросмотр письма</h2>
                 <p className="coordination-settings-hint">Пример заполнения</p>
+                {isActs && <label className="field-label">Гарантия / ПГСО
+                  <select value={previewCoverage} onChange={(event) => setPreviewCoverage(event.target.value as Coverage)}>
+                    {variableFields.map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+                    <option value="mixed">ПГСО и гарантия</option>
+                  </select>
+                </label>}
                 <div className="coordination-preview-paper">
                   <dl>
                     <dt>Кому</dt><dd>operator@example.ru <span>(по площадке из файла)</span></dd>
                     <dt>Копия</dt><dd>{recipients.join(", ") || "—"}</dd>
                   </dl>
-                  <h3>{renderExample(template.subject) || "Без темы"}</h3>
+                  <h3>{renderExample(template.subject, false, variables, previewCoverage) || "Без темы"}</h3>
                   <iframe title="Текст письма в предпросмотре" sandbox="" srcDoc={`<!doctype html><html lang="ru"><head>
-                    <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-                    <style>body{margin:0;color:#282a26;font:11px/1.65 "Segoe UI",sans-serif;overflow-wrap:anywhere;pointer-events:none} p{margin:0 0 12px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #d6d5ce;padding:5px;text-align:left}</style>
-                    </head><body>${renderExample(template.body, true)}</body></html>`} />
+                    <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+                    <style>body{margin:0;color:#282a26;font:11px/1.65 "Segoe UI",sans-serif;overflow-wrap:anywhere;pointer-events:none} p{margin:0 0 12px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #d6d5ce;padding:5px;text-align:left} img{max-width:100%;height:auto}</style>
+                    </head><body>${renderExample(sanitizeEditorHtml(template.body), true, variables, previewCoverage)}</body></html>`} />
                 </div>
               </section>
             </div>

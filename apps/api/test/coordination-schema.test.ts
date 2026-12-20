@@ -33,5 +33,5 @@ test("ограничивает пустые и чрезмерно длинные
   assert.equal(sendLetterSchema.safeParse({ ...validPayload, siteNumber: "123A" }).success, false);
   assert.equal(sendLetterSchema.safeParse({ ...validPayload, directoryImportedAt: "invalid" }).success, false);
   assert.equal(sendLetterSchema.safeParse({ ...validPayload, subject: "" }).success, false);
-  assert.equal(sendLetterSchema.safeParse({ ...validPayload, body: "x".repeat(100_001) }).success, false);
+  assert.equal(sendLetterSchema.safeParse({ ...validPayload, body: "x".repeat(750_001) }).success, false);
 });

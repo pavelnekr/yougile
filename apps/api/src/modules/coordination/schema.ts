@@ -60,7 +60,7 @@ export const sendLetterSchema = z.object({
     .max(500, "Тема не должна превышать 500 символов."),
   body: z.string().trim()
     .min(1, "Текст письма пуст.")
-    .max(100_000, "Текст письма не должен превышать 100 000 символов.")
+    .max(750_000, "Текст письма не должен превышать 750 000 символов.")
 }).superRefine((value, context) => {
   const to = new Set(value.recipients.map((item) => item.toLowerCase()));
   if (value.cc.some((item) => to.has(item.toLowerCase()))) {
@@ -83,9 +83,17 @@ export const coordinationCcRecipientsSchema = z.object({
     .refine((items) => new Set(items.map((item) => item.toLowerCase())).size === items.length, "Адреса в копии не должны повторяться.")
 });
 
+export const actLetterVariablesSchema = z.object({
+  warranty: z.string().trim().max(2000),
+  pgso: z.string().trim().max(2000),
+  pgsoContractNumber: z.string().trim().max(150).optional(),
+  pgsoDate: z.string().date().or(z.literal("")).optional(),
+  warrantyDate: z.string().date().or(z.literal("")).optional()
+});
+
 export const letterTemplateSchema = z.object({
   subject: z.string().trim().min(1, "Шаблон темы письма не может быть пустым.").max(500),
-  body: z.string().trim().min(1, "Шаблон письма не может быть пустым.").max(100_000)
+  body: z.string().trim().min(1, "Шаблон письма не может быть пустым.").max(500_000, "Шаблон письма не должен превышать 500 000 символов.")
 });
 
 // Параметры SMTP раздела «Согласование/Оповещение». Живут в AppSetting и
