@@ -15,7 +15,7 @@ DECLARE
   roster production_calendar.monthly_roster%ROWTYPE;
   current_day production_calendar.engineer_days%ROWTYPE;
 BEGIN
-  IF target_date IS NULL OR target_date < DATE '2026-01-01' OR target_date >= DATE '2027-01-01'
+  IF target_date IS NULL OR target_date < DATE '1900-01-01' OR target_date > DATE '9999-12-31'
      OR (next_status IS NOT NULL AND next_status NOT IN (
        'work', 'vacation', 'sick_leave', 'business_trip', 'training_or_onboarding'
      )) THEN
@@ -59,7 +59,6 @@ END;
 $function$;
 
 REVOKE ALL ON FUNCTION production_calendar.set_day_status(date, integer, text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION production_calendar.set_day_status(date, integer, text, text, text) TO portal_calendar_reader;
 
 CREATE OR REPLACE FUNCTION production_calendar.add_shift_engineer(
   target_month date, target_service text, target_shift integer, engineer_name text
@@ -72,7 +71,7 @@ DECLARE
   target_key text;
   next_position integer;
 BEGIN
-  IF target_month IS NULL OR target_month < DATE '2026-01-01' OR target_month >= DATE '2027-01-01'
+  IF target_month IS NULL OR target_month < DATE '1900-01-01' OR target_month > DATE '9999-12-31'
      OR extract(day FROM target_month) <> 1
      OR (target_shift IS NULL AND target_service IS DISTINCT FROM 'Дневная смена 5/2')
      OR (target_shift IS NOT NULL AND target_shift NOT BETWEEN 1 AND 4)
@@ -106,6 +105,118 @@ END;
 $function$;
 
 REVOKE ALL ON FUNCTION production_calendar.add_shift_engineer(date, text, integer, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION production_calendar.add_shift_engineer(date, text, integer, text) TO portal_calendar_reader;
+
+CREATE OR REPLACE FUNCTION production_calendar.generate_calendar_year(target_year integer)
+RETURNS TABLE (outcome text, months_added integer, days_added integer, problem text)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  first_day date;
+  last_day date;
+  source_month date;
+  missing_months date[];
+  unsupported_service text;
+  missing_anchors text;
+  inserted_months integer;
+  inserted_days integer;
+BEGIN
+  IF target_year IS NULL OR target_year NOT BETWEEN 1900 AND 9999 THEN
+    RETURN QUERY SELECT 'invalid'::text, 0, 0, NULL::text;
+    RETURN;
+  END IF;
+  first_day := make_date(target_year, 1, 1);
+  last_day := make_date(target_year, 12, 31);
+  PERFORM pg_advisory_xact_lock(hashtext('production_calendar.add_shift_engineer'));
+
+  SELECT array_agg(m.month::date) INTO missing_months
+  FROM generate_series(first_day::timestamp, last_day::timestamp, interval '1 month') AS m(month)
+  WHERE NOT EXISTS (
+    SELECT 1 FROM production_calendar.monthly_roster r WHERE r.month_start = m.month::date
+  );
+  IF missing_months IS NOT NULL THEN
+    SELECT max(r.month_start) INTO source_month FROM production_calendar.monthly_roster r WHERE r.month_start < first_day;
+    IF source_month IS NULL THEN
+      RETURN QUERY SELECT 'missing_roster'::text, 0, 0, NULL::text;
+      RETURN;
+    END IF;
+  END IF;
+
+  WITH assignments AS (
+    SELECT DISTINCT r.service, r.shift_number
+    FROM production_calendar.monthly_roster r
+    WHERE r.month_start BETWEEN first_day AND last_day OR r.month_start = source_month
+  )
+  SELECT min(a.service) FILTER (WHERE NOT (
+           (a.shift_number IS NULL AND (
+             strpos(a.service, '5/2') > 0 OR a.service = 'Дежурная служба 1/3 (L1)'
+           ))
+           OR (a.shift_number IS NOT NULL AND a.shift_number BETWEEN 1 AND 4 AND strpos(a.service, '1/3') > 0)
+         )),
+         string_agg(a.service || ' · смена ' || a.shift_number, ', ' ORDER BY a.service, a.shift_number)
+         FILTER (WHERE a.shift_number IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM production_calendar.engineer_days d
+           WHERE d.service = a.service AND d.shift_number = a.shift_number
+             AND d.schedule_date < first_day AND d.status = 'work'
+         ))
+  INTO unsupported_service, missing_anchors
+  FROM assignments a;
+  IF unsupported_service IS NOT NULL THEN
+    RETURN QUERY SELECT 'unsupported_service'::text, 0, 0, unsupported_service;
+    RETURN;
+  END IF;
+  IF missing_anchors IS NOT NULL THEN
+    RETURN QUERY SELECT 'missing_anchor'::text, 0, 0, missing_anchors;
+    RETURN;
+  END IF;
+
+  WITH inserted AS (
+    INSERT INTO production_calendar.monthly_roster (
+      month_start, roster_position, engineer_key, display_name, service, shift_number, roster_color
+    )
+    SELECT m.month, r.roster_position, r.engineer_key, r.display_name, r.service, r.shift_number, r.roster_color
+    FROM unnest(missing_months) AS m(month)
+    CROSS JOIN production_calendar.monthly_roster r
+    WHERE r.month_start = source_month
+    ON CONFLICT (month_start, roster_position) DO NOTHING
+    RETURNING month_start
+  )
+  SELECT count(DISTINCT month_start)::integer INTO inserted_months FROM inserted;
+
+  WITH anchors AS (
+    SELECT d.service, d.shift_number, max(d.schedule_date) AS anchor
+    FROM production_calendar.engineer_days d
+    WHERE d.schedule_date < first_day AND d.status = 'work' AND d.shift_number IS NOT NULL
+    GROUP BY d.service, d.shift_number
+  )
+  INSERT INTO production_calendar.engineer_days (
+    engineer_key, schedule_date, service, shift_number, status, roster_position, roster_color
+  )
+  SELECT r.engineer_key, day.date::date, r.service, r.shift_number, 'work', r.roster_position, r.roster_color
+  FROM production_calendar.monthly_roster r
+  LEFT JOIN anchors a ON a.service = r.service AND a.shift_number = r.shift_number
+  CROSS JOIN LATERAL generate_series(
+    r.month_start::timestamp,
+    r.month_start::timestamp + interval '1 month' - interval '1 day',
+    interval '1 day'
+  ) AS day(date)
+  WHERE r.month_start BETWEEN first_day AND last_day
+    AND CASE WHEN r.shift_number IS NULL THEN extract(isodow FROM day.date) <= 5
+             ELSE (day.date::date - a.anchor) % 4 = 0
+        END
+  ON CONFLICT (engineer_key, schedule_date) DO NOTHING;
+  GET DIAGNOSTICS inserted_days = ROW_COUNT;
+
+  RETURN QUERY SELECT 'saved'::text, inserted_months, inserted_days, NULL::text;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION production_calendar.generate_calendar_year(integer) FROM PUBLIC;
 
 COMMIT;
+
+-- Выполните отдельно, подставив роль подключения из проверки в портале.
+-- GRANT EXECUTE ON FUNCTION production_calendar.set_day_status(date, integer, text, text, text) TO "роль_подключения";
+-- GRANT EXECUTE ON FUNCTION production_calendar.add_shift_engineer(date, text, integer, text) TO "роль_подключения";
+-- GRANT EXECUTE ON FUNCTION production_calendar.generate_calendar_year(integer) TO "роль_подключения";

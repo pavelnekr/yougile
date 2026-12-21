@@ -13,11 +13,12 @@ const vacationSchema = z.object({ startDate: calendarDate, endDate: calendarDate
   .refine(({ startDate, endDate }) => startDate <= endDate, "Дата окончания должна быть не раньше даты начала.");
 const yearSchema = z.coerce.number().int().min(1900).max(9999);
 const querySchema = z.object({ year: yearSchema });
+const productionYear = z.number().int().min(1900).max(9999);
 const allowanceQuery = z.object({ employeeId: z.string().min(1).max(100), year: yearSchema });
 const allowanceUpdate = allowanceQuery.extend({ days: z.number().int().min(0).max(366).nullable() }).strict();
 const productionDayStatus = z.enum(["work", "vacation", "sick_leave", "business_trip", "training_or_onboarding"]);
 const productionDayUpdate = z.object({
-  date: calendarDate.refine((date) => date.startsWith("2026-")),
+  date: calendarDate,
   position: z.number().int().positive().max(10000),
   engineerId: z.string().min(1).max(250),
   expectedStatus: productionDayStatus.nullable(),
@@ -36,7 +37,7 @@ class ProductionPeriodConflict extends Error {
   }
 }
 const productionRosterAdd = z.object({
-  monthStart: calendarDate.refine((date) => date.startsWith("2026-") && date.endsWith("-01")),
+  monthStart: calendarDate.refine((date) => date.endsWith("-01")),
   service: z.string().min(1).max(120),
   shift: z.number().int().min(1).max(4).nullable(),
   name: z.string().trim().min(3).max(120)
@@ -70,25 +71,32 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
   app.addHook("onClose", async () => { await legacyCalendarDb?.$disconnect(); });
 
   app.get("/api/ltp2/production-calendar", { preHandler: readAccess }, async (request, reply) => {
+    const parsed = z.object({ year: yearSchema.default(new Date().getFullYear()) }).safeParse(request.query);
+    if (!parsed.success) return reply.code(400).send({ error: "Укажите корректный год календаря." });
+    const { year } = parsed.data;
+    const firstDay = `${year}-01-01`;
+    const lastDay = `${year}-12-31`;
     reply.header("Cache-Control", "no-store");
     try {
       const { db: calendarDb, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
       if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
-      const [engineers, days, roster] = await Promise.all([
+      const [engineers, days, roster, availableYears] = await Promise.all([
         calendarDb.$queryRaw`SELECT engineer_key AS id, full_name AS name, service, shift_number AS shift
           FROM ${schema}.engineers ORDER BY full_name, engineer_key`,
         calendarDb.$queryRaw`SELECT engineer_key AS "engineerId", schedule_date::text AS date, service, shift_number AS shift, status,
           (to_jsonb(d)->>'roster_position')::integer AS "rosterPosition", to_jsonb(d)->>'roster_color' AS "rosterColor"
           FROM ${schema}.engineer_days d
-          WHERE schedule_date >= DATE '2026-01-01' AND schedule_date < DATE '2027-01-01'
+          WHERE schedule_date BETWEEN ${firstDay}::date AND ${lastDay}::date
           ORDER BY schedule_date`,
         calendarDb.$queryRaw`SELECT month_start::text AS "monthStart", roster_position AS "position",
           engineer_key AS id, display_name AS name, service, shift_number AS shift, roster_color AS color
           FROM ${schema}.monthly_roster
-          WHERE month_start >= DATE '2026-01-01' AND month_start < DATE '2027-01-01'
-          ORDER BY month_start, roster_position`
+          WHERE month_start BETWEEN ${firstDay}::date AND ${lastDay}::date
+          ORDER BY month_start, roster_position`,
+        calendarDb.$queryRaw<{ year: number }[]>`SELECT DISTINCT EXTRACT(YEAR FROM month_start)::integer AS year
+          FROM ${schema}.monthly_roster ORDER BY year`
       ]);
-      return { engineers, days, roster };
+      return { engineers, days, roster, availableYears: availableYears.map((entry) => entry.year) };
     } catch {
       request.log.error("Production calendar database query failed");
       return reply.code(503).send({ error: "Не удалось загрузить производственный календарь." });
@@ -96,6 +104,39 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
   });
 
   const productionEditAccess = [writeAccess, requireRole(PortalRole.ADMIN, PortalRole.MANAGER)];
+  app.post("/api/ltp2/production-calendar/generate-year", { preHandler: productionEditAccess }, async (request, reply) => {
+    const parsed = z.object({ year: productionYear }).strict().safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Укажите корректный год календаря." });
+    const { year } = parsed.data;
+    try {
+      const { db, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
+      if (!db) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
+      const [result] = await db.$queryRaw<{ outcome: string; monthsAdded: number; daysAdded: number; problem: string | null }[]>`
+        SELECT outcome, months_added AS "monthsAdded", days_added AS "daysAdded", problem
+        FROM ${schema}.generate_calendar_year(${year}::integer)
+      `;
+      if (result?.outcome === "missing_roster") {
+        return reply.code(422).send({ error: "Заполните состав смен хотя бы за последний месяц перед выбранным годом или за все месяцы выбранного года." });
+      }
+      if (result?.outcome === "missing_anchor") {
+        return reply.code(422).send({ error: `В графике до ${year} года не найдены рабочие дни для продолжения дежурства: ${result.problem}.` });
+      }
+      if (result?.outcome === "unsupported_service") {
+        return reply.code(422).send({ error: `Для службы «${result.problem}» не задано правило автоматического формирования графика.` });
+      }
+      if (result?.outcome !== "saved") return reply.code(422).send({ error: "Не удалось сформировать график на выбранный год." });
+      annotateLog(request, { details: { section: "production-calendar", year, monthsAdded: result.monthsAdded, daysAdded: result.daysAdded } });
+      return { monthsAdded: result.monthsAdded, daysAdded: result.daysAdded };
+    } catch (reason) {
+      const code = reason instanceof Prisma.PrismaClientKnownRequestError ? reason.meta?.code : undefined;
+      if (code === "42883" || code === "42501") {
+        return reply.code(503).send({ error: "В базе календаря установите обновлённый production-calendar-edit.sql и выдайте роли подключения EXECUTE на generate_calendar_year(integer)." });
+      }
+      request.log.error("Production calendar year generation failed");
+      return reply.code(503).send({ error: "Не удалось сформировать график на выбранный год." });
+    }
+  });
+
   app.put("/api/ltp2/production-calendar/period", { preHandler: productionEditAccess }, async (request, reply) => {
     const parsed = productionPeriodUpdate.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Выберите дни одного месяца и укажите отметку." });

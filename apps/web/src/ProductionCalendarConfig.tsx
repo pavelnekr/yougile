@@ -82,7 +82,14 @@ export default function ProductionCalendarConfig({ connectionConfigured }: { con
         ) : (
           <div role="status">
             <div className="portal-config-feedback portal-config-feedback-success"><CheckCircle2 size={15} /> Схема сохранена. Таблицы, столбцы и права чтения роли {result.role} проверены.</div>
-            {result.editingIssues.length > 0 && <div className="portal-config-note"><div><strong>Для редактирования графика</strong><ul>{result.editingIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul></div></div>}
+            {result.editingIssues.length > 0 && (
+              <div className="portal-config-note">
+                <div>
+                  <strong>Редактирование графика для роли «{result.role}»</strong>
+                  <ul>{result.editingIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+                </div>
+              </div>
+            )}
           </div>
         )
       )}

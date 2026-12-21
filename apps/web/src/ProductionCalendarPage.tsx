@@ -1,10 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, CalendarDays, Check, Pencil } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, Pencil, WandSparkles } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import { PORTAL_VERSION } from "./version";
 
-const year = 2026;
 const statuses = {
   work: { label: "Работа", mark: "Р" },
   vacation: { label: "Отпуск", mark: "От" },
@@ -30,7 +29,7 @@ type StatusPicker = {
 };
 type ShiftDraft = { monthStart: string; service: string; shift: number | null; name: string };
 const monthNames = Array.from({ length: 12 }, (_, index) =>
-  new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(year, index, 1)))
+  new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2026, index, 1)))
 );
 const dateLabel = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
 const scheduleCollator = new Intl.Collator("ru-RU", { numeric: true });
@@ -49,10 +48,13 @@ function isWeekend(date: Date) {
 }
 
 export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: boolean; onBack: () => void }) {
+  const currentYear = new Date().getFullYear();
+  const [year, setYear] = useState(currentYear);
+  const [availableYears, setAvailableYears] = useState<number[]>([]);
   const [schedule, setSchedule] = useState<Schedule>();
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [month, setMonth] = useState(new Date().getFullYear() === year ? new Date().getMonth() : 0);
+  const [month, setMonth] = useState(() => new Date().getMonth());
   const [engineerId, setEngineerId] = useState("");
   const [service, setService] = useState("");
   const [shift, setShift] = useState("");
@@ -111,17 +113,41 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await apiFetch("/api/ltp2/production-calendar", { signal: controller.signal });
-        const body = await response.json() as Schedule & { error?: string };
+        const response = await apiFetch(`/api/ltp2/production-calendar?year=${year}`, { signal: controller.signal });
+        const body = await response.json() as Schedule & { availableYears?: number[]; error?: string };
         if (!response.ok) throw new Error(body.error || "Не удалось загрузить график.");
         if (!Array.isArray(body.roster) || !Array.isArray(body.days)) throw new Error("Месячные списки инженеров недоступны.");
-        if (!controller.signal.aborted) setSchedule(body);
+        if (!controller.signal.aborted) {
+          setSchedule(body);
+          setAvailableYears(body.availableYears ?? []);
+        }
       } catch (reason) {
         if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Не удалось загрузить график.");
       }
     })();
     return () => controller.abort();
-  }, [revision]);
+  }, [year, revision]);
+
+  const latestYear = Math.max(currentYear, ...availableYears);
+  const filtersDisabled = !schedule || Boolean(error);
+  const yearOptions = [...new Set([year, currentYear - 1, currentYear, currentYear + 1, Math.min(latestYear + 1, 9999), ...availableYears])]
+    .sort((a, b) => a - b);
+
+  function changeYear(next: number) {
+    setSchedule(undefined);
+    setError("");
+    setEditError("");
+    setNotice("");
+    setEngineerId("");
+    setService("");
+    setShift("");
+    setShiftDraft(null);
+    setPicker(null);
+    activeDrag.current = null;
+    setDrag(null);
+    setMonth(next === currentYear ? new Date().getMonth() : 0);
+    setYear(next);
+  }
 
   const monthStart = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
   const monthKey = monthStart.slice(0, 7);
@@ -231,6 +257,33 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
     }
   }
 
+  async function generateYear() {
+    if (!canEdit || !editing || saving) return;
+    setSaving(true);
+    setShiftDraft(null);
+    setPicker(null);
+    setEditError("");
+    setNotice(`Формируем график на ${year} год…`);
+    try {
+      const response = await apiFetch("/api/ltp2/production-calendar/generate-year", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ year })
+      });
+      const result = await response.json() as { daysAdded: number; monthsAdded: number; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Не удалось сформировать график.");
+      setRevision((value) => value + 1);
+      setNotice(result.daysAdded || result.monthsAdded
+        ? `График на ${year} год сформирован. Добавлено рабочих отметок: ${result.daysAdded}. Заполнено месяцев составом смен: ${result.monthsAdded}.`
+        : `График на ${year} год уже заполнен по этим правилам.`);
+    } catch (reason) {
+      setNotice("");
+      setEditError(reason instanceof Error ? reason.message : "Не удалось сформировать график.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <section className="section-view production-calendar">
       <header className="section-hero">
@@ -238,50 +291,59 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
         <div><h1>Производственный календарь</h1><p>График поддержки на {year} год</p></div>
         <button className="text-button" type="button" onClick={onBack}><ArrowLeft size={15} /> Назад</button>
       </header>
-      {error ? (
-        <div className="panel production-calendar-message" role="alert">
-          <span>{error}</span>
-          <button className="outline-button" type="button" onClick={() => { setError(""); setRevision((value) => value + 1); }}>Повторить</button>
+      <div className="panel production-calendar-panel">
+        <div className="production-calendar-filters">
+          <label className="field-label production-calendar-year"><span>Год</span>
+            <select value={year} disabled={saving} onChange={(event) => changeYear(Number(event.target.value))}>
+              {yearOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+            </select>
+          </label>
+          <label className="field-label"><span>Месяц</span>
+            <select value={month} disabled={filtersDisabled} onChange={(event) => {
+              const nextMonth = Number(event.target.value);
+              const nextKey = new Date(Date.UTC(year, nextMonth, 1)).toISOString().slice(0, 7);
+              if (engineerId && !schedule?.roster.some((entry) => entry.id === engineerId && entry.monthStart.startsWith(nextKey))) {
+                setEngineerId("");
+              }
+              setMonth(nextMonth);
+            }}>
+              {monthNames.map((name, index) => <option key={name} value={index}>{name}</option>)}
+            </select>
+          </label>
+          <label className="field-label production-calendar-engineer"><span>Инженер</span>
+            <select value={engineerId} disabled={filtersDisabled} onChange={(event) => setEngineerId(event.target.value)}>
+              <option value="">Все инженеры</option>
+              {monthEngineers.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <label className="field-label"><span>Служба</span>
+            <select value={service} disabled={filtersDisabled} onChange={(event) => setService(event.target.value)}>
+              <option value="">Все службы</option>
+              {services.map((name) => <option key={name}>{name}</option>)}
+            </select>
+          </label>
+          <label className="field-label"><span>Смена</span>
+            <select value={shift} disabled={filtersDisabled} onChange={(event) => setShift(event.target.value)}>
+              <option value="">Все смены</option>
+              {[1, 2, 3, 4].map((number) => <option key={number} value={number}>Смена {number}</option>)}
+              <option value="none">Без номера смены</option>
+            </select>
+          </label>
+          {(engineerId || service || shift) && <button className="text-button" type="button" onClick={() => { setEngineerId(""); setService(""); setShift(""); }}>Сбросить</button>}
+          {canEdit && <button className="outline-button" type="button" aria-pressed={editing} disabled={saving || filtersDisabled} onClick={() => { setShiftDraft(null); setPicker(null); setEditing(!editing); }}>
+            <Pencil size={15} /> {editing ? "Завершить редактирование" : "Редактировать график"}
+          </button>}
+          {canEdit && editing && <button className="outline-button" type="button" disabled={saving || filtersDisabled} onClick={() => void generateYear()}>
+            <WandSparkles size={15} /> Сформировать график на {year} год
+          </button>}
         </div>
-      ) : !schedule ? <p role="status">Загружаем график…</p> : (
-        <div className="panel production-calendar-panel">
-          <div className="production-calendar-filters">
-            <label className="field-label"><span>Месяц</span>
-              <select value={month} onChange={(event) => {
-                const nextMonth = Number(event.target.value);
-                const nextKey = new Date(Date.UTC(year, nextMonth, 1)).toISOString().slice(0, 7);
-                if (engineerId && !schedule.roster.some((entry) => entry.id === engineerId && entry.monthStart.startsWith(nextKey))) {
-                  setEngineerId("");
-                }
-                setMonth(nextMonth);
-              }}>
-                {monthNames.map((name, index) => <option key={name} value={index}>{name}</option>)}
-              </select>
-            </label>
-            <label className="field-label"><span>Инженер</span>
-              <select value={engineerId} onChange={(event) => setEngineerId(event.target.value)}>
-                <option value="">Все инженеры</option>
-                {monthEngineers.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              </select>
-            </label>
-            <label className="field-label"><span>Служба</span>
-              <select value={service} onChange={(event) => setService(event.target.value)}>
-                <option value="">Все службы</option>
-                {services.map((name) => <option key={name}>{name}</option>)}
-              </select>
-            </label>
-            <label className="field-label"><span>Смена</span>
-              <select value={shift} onChange={(event) => setShift(event.target.value)}>
-                <option value="">Все смены</option>
-                {[1, 2, 3, 4].map((number) => <option key={number} value={number}>Смена {number}</option>)}
-                <option value="none">Без номера смены</option>
-              </select>
-            </label>
-            {(engineerId || service || shift) && <button className="text-button" type="button" onClick={() => { setEngineerId(""); setService(""); setShift(""); }}>Сбросить</button>}
-            {canEdit && <button className="outline-button" type="button" aria-pressed={editing} disabled={saving} onClick={() => { setShiftDraft(null); setPicker(null); setEditing(!editing); }}>
-              <Pencil size={15} /> {editing ? "Завершить редактирование" : "Редактировать график"}
-            </button>}
+        {error ? (
+          <div className="production-calendar-message" role="alert">
+            <span>{error}</span>
+            <button className="outline-button" type="button" onClick={() => { setError(""); setRevision((value) => value + 1); }}>Повторить</button>
           </div>
+        ) : !schedule ? <p className="production-calendar-message" role="status">Загружаем график…</p> : (
+          <>
           {notice && <p className="production-calendar-message" role="status">{notice}</p>}
           {editError && <p className="production-calendar-message assignment-error" role="alert">{editError}</p>}
           <ul className="production-calendar-legend" aria-label="Обозначения">
@@ -422,9 +484,12 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
               </table>
             </div>
             </div>
-          ) : <p className="production-calendar-message">По выбранным фильтрам инженеры не найдены.</p>}
-        </div>
-      )}
+          ) : <p className="production-calendar-message">{schedule.roster.length
+            ? "По выбранным фильтрам инженеры не найдены."
+            : `График на ${year} год пока пуст.`}</p>}
+          </>
+        )}
+      </div>
       {picker && createPortal(
         <div className="production-calendar-status-picker" ref={pickerRef} role="group" aria-label="Отметка дня"
           onBlur={(event) => {
