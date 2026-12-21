@@ -1,17 +1,18 @@
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { PortalRole, type PrismaClient } from "@prisma/client";
+import { PortalRole, Prisma, type PrismaClient } from "@prisma/client";
 import { config } from "../../config.js";
 import { YougileTokenEncryptionKeyError } from "../../integrations/yougile/token-crypto.js";
 import { operatorContactsViewRateLimit, previewRateLimit, rateLimitPerUser, sendLetterRateLimit } from "../auth/rate-limit.js";
 import { requireRole, requireWorkspaceAccess } from "../auth/service.js";
 import { annotateLog, recordLog } from "../logs/service.js";
-import { actDefaultsSchema, actLetterVariablesSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, sendActLetterSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
+import { actDefaultsSchema, actLetterVariablesSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, savedActIdSchema, sendActLetterSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
 import { loadActDefaults, loadActRecipient, saveActDefaults } from "./act-defaults.js";
 import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggestedCc, loadCcDirectory, mergeCcRecipients, saveCcDirectory } from "./cc-recipients.js";
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
 import { buildLetter } from "./letter.js";
-import { actSummaryColumns, parseActWorkbook, readActLetterRows } from "./letter-xlsx.js";
+import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows } from "./letter-xlsx.js";
+import { listSavedActs, loadSavedAct, recordActDelivery, saveActs } from "./saved-acts.js";
 import { buildEquipmentReturnAct, previewEquipmentReturnEntry, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, saveEquipmentReturnSettings } from "./equipment-return.js";
 import {
   buildLetterFromDocx,
@@ -43,6 +44,38 @@ const previewMultipartLimits = {
   fields: 8,
   parts: 10
 };
+
+const selectedActNumbersSchema = z.array(z.string().trim().min(1).max(64)).min(1).max(500);
+const savedActFieldsSchema = z.object({ actId: savedActIdSchema });
+
+function savedActFailure(app: FastifyInstance, prisma: PrismaClient, reply: FastifyReply, error: unknown, fallback: string) {
+  const code = error instanceof Prisma.PrismaClientKnownRequestError ? error.code
+    : error instanceof Prisma.PrismaClientInitializationError ? error.errorCode
+    : undefined;
+  app.log.error({ code, errorType: error instanceof Error ? error.name : undefined }, "Coordination act storage request failed");
+  if (error instanceof YougileTokenEncryptionKeyError) {
+    return reply.code(503).send({ error: "Для работы с сохранёнными АВР настройте ключ шифрования портала." });
+  }
+  if (!prisma.coordinationAct) {
+    return reply.code(503).send({ error: "API использует устаревший клиент Prisma. Пересоберите и перезапустите API портала." });
+  }
+  if (code === "P2021" || code === "P2022") {
+    return reply.code(503).send({ error: "Хранилище АВР не готово. Администратору нужно применить миграцию базы данных портала." });
+  }
+  if (code === "P1001" || code === "P1002" || code === "P1017") {
+    return reply.code(503).send({ error: "База данных портала недоступна. Повторите попытку после восстановления подключения." });
+  }
+  return reply.code(500).send({ error: fallback });
+}
+
+async function saveDeliveryStatus(app: FastifyInstance, prisma: PrismaClient, id: string, kind: "act" | "letter") {
+  try {
+    return { act: await recordActDelivery(prisma, id, kind) };
+  } catch {
+    app.log.error({ actId: id, kind }, "Could not save coordination act delivery status after SMTP accepted the message");
+    return { statusWarning: "SMTP принял письмо, но сохранить статус АВР не удалось. Повторная отправка может привести к дублю." };
+  }
+}
 
 /**
  * Раздел «Согласование/Оповещение»: предпросмотр письма по DOCX-плану
@@ -302,6 +335,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
     });
 
     const workbookPath = `${prefix}/workbook`;
+    const savedActsPath = `${prefix}/saved`;
     const summaryPath = `${prefix}/summary`;
     const equipmentReturnPath = `${prefix}/equipment-return-act`;
     const equipmentReturnPreviewPath = `${equipmentReturnPath}/preview`;
@@ -309,42 +343,68 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
     const equipmentReturnPaths = [equipmentReturnPath, equipmentReturnPreviewPath, equipmentReturnSendPath];
     const docxType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     const preview = async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!request.isMultipart()) {
-        return reply.code(406).send({ error: "Ожидается загрузка файла в формате multipart/form-data." });
-      }
-
+      const path = request.routeOptions.url;
+      const usesUpload = !isActs || path === workbookPath || path === savedActsPath;
       let buffer: Buffer | null = null;
       let filename = "";
       const fields: Record<string, string> = {};
 
-      try {
-        // Глобальные лимиты рассчитаны на XLSX без полей — переопределяем их
-        // на время этого запроса (см. previewMultipartLimits).
-        for await (const part of request.parts({ limits: previewMultipartLimits })) {
-          if (part.type === "file") {
-            const data = await part.toBuffer();
-            if (part.file.truncated) {
-              return reply.code(413).send({ error: "Файл больше допустимого лимита." });
-            }
-            // Второй файл в одной форме не нужен: пропускаем, лимит files: 1
-            // и так не даст записать его как основной.
-            if (buffer === null) {
-              buffer = data;
-              filename = part.filename;
-            }
-          } else {
-            fields[part.fieldname] = String(part.value ?? "");
-          }
+      if (usesUpload) {
+        if (!request.isMultipart()) {
+          return reply.code(406).send({ error: "Ожидается загрузка файла в формате multipart/form-data." });
         }
-      } catch (error) {
-        app.log.warn({ err: error }, "Could not read coordination multipart upload");
-        return reply.code(400).send({ error: "Не удалось прочитать загруженную форму. Проверьте файл и повторите." });
+        try {
+          for await (const part of request.parts({ limits: previewMultipartLimits })) {
+            if (part.type === "file") {
+              buffer = await part.toBuffer();
+              if (part.file.truncated) return reply.code(413).send({ error: "Файл больше допустимого лимита." });
+              filename = part.filename;
+            } else {
+              fields[part.fieldname] = String(part.value ?? "");
+            }
+          }
+        } catch (error) {
+          if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 413) {
+            return reply.code(413).send({ error: "Файл больше допустимого лимита." });
+          }
+          return reply.code(400).send({ error: "Не удалось прочитать загруженную форму. Проверьте файл и повторите." });
+        }
+        if (!buffer) return reply.code(400).send({ error: `Выберите файл в формате ${fileFormat}.` });
+        filename = filename.split(/[\\/]/).pop() ?? "";
+        if (!fileExtensions.some((extension) => filename.toLowerCase().endsWith(extension))) {
+          return reply.code(400).send({ error: `Допустимый формат файла: ${fileFormat}.` });
+        }
+        filename = filename.slice(0, 255);
       }
 
-      if (!buffer) return reply.code(400).send({ error: `Выберите файл в формате ${fileFormat}.` });
-      const normalized = filename.split(/[\\/]/).pop() ?? "";
-      if (!fileExtensions.some((extension) => normalized.toLowerCase().endsWith(extension))) {
-        return reply.code(400).send({ error: `Допустимый формат файла: ${fileFormat}.` });
+      if (isActs && buffer) {
+        let entries: Awaited<ReturnType<typeof parseActWorkbook>>;
+        try {
+          entries = await parseActWorkbook(buffer);
+        } catch {
+          return reply.code(400).send({ error: `Не удалось прочитать файл. Проверьте, что он в формате ${fileFormat} и открывается.` });
+        }
+        if (!entries.length) return reply.code(422).send({ error: "В книге Excel нет записей с номерами в столбцах «№» и «ID УС»." });
+        if (path === workbookPath) {
+          return { entries: entries.map(({ siteNumber, avrNumber, returnEquipment }) => ({
+            siteNumber, avrNumber, returnEquipmentCount: returnEquipment.length
+          })) };
+        }
+
+        const numbers = selectedActNumbersSchema.safeParse((fields.avrNumbers ?? "").split(",").map((item) => item.trim()).filter(Boolean));
+        if (!numbers.success) return reply.code(400).send({ error: "Укажите от 1 до 500 номеров АВР из книги Excel." });
+        const requested = new Set(numbers.data);
+        const selected = entries.filter((entry) => requested.has(entry.avrNumber));
+        if (new Set(selected.map((entry) => entry.avrNumber)).size !== requested.size) {
+          return reply.code(422).send({ error: "В книге Excel найдены не все указанные номера АВР. Проверьте список." });
+        }
+        try {
+          await saveActs(prisma, selected, filename);
+          annotateLog(request, { message: "Сохранены АВР из книги Excel.", details: { count: selected.length } });
+          return { entries: await listSavedActs(prisma) };
+        } catch (error) {
+          return savedActFailure(app, prisma, reply, error, "Не удалось сохранить АВР. Повторите попытку.");
+        }
       }
 
       const approvalFields = previewFieldsSchema.safeParse({
@@ -357,30 +417,34 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       }
 
       try {
-        const entries = isActs ? await parseActWorkbook(buffer) : [];
-        if (isActs && !entries.length) {
-          return reply.code(422).send({ error: "В книге Excel нет записей с номерами в столбцах «№» и «ID УС»." });
+        let entry: Awaited<ReturnType<typeof parseActWorkbook>>[number] | undefined;
+        let actId: string | undefined;
+        if (isActs) {
+          const selection = savedActFieldsSchema.safeParse(request.body);
+          if (!selection.success) return reply.code(400).send({ error: "Выберите сохранённый АВР." });
+          actId = selection.data.actId;
+          let saved: Awaited<ReturnType<typeof loadSavedAct>>;
+          try {
+            saved = await loadSavedAct(prisma, actId);
+          } catch (error) {
+            return savedActFailure(app, prisma, reply, error, "Не удалось открыть сохранённый АВР.");
+          }
+          if (!saved) return reply.code(404).send({ error: "Сохранённый АВР не найден." });
+          entry = saved.entry;
+          filename = saved.fileName;
         }
-        if (isActs && request.routeOptions.url === workbookPath) {
-          return { entries: entries.map(({ siteNumber, avrNumber }) => ({ siteNumber, avrNumber })) };
+        if (entry && path === summaryPath) {
+          const { siteNumber, avrNumber, region } = entry;
+          return { siteNumber, avrNumber, region, columns: actSummaryColumns, workRows: readActSummaryRows(entry), returnEquipmentCount: entry.returnEquipment.length };
         }
-        const entry = entries.find(({ siteNumber, avrNumber }) => siteNumber === fields.siteNumber && avrNumber === fields.avrNumber);
-        if (isActs && !entry) {
-          return reply.code(422).send({ error: "Выберите номер площадки и номер АВР из одной записи книги Excel." });
-        }
-        if (entry && request.routeOptions.url === summaryPath) {
-          const { siteNumber, avrNumber, region, workRows } = entry;
-          return { siteNumber, avrNumber, region, columns: actSummaryColumns, workRows, returnEquipmentCount: entry.returnEquipment.length };
-        }
-        const path = request.routeOptions.url;
-        if (entry && path && equipmentReturnPaths.includes(path)) {
+        if (entry && actId && path && equipmentReturnPaths.includes(path)) {
           if (!entry.returnEquipment.length) {
             return reply.code(422).send({ error: "Для выбранного АВР нет строк с отметкой «Замена не потребовалась»." });
           }
           if (!entry.region) {
             return reply.code(422).send({ error: "Для номера акта заполните столбец «ФО» в книге Excel." });
           }
-          const mail = path === equipmentReturnSendPath ? equipmentReturnSendSchema.safeParse(fields) : null;
+          const mail = path === equipmentReturnSendPath ? equipmentReturnSendSchema.safeParse(request.body) : null;
           if (mail && !mail.success) {
             return reply.code(400).send({ error: "Укажите корректный email получателя." });
           }
@@ -389,14 +453,14 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
             const settings = await loadEquipmentReturnSettings(prisma);
             if (path === equipmentReturnPreviewPath) return { html: await previewEquipmentReturnEntry(entry, settings) };
             document = await buildEquipmentReturnAct(entry, settings);
-          } catch (error) {
-            app.log.error({ err: error }, "Could not build equipment return act");
+          } catch {
+            app.log.error({ actId }, "Could not build equipment return act");
             return reply.code(500).send({ error: "Не удалось сформировать акт возврата оборудования." });
           }
           if (!mail) return reply.type(docxType).send(document);
 
           const subject = `Актирование АВР ${entry.avrNumber}, УС ${entry.siteNumber} возврат`;
-          const details = { siteNumber: entry.siteNumber, avrNumber: entry.avrNumber, recipientCount: 1 };
+          const details = { actId, recipientCount: 1 };
           try {
             const smtp = await loadSmtpSettings(prisma, (message) => app.log.warn({ module: "coordination" }, message));
             const actRecipient = await loadActRecipient(prisma);
@@ -418,10 +482,11 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
               content: document,
               contentType: docxType
             }]);
-            annotateLog(request, { message: `Акт возврата отправлен по АВР №${entry.avrNumber}.`, details });
-            return { sent: true, recipient: actRecipient.email, messageId: result.messageId };
+            const delivery = await saveDeliveryStatus(app, prisma, actId, "act");
+            annotateLog(request, { message: "Акт возврата отправлен.", details });
+            return { sent: true, recipient: actRecipient.email, messageId: result.messageId, ...delivery };
           } catch (error) {
-            app.log.error({ err: error }, "Could not send equipment return act");
+            app.log.error({ actId }, "Could not send equipment return act");
             const message = describeSendError(error);
             annotateLog(request, { message, level: "ERROR", details });
             return reply.code(502).send({ error: message });
@@ -454,7 +519,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
               equipment: (actRows?.equipment ?? []).map((name, index) => ({ number: String(index + 1), name })),
               steps: []
             }, entry, template, templateFallback, actRows)
-          : await buildLetterFromDocx(buffer, approvalFields.data!, template, templateFallback);
+          : await buildLetterFromDocx(buffer!, approvalFields.data!, template, templateFallback);
         const siteNumber = extractSiteNumber(letter.extracted.site);
         if (!siteNumber) {
           app.log.warn({ actor: request.sessionUser?.login, reason: "SITE_NUMBER_MISSING" }, "Could not determine coordination email recipients");
@@ -463,14 +528,14 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         if (isActs) {
           const recipient = await loadActRecipient(prisma);
           if (!recipient) return reply.code(409).send({ error: "Выберите активного получателя в настройках актирования." });
-          return { ...letter, fileName: normalized.slice(0, 255), siteNumber, recipients: [recipient.email], ccRecipients: [] };
+          return { ...letter, fileName: filename, siteNumber, recipients: [recipient.email], ccRecipients: [] };
         }
         try {
           const directory = await resolveOperatorRecipients(prisma, siteNumber, contactsKey);
           const configuredCc = await loadCoordinationCcRecipients(prisma, ccRecipientsKey);
           const suggestedCc = await getSuggestedCc(prisma, letterFields, ccDirectoryKey);
           const ccRecipients = mergeCcRecipients(directory.recipients, [...configuredCc, ...suggestedCc]);
-          return { ...letter, fileName: normalized.slice(0, 255), siteNumber, recipients: directory.recipients, ccRecipients, directoryImportedAt: directory.directoryImportedAt };
+          return { ...letter, fileName: filename, siteNumber, recipients: directory.recipients, ccRecipients, directoryImportedAt: directory.directoryImportedAt };
         } catch (error) {
           if (error instanceof OperatorContactsLookupError) {
             app.log.warn({ actor: request.sessionUser?.login, siteNumber, lookupCode: error.code }, "Could not determine coordination email recipients");
@@ -480,6 +545,10 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           return reply.code(500).send({ error: "Не удалось прочитать справочник email операторов. Предпросмотр недоступен." });
         }
       } catch (error) {
+        if (isActs) {
+          app.log.error("Could not load saved coordination act");
+          return reply.code(500).send({ error: "Не удалось открыть сохранённый АВР." });
+        }
         if (error instanceof OperatorContactsLookupError) {
           app.log.warn({ actor: request.sessionUser?.login, lookupCode: error.code }, "Could not determine coordination email recipients");
           return reply.code(error.statusCode).send({ error: error.message });
@@ -502,6 +571,14 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         return saveActDefaults(prisma, parsed.data);
       });
       app.post(workbookPath, previewAccess, preview);
+      app.get(savedActsPath, { preHandler: readAccess }, async (_request, reply) => {
+        try {
+          return { entries: await listSavedActs(prisma) };
+        } catch (error) {
+          return savedActFailure(app, prisma, reply, error, "Не удалось загрузить сохранённые АВР.");
+        }
+      });
+      app.post(savedActsPath, { preHandler: [writeAccess, rateLimitPerUser(previewRateLimit)] }, preview);
       app.post(summaryPath, previewAccess, preview);
       app.post(equipmentReturnPath, previewAccess, preview);
       app.post(equipmentReturnPreviewPath, previewAccess, preview);
@@ -562,6 +639,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
 
       let recipients: string[];
       let cc: string[];
+      let actId: string | undefined;
       if ("directoryImportedAt" in parsed.data) {
         let directory: Awaited<ReturnType<typeof resolveOperatorRecipients>>;
         try {
@@ -580,6 +658,16 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         recipients = parsed.data.recipients;
         cc = mergeCcRecipients(recipients, parsed.data.cc);
       } else {
+        actId = parsed.data.actId;
+        let saved: Awaited<ReturnType<typeof loadSavedAct>>;
+        try {
+          saved = await loadSavedAct(prisma, actId);
+        } catch (error) {
+          return savedActFailure(app, prisma, reply, error, "Не удалось прочитать сохранённый АВР.");
+        }
+        if (!saved || extractSiteNumber(saved.entry.siteNumber) !== parsed.data.siteNumber) {
+          return reply.code(409).send({ error: "Сохранённый АВР не найден для этой площадки. Откройте предпросмотр заново." });
+        }
         const recipient = await loadActRecipient(prisma);
         if (!recipient) return reply.code(409).send({ error: "Выберите активного получателя в настройках актирования." });
         if (recipient.email !== parsed.data.recipients[0]) {
@@ -605,6 +693,11 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
 
       try {
         const result = await sendLetter({ subject: parsed.data.subject, body: inline.body }, recipients, cc, smtpSettings, [...attachments, ...inline.attachments]);
+        if (actId) {
+          const delivery = await saveDeliveryStatus(app, prisma, actId, "letter");
+          annotateLog(request, { message: "Письмо АВР отправлено.", details: { actId, recipientCount: recipients.length } });
+          return { sent: true, recipients, cc, messageId: result.messageId, ...delivery };
+        }
         void recordLog(prisma, {
           ...logBase,
           action: `POST ${prefix}/send`,
@@ -613,8 +706,13 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         });
         return { sent: true, recipients, cc, messageId: result.messageId };
       } catch (error) {
-        app.log.error({ err: error }, "Could not send coordination letter");
         const message = describeSendError(error);
+        if (actId) {
+          app.log.error({ actId }, "Could not send coordination act letter");
+          annotateLog(request, { message, level: "ERROR", details: { actId } });
+          return reply.code(502).send({ error: message });
+        }
+        app.log.error({ err: error }, "Could not send coordination letter");
         void recordLog(prisma, {
           ...logBase,
           level: "ERROR",

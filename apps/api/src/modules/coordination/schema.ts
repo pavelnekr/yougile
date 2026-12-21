@@ -62,7 +62,10 @@ const letterSendFields = z.object({
     .max(750_000, "Текст письма не должен превышать 750 000 символов.")
 });
 
+export const savedActIdSchema = z.string().regex(/^[a-f0-9]{64}$/, "Выберите сохранённый АВР.");
+
 export const sendActLetterSchema = letterSendFields.extend({
+  actId: savedActIdSchema,
   recipients: z.tuple([emailSchema]),
   cc: z.tuple([]).default([])
 });

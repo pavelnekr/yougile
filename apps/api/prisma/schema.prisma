@@ -97,6 +97,17 @@ model PortalUser {
   @@index([managerId])
 }
 
+model CoordinationAct {
+  id                 String    @id
+  summaryCiphertext  String    @db.Text
+  workbookCiphertext String    @db.Text
+  actSentAt          DateTime?
+  letterSentAt       DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([createdAt, id])
+}
+
 model Ltp2Vacation {
   id         String     @id @default(cuid())
   employeeId String

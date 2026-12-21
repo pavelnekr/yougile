@@ -46,7 +46,7 @@ test("uses editable act variables in the subject and safely escapes them in the 
 
 test("builds all three act letter variants from workbook rows requiring replacement", async () => {
   const { default: ExcelJS } = await import("exceljs");
-  const { parseActWorkbook, readActLetterRows } = await import("../src/modules/coordination/letter-xlsx.js");
+  const { parseActWorkbook, readActLetterRows, readActSummaryRows } = await import("../src/modules/coordination/letter-xlsx.js");
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("АВР");
   sheet.addRows([
@@ -88,6 +88,11 @@ test("builds all three act letter variants from workbook rows requiring replacem
     ["Первое", "0001", "Модуль <A>", "0002"],
     ["Первое", "0003", "", ""]
   ]);
+  const summaryRows = readActSummaryRows(entries[0]);
+  assert.equal(summaryRows.length, 3);
+  assert.ok(summaryRows[0].includes("Модуль <A>"));
+  assert.ok(summaryRows[1].includes("0003"));
+  assert.ok(summaryRows[2].includes("Замена не потребовалась"));
   const equipmentTable = buildLetter({
     avrNumber: "1", site: "101", equipment: [], steps: []
   }, entries[0], { ...template, body: "{{equipmentTable}}" }, undefined, readActLetterRows(entries[0])).body;

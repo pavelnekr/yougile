@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import multipart from "@fastify/multipart";
+import { Prisma, type CoordinationAct, type PrismaClient } from "@prisma/client";
+import ExcelJS from "exceljs";
+import Fastify from "fastify";
+import nodemailer from "nodemailer";
+
+process.env.DATABASE_URL ??= "postgresql://localhost/test";
+process.env.REDIS_URL ??= "redis://localhost:6379";
+process.env.JWT_SECRET ??= "test-only-secret-for-saved-acts-tests";
+process.env.YOUGILE_API_URL ??= "https://example.test";
+process.env.YOUGILE_TOKEN_ENCRYPTION_KEY = "ab".repeat(32);
+
+const { registerCoordinationRoutes } = await import("../src/modules/coordination/routes.js");
+const { registerLogHooks } = await import("../src/modules/logs/service.js");
+const prefix = "/api/coordination/acts";
+const recipient = "recipient@example.test";
+
+async function workbookUpload(avrNumbers: string, equipmentName: string) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Тест");
+  sheet.addRow(["№", "ID УС", "ФО", "Гарантия / ПГСО", "Наименование оборудования",
+    "SN демонтированного оборудования", "Наименование оборудования, предоставленного для замены",
+    "S/N предоставленного для замены", "Замена не потребовалась"]);
+  sheet.addRow(["802", "001153", "ЦФО", "ПГСО", equipmentName, "test-serial", "Replacement", "test-replacement-serial"]);
+  sheet.addRow(["802", "001153", "ЦФО", "ПГСО", "", "", "Return item", "test-return-serial", "Замена не потребовалась"]);
+  sheet.addRow(["843", "000001", "ЦФО", "гарантия", "Excluded equipment"]);
+  const boundary = "coordination-test-upload";
+  return {
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+    payload: Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="avrNumbers"\r\n\r\n${avrNumbers}\r\n` +
+        `--${boundary}\r\nContent-Disposition: form-data; name="data"; filename="workbook-fixture.xlsm"\r\n` +
+        "Content-Type: application/vnd.ms-excel.sheet.macroEnabled.12\r\n\r\n"),
+      Buffer.from(await workbook.xlsx.writeBuffer()),
+      Buffer.from(`\r\n--${boundary}--\r\n`)
+    ])
+  };
+}
+
+test("saved AVR snapshots are encrypted, reopen across operators and retain both delivery statuses", async (t) => {
+  const rows = new Map<string, CoordinationAct>();
+  const logs: unknown[] = [];
+  let missingTable = false;
+  type Snapshot = Pick<CoordinationAct, "summaryCiphertext" | "workbookCiphertext">;
+  const settings = new Map<string, unknown>([
+    ["coordination:acts:defaults", { activeEmployee: 0, employees: [{ name: "Test recipient", email: recipient }, null] }],
+    ["coordination:letter-template:acts", { subject: "АВР {{avrNumber}}", body: "<p>{{equipmentList}}</p>" }],
+    ["coordination:smtp-settings", { host: "smtp.example.test", from: "sender@example.test" }]
+  ]);
+  const prisma = {
+    $transaction: (operations: Promise<unknown>[]) => Promise.all(operations),
+    appSetting: { findUnique: async ({ where }: { where: { key: string } }) => ({ value: settings.get(where.key) }) },
+    portalLog: { create: async ({ data }: { data: unknown }) => { logs.push(data); } },
+    coordinationAct: {
+      findMany: async () => [...rows.values()],
+      findUnique: async ({ where }: { where: { id: string } }) => rows.get(where.id) ?? null,
+      upsert: async ({ where, update }: { where: { id: string }; update: Snapshot }) => {
+        if (missingTable) throw new Prisma.PrismaClientKnownRequestError("Table missing", { clientVersion: "test", code: "P2021" });
+        const current = rows.get(where.id) ?? { id: where.id, createdAt: new Date(), actSentAt: null, letterSentAt: null };
+        const row = { ...current, ...update };
+        rows.set(row.id, row);
+        return row;
+      },
+      update: async ({ where, data }: { where: { id: string }; data: Partial<CoordinationAct> }) => {
+        const row = { ...rows.get(where.id)!, ...data };
+        rows.set(row.id, row);
+        return row;
+      }
+    }
+  } as unknown as PrismaClient;
+  const server = Fastify();
+  t.after(() => server.close());
+  await server.register(multipart);
+  registerLogHooks(server, prisma);
+  server.addHook("preHandler", async (request) => {
+    const role = request.headers["x-test-role"] === "VIEWER" ? "VIEWER" : "OPERATOR";
+    const login = String(request.headers["x-test-operator"] ?? "first");
+    request.sessionUser = { id: login, login, role, workspaces: ["COORDINATION"] } as typeof request.sessionUser;
+  });
+  await registerCoordinationRoutes(server, prisma);
+
+  let rejectSend = true;
+  const mails: { to: string; attachments?: { filename: string }[] }[] = [];
+  t.mock.method(nodemailer, "createTransport", () => ({
+    async sendMail(mail: typeof mails[number]) {
+      if (rejectSend) throw new Error("Test SMTP rejected the message");
+      mails.push(mail);
+      return { messageId: "test-message" };
+    },
+    close() {}
+  }));
+
+  const invalid = await server.inject({ method: "POST", url: `${prefix}/saved`, ...await workbookUpload("802,999", "Test equipment") });
+  assert.equal(invalid.statusCode, 422, invalid.body);
+  assert.equal(rows.size, 0);
+  const upload = await workbookUpload("802,802", "Test equipment");
+  const forbidden = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload, headers: { ...upload.headers, "x-test-role": "VIEWER" } });
+  assert.equal(forbidden.statusCode, 403, forbidden.body);
+  const saved = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const { id } = saved.json().entries[0];
+  assert.deepEqual(saved.json().entries, [{ id, avrNumber: "802", siteNumber: "001153", returnEquipmentCount: 1, actSentAt: null, letterSentAt: null }]);
+  const row = rows.get(id)!;
+  assert.match(row.workbookCiphertext, /^v1:/);
+  assert.match(row.summaryCiphertext, /^v1:/);
+  assert.doesNotMatch(JSON.stringify(row), /Test equipment|test-serial|001153|workbook-fixture/);
+
+  const secondOperator = { "x-test-operator": "second" };
+  const list = await server.inject({ url: `${prefix}/saved`, headers: secondOperator });
+  assert.deepEqual(list.json(), saved.json());
+  const summary = await server.inject({ method: "POST", url: `${prefix}/summary`, payload: { actId: id }, headers: secondOperator });
+  assert.equal(summary.statusCode, 200, summary.body);
+  assert.match(summary.body, /Test equipment/);
+  const preview = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id }, headers: secondOperator });
+  assert.equal(preview.statusCode, 200, preview.body);
+  const { subject, body, siteNumber, recipients } = preview.json();
+  const send = () => server.inject({ method: "POST", url: `${prefix}/send`, payload: { actId: id, subject, body, siteNumber, recipients }, headers: secondOperator });
+  assert.equal((await send()).statusCode, 502);
+  assert.equal(rows.get(id)?.letterSentAt, null);
+  rejectSend = false;
+  const letter = await send();
+  assert.equal(letter.statusCode, 200, letter.body);
+  assert.ok(letter.json().act.letterSentAt);
+  assert.equal(letter.json().act.actSentAt, null);
+  const act = await server.inject({ method: "POST", url: `${prefix}/equipment-return-act/send`, payload: { actId: id, recipient } });
+  assert.equal(act.statusCode, 200, act.body);
+  assert.ok(act.json().act.actSentAt);
+  assert.equal(act.json().act.letterSentAt, letter.json().act.letterSentAt);
+  assert.equal(mails.length, 2);
+  assert.equal(mails[1].to, recipient);
+  assert.match(mails[1].attachments?.[0].filename ?? "", /\.docx$/);
+
+  const replacement = await server.inject({ method: "POST", url: `${prefix}/saved`, ...await workbookUpload("802", "Updated equipment") });
+  assert.equal(replacement.statusCode, 200, replacement.body);
+  assert.deepEqual(replacement.json().entries, [act.json().act]);
+  const updated = await server.inject({ method: "POST", url: `${prefix}/summary`, payload: { actId: id } });
+  assert.match(updated.body, /Updated equipment/);
+  assert.doesNotMatch(updated.body, /Test equipment/);
+  assert.doesNotMatch(JSON.stringify(logs), /recipient@example|Test equipment|Updated equipment|001153|workbook-fixture/);
+
+  missingTable = true;
+  const unavailable = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });
+  assert.equal(unavailable.statusCode, 503, unavailable.body);
+  assert.match(unavailable.json().error, /применить миграцию/);
+});

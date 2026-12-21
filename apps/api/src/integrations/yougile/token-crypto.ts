@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { config } from "../../config.js";
 
 const nonceBytes = 12;
@@ -119,6 +119,21 @@ export function encryptCoordinationCc(value: string) {
 
 export function decryptCoordinationCc(value: string) {
   return decryptWithAad(value, "coordination-cc-directory:v1", "coordination CC directory");
+}
+
+export function coordinationActId(avrNumber: string, siteNumber: string) {
+  return createHmac("sha256", getEncryptionKey())
+    .update("coordination-act-id:v1:")
+    .update(JSON.stringify([avrNumber, siteNumber]))
+    .digest("hex");
+}
+
+export function encryptCoordinationAct(value: string, id: string, part: "summary" | "workbook") {
+  return encryptWithAad(value, `coordination-act:${id}:${part}:v1`);
+}
+
+export function decryptCoordinationAct(value: string, id: string, part: "summary" | "workbook") {
+  return decryptWithAad(value, `coordination-act:${id}:${part}:v1`, "coordination act");
 }
 
 export type PortalColumnScope = "plan" | "avr";

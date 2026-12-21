@@ -6,6 +6,7 @@ import {
   Code2,
   Download,
   Eye,
+  FileText,
   LoaderCircle,
   Mail,
   RefreshCw,
@@ -15,7 +16,7 @@ import {
 } from "lucide-react";
 import { useStepScroll } from "./useStepScroll";
 import { apiFetch } from "./apiClient";
-import { CoordinationActDialog, CoordinationActScenarioCards, type CoordinationActScenario } from "./CoordinationActScenarios";
+import { CoordinationActDialog, type CoordinationActScenario } from "./CoordinationActScenarios";
 import EquipmentReturnPreview from "./EquipmentReturnPreview";
 import { sanitizeEditorHtml } from "./sanitizeEditorHtml";
 import { insertLetterLineBreak } from "./coordinationEditor";
@@ -30,12 +31,29 @@ const regionOptions = ["ЦФО", "СЗФО", "СФО", "ЮФО", "ЮСКФО", "
 type ActRecipient = { name: string; email: string };
 type CoordinationConfig = { smtpConfigured: boolean; actRecipient?: ActRecipient | null };
 type ActWorkbookOption = { siteNumber: string; avrNumber: string };
+type SavedAct = ActWorkbookOption & { id: string; returnEquipmentCount: number; actSentAt: string | null; letterSentAt: string | null };
+const actStatusLabels = {
+  pending: "В работе",
+  act: "Акт возврата отправлен",
+  letter: "Письмо АВР отправлено",
+  both: "Акт и письмо отправлены"
+};
+type ActStatus = keyof typeof actStatusLabels;
+
+function savedActStatus(act: SavedAct): ActStatus {
+  if (act.actSentAt && act.letterSentAt) return "both";
+  if (act.actSentAt) return "act";
+  if (act.letterSentAt) return "letter";
+  return "pending";
+}
+
+type SavedActsResponse = { entries?: SavedAct[]; error?: string };
+type ActDelivery = { act?: SavedAct; statusWarning?: string };
 type CoordinationWorkStep = "summary" | "preview" | "equipment-return-act" | "equipment-return-act/preview" | "equipment-return-act/send";
 type ActWorkSummary = ActWorkbookOption & {
   region: string;
   columns: string[];
   workRows: string[][];
-  returnEquipmentCount: number;
 };
 type LetterPreview = {
   subject: string;
@@ -91,7 +109,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 }) {
   const isActs = scenario === "acts";
   const [openActScenario, setOpenActScenario] = useState<CoordinationActScenario | null>(null);
-  const actScenario = routeActScenario ?? openActScenario;
+  const actScenario = openActScenario;
   const fileAccept = isActs
     ? ".xlsm,.xlsx,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     : ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -105,7 +123,14 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const [file, setFile] = useState<File | null>(null);
   const [actOptions, setActOptions] = useState<ActWorkbookOption[]>([]);
-  const [actSite, setActSite] = useState("");
+  const [savedActs, setSavedActs] = useState<SavedAct[]>([]);
+  const [savedActQuery, setSavedActQuery] = useState("");
+  const [savedActStatusFilter, setSavedActStatusFilter] = useState("all");
+  const [loadingSavedActs, setLoadingSavedActs] = useState(isActs);
+  const [savedActsError, setSavedActsError] = useState("");
+  const [savedActsReload, setSavedActsReload] = useState(0);
+  const [savingActs, setSavingActs] = useState(false);
+  const [documentAct, setDocumentAct] = useState<SavedAct | null>(null);
   const [actNumber, setActNumber] = useState("");
   const [inspectingWorkbook, setInspectingWorkbook] = useState(false);
   const [region, setRegion] = useState("");
@@ -129,11 +154,10 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const [pendingStep, setPendingStep] = useState<CoordinationWorkStep | null>(null);
   const [sending, setSending] = useState(false);
-  const busy = pendingStep !== null || (isActs && sending);
+  const busy = pendingStep !== null || (isActs && (sending || savingActs));
   const [error, setError] = useState("");
 
   const previewStepRef = useRef<HTMLDivElement>(null);
-  const summaryStepRef = useRef<HTMLElement>(null);
   const sentStepRef = useRef<HTMLDivElement>(null);
   const letterRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -145,7 +169,6 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const hoverCellRef = useRef<HTMLTableCellElement | null>(null);
   const stepKey = showLetter && sent ? "sent" : showPreview ? "preview" : null;
   useStepScroll(stepKey, stepKey === "sent" ? sentStepRef : previewStepRef);
-  useStepScroll(actSummary ? "summary" : null, summaryStepRef);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -165,21 +188,48 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     return () => controller.abort();
   }, [apiPrefix, actScenario]);
 
-  const matchingActs = actOptions.filter(({ siteNumber, avrNumber }) =>
-    siteNumber.startsWith(actSite.trim()) && avrNumber.startsWith(actNumber.trim())
+  useEffect(() => {
+    if (!isActs) return;
+    const controller = new AbortController();
+    setLoadingSavedActs(true);
+    setSavedActsError("");
+    const load = async () => {
+      try {
+        const response = await apiFetch(`${apiPrefix}/saved`, { signal: controller.signal });
+        const data = await response.json() as SavedActsResponse;
+        if (!response.ok || !data.entries) throw new Error(data.error ?? "Не удалось загрузить сохранённые АВР.");
+        if (!controller.signal.aborted) setSavedActs(data.entries);
+      } catch (reason) {
+        if (!controller.signal.aborted) setSavedActsError(errorMessage(reason));
+      } finally {
+        if (!controller.signal.aborted) setLoadingSavedActs(false);
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [isActs, apiPrefix, savedActsReload]);
+
+  const savedActSearch = savedActQuery.trim();
+  const visibleSavedActs = savedActs.filter((act) =>
+    (act.avrNumber.includes(savedActSearch) || act.siteNumber.includes(savedActSearch)) &&
+    (savedActStatusFilter === "all" || savedActStatus(act) === savedActStatusFilter)
   );
-  const showActSiteSuggestions = /^\d{2,}$/.test(actSite.trim());
-  const actSuggestionLimit = 8;
-  const actNumberQuery = actNumber.trim();
+  const availableNumbers = new Set(actOptions.map((option) => option.avrNumber));
+  const requestedNumbers = [...new Set(actNumber.split(",").map((number) => number.trim()).filter(Boolean))];
+  const missingNumbers = requestedNumbers.filter((number) => !availableNumbers.has(number));
+  const lastComma = actNumber.lastIndexOf(",");
+  const lastNumberInput = actNumber.slice(lastComma + 1);
+  const actNumberPrefix = actNumber.slice(0, actNumber.length - lastNumberInput.trimStart().length);
+  const actNumberQuery = lastNumberInput.trim();
   const actNumberSuggestions = /^\d{2,}$/.test(actNumberQuery)
-    ? [...new Set(actOptions.map(({ avrNumber }) => avrNumber)
-        .filter((number) => number !== actNumberQuery && number.startsWith(actNumberQuery)))].slice(0, actSuggestionLimit)
+    ? [...availableNumbers].filter((number) => !requestedNumbers.includes(number) && number.startsWith(actNumberQuery)).slice(0, 8)
     : [];
-  const canBuild = Boolean(file && (isActs ? actOptions.length && actNumber.trim() : region.trim() && contractor && workDate));
+  const canBuild = Boolean(file && region.trim() && contractor && workDate);
   const smtpReady = Boolean(config?.smtpConfigured);
 
-  const clearActSummary = () => {
-    setActSummary(null);
+  const clearDocument = () => {
+    setPreview(null);
+    setSent(null);
     setLetterAttachments([]);
     setReturnPreviewOpen(false);
     setReturnPreviewHtml("");
@@ -187,17 +237,14 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   };
 
   const invalidatePreview = () => {
-    setPreview(null);
-    if (isActs) clearActSummary();
-    if (isActs) setSent(null);
+    clearDocument();
+    if (isActs) setActSummary(null);
     setError("");
   };
 
   const changeActNumber = (value: string) => {
-    const candidates = actOptions.filter(({ avrNumber }) => avrNumber === value.trim());
     setActNumber(value);
-    setActSite(candidates.length === 1 ? candidates[0].siteNumber : "");
-    invalidatePreview();
+    setError("");
   };
 
   const chooseFile = async (next: File) => {
@@ -205,7 +252,6 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     invalidatePreview();
     if (!isActs) return;
     setActOptions([]);
-    setActSite("");
     setActNumber("");
     setSent(null);
     setInspectingWorkbook(true);
@@ -217,7 +263,6 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       if (!response.ok || !data.entries) throw new Error(data.error ?? "Не удалось прочитать книгу Excel.");
       setActOptions(data.entries);
       if (data.entries.length === 1) {
-        setActSite(data.entries[0].siteNumber);
         setActNumber(data.entries[0].avrNumber);
       }
     } catch (reason) {
@@ -227,50 +272,61 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     }
   };
 
-  const loadWorkStep = async (step: CoordinationWorkStep) => {
-    if (!file || !canBuild || busy) return;
-    let selectedAct: ActWorkbookOption | undefined;
-    if (isActs) {
-      const avrNumber = actNumber.trim();
-      const siteNumber = actSite.trim();
-      const candidates = actOptions.filter((entry) => entry.avrNumber === avrNumber);
-      if (!candidates.length) {
-        setError("Такого номера АВР нет в загруженном файле.");
-        return;
-      }
-      selectedAct = siteNumber ? candidates.find((entry) => entry.siteNumber === siteNumber) : undefined;
-      if (!siteNumber && candidates.length === 1) {
-        selectedAct = candidates[0];
-        setActSite(selectedAct.siteNumber);
-      }
-      if (!selectedAct) {
-        setError(siteNumber
-          ? "Этот номер площадки не связан с указанным АВР. Выберите площадку из подсказок."
-          : "Для этого номера АВР найдено несколько площадок. Укажите номер площадки.");
-        return;
-      }
+  const saveSelectedActs = async () => {
+    if (!file || busy || loadingSavedActs || !requestedNumbers.length || missingNumbers.length || !canSendAct) return;
+    setSavingActs(true);
+    setError("");
+    try {
+      const body = new FormData();
+      body.append("data", file);
+      body.append("avrNumbers", requestedNumbers.join(","));
+      const response = await apiFetch(`${apiPrefix}/saved`, { method: "POST", body });
+      const data = await response.json() as SavedActsResponse;
+      if (!response.ok || !data.entries) throw new Error(data.error ?? "Не удалось сохранить АВР.");
+      setSavedActs(data.entries);
+      setSavedActsError("");
+      setActSummary(null);
+      setActNumber("");
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSavingActs(false);
     }
+  };
+
+  const applyDelivery = ({ act, statusWarning }: ActDelivery) => {
+    if (act) setSavedActs((current) => current.map((item) => item.id === act.id ? act : item));
+    if (statusWarning) setError(statusWarning);
+  };
+
+  const loadWorkStep = async (step: CoordinationWorkStep, selectedAct = documentAct) => {
+    if (busy || (isActs ? !selectedAct : !canBuild)) return;
     setPendingStep(step);
     setError("");
     if (step === "summary" || step === "preview") {
       setPreview(null);
       setSent(null);
     }
-    if (step === "summary") clearActSummary();
+    if (step === "summary") setActSummary(null);
     if (step === "equipment-return-act/send") setReturnSentRecipient("");
     try {
-      const body = new FormData();
-      body.append("data", file);
+      let request: RequestInit;
       if (selectedAct) {
-        body.append("siteNumber", selectedAct.siteNumber);
-        body.append("avrNumber", selectedAct.avrNumber);
+        request = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ actId: selectedAct.id, recipient: step === "equipment-return-act/send" ? config?.actRecipient?.email : undefined })
+        };
       } else {
+        if (!file) return;
+        const body = new FormData();
+        body.append("data", file);
         body.append("region", region.trim());
         body.append("contractor", contractor);
         body.append("workDate", workDate);
+        request = { method: "POST", body };
       }
-      if (step === "equipment-return-act/send") body.append("recipient", config?.actRecipient?.email ?? "");
-      const response = await apiFetch(`${apiPrefix}/${step}`, { method: "POST", body });
+      const response = await apiFetch(`${apiPrefix}/${step}`, request);
       if (!response.ok) {
         const data = await response.json() as { error?: string; actRecipient?: ActRecipient | null };
         if (step === "equipment-return-act/send" && data.actRecipient !== undefined) {
@@ -293,8 +349,9 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         return;
       }
       if (step === "equipment-return-act/send") {
-        const data = await response.json() as { recipient: string };
+        const data = await response.json() as { recipient: string } & ActDelivery;
         setReturnSentRecipient(data.recipient);
+        applyDelivery(data);
         return;
       }
       if (step === "summary") {
@@ -319,7 +376,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   };
 
   const sendLetter = async () => {
-    if (!preview || sending) return;
+    if (!preview || sending || (isActs && (!documentAct || !canSendAct))) return;
     setSending(true);
     setError("");
     try {
@@ -327,6 +384,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         subject: preview.subject,
         body: preview.body,
         siteNumber: preview.siteNumber,
+        actId: documentAct?.id,
         directoryImportedAt: preview.directoryImportedAt,
         recipients: parseRecipientInput(recipientInput),
         cc: parseRecipientInput(ccInput)
@@ -339,11 +397,12 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         request = { method: "POST", body: form };
       }
       const response = await apiFetch(`${apiPrefix}/send`, request);
-      const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string; actRecipient?: string };
+      const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string; actRecipient?: string } & ActDelivery;
       if (isActs && response.status === 409 && data.actRecipient) setRecipientInput(data.actRecipient);
       if (!response.ok || !data.sent) throw new Error(data.error ?? "Не удалось отправить письмо.");
       setSent({ recipients: data.recipients ?? [], cc: data.cc ?? [], subject: preview.subject });
       setPreview(null);
+      applyDelivery(data);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -354,13 +413,13 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const resetAll = () => {
     setFile(null);
     setActOptions([]);
-    setActSite("");
     setActNumber("");
     setRegion("");
     setContractor("");
     setWorkDate("");
     setPreview(null);
-    clearActSummary();
+    setActSummary(null);
+    clearDocument();
     setRecipientInput("");
     setCcInput("");
     setSent(null);
@@ -546,7 +605,16 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     if (busy) return;
     setError("");
     setOpenActScenario(null);
+    setDocumentAct(null);
+    clearDocument();
     if (routeActScenario) onBack();
+  };
+
+  const openDocument = (option: SavedAct, mode: CoordinationActScenario) => {
+    clearDocument();
+    setError("");
+    setDocumentAct(option);
+    setOpenActScenario(mode);
   };
 
   return (
@@ -572,12 +640,13 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
       {(!sent || isActs) && (
         <>
+          {(!isActs || canSendAct) && (
           <div className="panel coordination-form-panel">
             <div className="assignment-panel-heading">
               <div>
                 <h2>{isActs ? "Исходные данные" : "1. Данные письма"}</h2>
                 <p>{isActs
-                  ? "Укажите номер АВР из загруженного файла. Номер площадки нужен, если у АВР несколько площадок."
+                  ? "Загрузите книгу Excel и укажите номера АВР через запятую."
                   : "Из документа извлекаются номер АВР, площадка, список оборудования и алгоритм работ."}</p>
               </div>
               {file && <button className="text-button" disabled={busy || inspectingWorkbook} onClick={resetAll}>Сбросить</button>}
@@ -601,26 +670,27 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               />
             </label>
 
-            {isActs ? <div className="coordination-fields coordination-act-fields">
+            {isActs ? <form className="coordination-fields coordination-act-fields" onSubmit={(event) => {
+              event.preventDefault();
+              void saveSelectedActs();
+            }}>
               <label className="field-label" htmlFor="coordination-act-number">
-                <span>Номер АВР</span>
-                <input id="coordination-act-number" list={actNumberSuggestions.length ? "coordination-act-numbers" : undefined} inputMode="numeric" autoComplete="off"
-                  placeholder="Введите первые две цифры" value={actNumber} disabled={busy || !actOptions.length}
+                <span>Номера АВР</span>
+                <input id="coordination-act-number" list={actNumberSuggestions.length ? "coordination-act-numbers" : undefined} autoComplete="off"
+                  placeholder="802, 843, 856" value={actNumber} disabled={busy || !actOptions.length}
                   onChange={(event) => changeActNumber(event.target.value)} />
                 {actNumberSuggestions.length > 0 && <datalist id="coordination-act-numbers">
-                  {actNumberSuggestions.map((number) => <option key={number} value={number} />)}
+                  {actNumberSuggestions.map((number) => <option key={number} value={actNumberPrefix + number} />)}
                 </datalist>}
               </label>
-              <label className="field-label" htmlFor="coordination-act-site">
-                <span>Номер площадки</span>
-                <input id="coordination-act-site" list={showActSiteSuggestions ? "coordination-act-sites" : undefined} inputMode="numeric" autoComplete="off"
-                  placeholder="Введите первые две цифры" value={actSite} disabled={busy || !actOptions.length}
-                  onChange={(event) => { setActSite(event.target.value); invalidatePreview(); }} />
-                {showActSiteSuggestions && <datalist id="coordination-act-sites">
-                  {[...new Set(matchingActs.map(({ siteNumber }) => siteNumber))].slice(0, actSuggestionLimit).map((site) => <option key={site} value={site} />)}
-                </datalist>}
-              </label>
-            </div> : <div className="coordination-fields">
+              {missingNumbers.length > 0 && (
+                <span className="coordination-form-hint coordination-act-missing">В книге Excel не найдены АВР № {missingNumbers.join(", ")}.</span>
+              )}
+              <button type="submit" className="btn-primary coordination-build-button"
+                disabled={busy || inspectingWorkbook || loadingSavedActs || !requestedNumbers.length || missingNumbers.length > 0}>
+                {savingActs ? "Сохраняем…" : "Сохранить АВР"}
+              </button>
+            </form> : <div className="coordination-fields">
               <label className="field-label" htmlFor="coordination-region">
                 <span>Регион</span>
                 <select
@@ -657,63 +727,120 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               </label>
             </div>}
 
-            <button className="btn-primary coordination-build-button" disabled={busy || !canBuild} onClick={() => void loadWorkStep(isActs ? "summary" : "preview")}>
-              {pendingStep === (isActs ? "summary" : "preview")
-                ? <><LoaderCircle size={15} className="template-spinner" /> {isActs ? "Загружаем сводку…" : "Собираем письмо…"}</>
-                : <><Send size={15} /> {isActs ? "Вывести сводку по работам" : preview ? "Пересобрать письмо" : "Сформировать письмо"}</>}
-            </button>
-            {!canBuild && !busy && !inspectingWorkbook && !error && (
-              <span className="coordination-form-hint">{isActs
-                ? !file ? "Загрузите книгу Excel." : "Укажите номер АВР."
-                : "Загрузите DOCX-файл и заполните регион, подрядчика и день работ."}</span>
+            {!isActs && <button className="btn-primary coordination-build-button" disabled={busy || !canBuild} onClick={() => void loadWorkStep("preview")}>
+              {pendingStep === "preview"
+                ? <><LoaderCircle size={15} className="template-spinner" /> Собираем письмо…</>
+                : <><Send size={15} /> {preview ? "Пересобрать письмо" : "Сформировать письмо"}</>}
+            </button>}
+            {!isActs && !canBuild && !busy && !error && (
+              <span className="coordination-form-hint">Загрузите DOCX-файл и заполните регион, подрядчика и день работ.</span>
             )}
           </div>
+          )}
 
           {!isActs && configError && <div className="assignment-error"><AlertCircle size={15} />{configError}</div>}
 
-          {actSummary && (
-            <section className="panel coordination-preview-panel" ref={summaryStepRef} aria-labelledby="coordination-summary-title">
-              <div className="assignment-panel-heading">
-                <div>
-                  <h2 id="coordination-summary-title">Сводка по работам</h2>
-                  <p>АВР №{actSummary.avrNumber} · Площадка ID {actSummary.siteNumber}{actSummary.region && ` · ${actSummary.region}`}</p>
+          {isActs && loadingSavedActs && <p role="status">Загружаем сохранённые АВР…</p>}
+          {isActs && savedActsError && (
+            <div className="assignment-error" role="alert">
+              <AlertCircle size={15} />{savedActsError}
+              <button type="button" className="text-button" disabled={busy} onClick={() => setSavedActsReload((value) => value + 1)}>Повторить</button>
+            </div>
+          )}
+          {isActs && !loadingSavedActs && !savedActsError && !savedActs.length && <p>Сохранённых АВР пока нет.</p>}
+          {isActs && savedActs.length > 0 && (
+            <section className="panel coordination-saved-acts" aria-labelledby="coordination-saved-acts-title">
+              <div className="coordination-act-filters">
+                <div className="assignment-panel-heading">
+                  <h2 id="coordination-saved-acts-title">Сохранённые АВР</h2>
+                  <p role="status">Показано {visibleSavedActs.length} из {savedActs.length}</p>
+                </div>
+                <div className="coordination-act-filter-controls">
+                  <label className="field-label">
+                    <span>Номер АВР или ID площадки</span>
+                    <input type="search" inputMode="numeric" value={savedActQuery}
+                      onChange={(event) => setSavedActQuery(event.target.value)} />
+                  </label>
+                  <label className="field-label">
+                    <span>Статус</span>
+                    <select value={savedActStatusFilter} onChange={(event) => setSavedActStatusFilter(event.target.value)}>
+                      <option value="all">Все статусы</option>
+                      {Object.entries(actStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" className="outline-button" disabled={!savedActQuery && savedActStatusFilter === "all"}
+                    onClick={() => { setSavedActQuery(""); setSavedActStatusFilter("all"); }}>
+                    Сбросить фильтры
+                  </button>
                 </div>
               </div>
-              <div className="operator-contacts-table-wrap coordination-summary-table-wrap" role="region" tabIndex={0} aria-label="Строки из книги Excel">
-                <table className="operator-contacts-table coordination-summary-table">
-                  <thead>
-                    <tr>
-                      {actSummary.columns.map((label) => (
-                        <th key={label} scope="col">{label}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {actSummary.workRows.map((row, index) => (
-                      <tr key={index}>
-                        {actSummary.columns.map((column, columnIndex) => <td key={column}>{row[columnIndex] || "—"}</td>)}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {visibleSavedActs.length === 0 ? (
+                <p className="coordination-act-no-results">По выбранным фильтрам АВР не найдены.</p>
+              ) : (
+                <ul className="coordination-act-list" aria-label="Результаты фильтрации">
+                  {visibleSavedActs.map((option) => {
+                    const number = option.avrNumber;
+                    const status = savedActStatus(option);
+                    const summary = actSummary?.avrNumber === number && actSummary.siteNumber === option.siteNumber ? actSummary : null;
+                    return (
+                      <li key={option.id}>
+                        <div className="coordination-act-row">
+                          <div className="coordination-act-row-start">
+                            <div className="coordination-act-list-label">
+                              <strong>АВР №{number}</strong>
+                              <span>Площадка ID {option.siteNumber}</span>
+                            </div>
+                            <button type="button" className="text-button coordination-act-summary-button" disabled={busy}
+                              aria-expanded={Boolean(summary)} aria-controls={summary ? "coordination-inline-summary" : undefined}
+                              onClick={() => summary ? setActSummary(null) : void loadWorkStep("summary", option)}>
+                              <Eye size={14} aria-hidden="true" /> Сводка
+                            </button>
+                            <span className="coordination-act-status" data-sent={status !== "pending"}>
+                              {actStatusLabels[status]}
+                            </span>
+                          </div>
+                          <div className="coordination-act-row-actions" role="group" aria-label={`Документы для АВР №${number}, площадка ${option.siteNumber}`}>
+                            {option.returnEquipmentCount > 0 && <button type="button" className="outline-button" disabled={busy}
+                              aria-haspopup="dialog"
+                              onClick={() => openDocument(option, "Акт возврата оборудования")}><FileText size={15} aria-hidden="true" /> Акт возврата оборудования</button>}
+                            <button type="button" className="outline-button" disabled={busy}
+                              aria-haspopup="dialog"
+                              onClick={() => openDocument(option, "Формирование письма АВР")}><Mail size={15} aria-hidden="true" /> Формирование письма</button>
+                          </div>
+                        </div>
+                        {summary && (
+                          <section id="coordination-inline-summary" className="coordination-act-inline-summary" aria-labelledby="coordination-summary-title">
+                            <h2 id="coordination-summary-title">Сводка по работам{summary.region && ` · ${summary.region}`}</h2>
+                            <div className="operator-contacts-table-wrap coordination-summary-table-wrap" role="region" tabIndex={0} aria-label="Строки из книги Excel">
+                              <table className="operator-contacts-table coordination-summary-table">
+                                <thead><tr>{summary.columns.map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+                                <tbody>
+                                  {summary.workRows.map((row, index) => (
+                                    <tr key={index}>
+                                      {summary.columns.map((column, columnIndex) => <td key={column}>{row[columnIndex] || "—"}</td>)}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </section>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </section>
           )}
-          {actSummary && (
-            <CoordinationActScenarioCards onOpen={(mode) => { setError(""); setOpenActScenario(mode); }} disabled={busy}
-              hasReturnEquipment={actSummary.returnEquipmentCount > 0} />
-          )}
+
         </>
       )}
       <CoordinationDocumentSurface scenario={actScenario}
-        context={actSummary && actScenario ? `АВР №${actSummary.avrNumber} · Площадка ID ${actSummary.siteNumber}` : undefined}
+        context={documentAct ? `АВР №${documentAct.avrNumber} · Площадка ID ${documentAct.siteNumber}` : undefined}
         busy={busy} onClose={closeActDialog}>
       {actScenario && error && <div className="assignment-error" role="alert"><AlertCircle size={15} />{error}</div>}
-      {actScenario && !actSummary && (
-        <div className="panel coordination-form-panel">Сначала сформируйте сводку по работам в «Актировании АВР».</div>
-      )}
-      {actSummary && actScenario === "Акт возврата оборудования" && (
-        actSummary.returnEquipmentCount > 0 ? (
+      {documentAct && actScenario === "Акт возврата оборудования" && (
+        documentAct.returnEquipmentCount > 0 ? (
           <>
             <section className="panel coordination-form-panel" aria-label="Акт возврата">
               <div className="coordination-preview-actions equipment-return-act-actions">
@@ -760,7 +887,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
           </>
         ) : <div className="panel coordination-form-panel">Нет позиций с отметкой «Замена не потребовалась».</div>
       )}
-      {actSummary && actScenario === "Формирование письма АВР" && (
+      {documentAct && actScenario === "Формирование письма АВР" && (
         <>
           {!sent && (
             <div className="panel coordination-form-panel">
@@ -773,7 +900,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 <Upload size={15} aria-hidden="true" /> Загрузить вложения
               </button>
               {letterAttachments.length > 0 && (
-                <ul aria-label="Вложения письма">
+                <ul className="coordination-letter-attachments" aria-label="Вложения письма">
                   {letterAttachments.map((attachment, index) => (
                     <li key={index}>
                       {attachment.name}{" "}
@@ -931,7 +1058,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               <div className="coordination-preview-actions">
                 <button
                   className="btn-primary"
-                  disabled={sending || !smtpReady || !preview.subject.trim() || !preview.body.trim()}
+                  disabled={sending || (isActs && !canSendAct) || !smtpReady || !preview.subject.trim() || !preview.body.trim()}
                   onClick={() => void sendLetter()}
                 >
                   {sending ? <><LoaderCircle size={15} className="template-spinner" /> Отправляем…</> : <><Send size={15} /> Отправить письмо</>}
@@ -962,7 +1089,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
             </span>
           </div>
           <div className="coordination-preview-actions">
-            <button className="outline-button" onClick={() => { resetAll(); if (isActs) closeActDialog(); }}><RefreshCw size={14} /> Новое письмо</button>
+            <button className="outline-button" onClick={isActs ? closeActDialog : resetAll}><RefreshCw size={14} /> Новое письмо</button>
           </div>
         </div>
       )}

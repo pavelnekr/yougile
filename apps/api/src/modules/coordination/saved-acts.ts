@@ -1,0 +1,48 @@
+import type { PrismaClient } from "@prisma/client";
+import { coordinationActId, decryptCoordinationAct, encryptCoordinationAct } from "../../integrations/yougile/token-crypto.js";
+import type { ActWorkbookEntry } from "./letter-xlsx.js";
+
+const listFields = { id: true, summaryCiphertext: true, actSentAt: true, letterSentAt: true } as const;
+type ActSummary = { avrNumber: string; siteNumber: string; returnEquipmentCount: number };
+type SavedWorkbook = { fileName: string; entry: Omit<ActWorkbookEntry, "equipment"> & { equipment: string[] } };
+
+function actListItem(row: { id: string; summaryCiphertext: string; actSentAt: Date | null; letterSentAt: Date | null }) {
+  const summary = JSON.parse(decryptCoordinationAct(row.summaryCiphertext, row.id, "summary")) as ActSummary;
+  return { ...summary, id: row.id, actSentAt: row.actSentAt, letterSentAt: row.letterSentAt };
+}
+
+export async function listSavedActs(prisma: PrismaClient) {
+  const rows = await prisma.coordinationAct.findMany({ select: listFields, orderBy: [{ createdAt: "desc" }, { id: "asc" }] });
+  return rows.map(actListItem);
+}
+
+export async function saveActs(prisma: PrismaClient, entries: ActWorkbookEntry[], fileName: string) {
+  const records = new Map(entries.map((entry) => {
+    const { avrNumber, siteNumber, returnEquipment, equipment } = entry;
+    const id = coordinationActId(avrNumber, siteNumber);
+    const summary: ActSummary = { avrNumber, siteNumber, returnEquipmentCount: returnEquipment.length };
+    const workbook: SavedWorkbook = { fileName, entry: { ...entry, equipment: [...equipment] } };
+    return [id, {
+      summaryCiphertext: encryptCoordinationAct(JSON.stringify(summary), id, "summary"),
+      workbookCiphertext: encryptCoordinationAct(JSON.stringify(workbook), id, "workbook")
+    }] as const;
+  }));
+  // Стабильный порядок обновлений для двух одновременно сохраняемых списков.
+  const sorted = [...records].sort(([left], [right]) => left.localeCompare(right));
+  await prisma.$transaction(sorted.map(([id, encrypted]) => prisma.coordinationAct.upsert({
+    where: { id }, create: { id, ...encrypted }, update: encrypted, select: { id: true }
+  })));
+}
+
+export async function loadSavedAct(prisma: PrismaClient, id: string) {
+  const row = await prisma.coordinationAct.findUnique({ where: { id }, select: { workbookCiphertext: true } });
+  if (!row) return null;
+  const { entry, fileName } = JSON.parse(decryptCoordinationAct(row.workbookCiphertext, id, "workbook")) as SavedWorkbook;
+  return { fileName, entry: { ...entry, equipment: new Set(entry.equipment) } };
+}
+
+export async function recordActDelivery(prisma: PrismaClient, id: string, kind: "act" | "letter") {
+  const sentAt = new Date();
+  const data = kind === "act" ? { actSentAt: sentAt } : { letterSentAt: sentAt };
+  return actListItem(await prisma.coordinationAct.update({ where: { id }, data, select: listFields }));
+}

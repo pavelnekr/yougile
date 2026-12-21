@@ -1259,9 +1259,41 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-landing-grid { grid-template-columns: repeat(auto-fit, minmax(280px, 360px)); }
 .coordination-scenario-grid .action-card { display: flex; flex-direction: column; }
 .coordination-scenario-grid .action-card-top { width: 100%; align-items: flex-start; }
-.coordination-acts-scenarios { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 360px)); justify-content: center; margin-top: 13px; }
-.coordination-acts-scenarios .action-card { align-items: center; justify-content: center; text-align: center; }
-.coordination-acts-scenarios .action-card-top { justify-content: center; }
+.coordination-saved-acts { min-width: 0; }
+.coordination-act-filters { display: grid; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.coordination-act-filters .assignment-panel-heading h2 { margin-bottom: 0; font-size: 11px; }
+.coordination-act-filter-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 7px 10px; }
+.coordination-act-filter-controls .field-label { flex: 0 1 200px; min-width: 0; gap: 5px; }
+.coordination-act-filter-controls :is(input, select, .outline-button) { height: 32px; min-height: 32px; }
+.coordination-act-filter-controls .outline-button { padding-inline: 10px; }
+.coordination-act-no-results { margin: 0; padding: 16px; color: var(--muted); font-size: 11px; }
+.coordination-act-list { margin: 0; padding: 0 14px; list-style: none; }
+.coordination-act-list > li { min-width: 0; padding: 7px 0; }
+.coordination-act-list > li + li { border-top: 1px solid var(--line); }
+.coordination-act-row, .coordination-act-row-start { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; }
+.coordination-act-row { justify-content: space-between; }
+.coordination-act-list-label { display: grid; min-width: 96px; gap: 2px; overflow-wrap: anywhere; }
+.coordination-act-list-label strong { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.coordination-act-list :is(.coordination-act-list-label span, li > span) { color: var(--coordination-muted, #586579); font-size: 10px; }
+.coordination-act-list li > span { margin-inline-start: 8px; }
+.coordination-act-status { padding: 2px 7px; border-radius: 999px; color: #596477; background: #f0f3f8; font-size: 10px; font-weight: 600; }
+.coordination-act-status[data-sent="true"] { color: #246448; background: #e5f3eb; }
+[data-theme="dark"] .coordination-act-status { color: var(--muted); background: #28374c; }
+[data-theme="dark"] .coordination-act-status[data-sent="true"] { color: #b0e4cb; background: #214538; }
+.coordination-act-row-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.coordination-act-list :is(.coordination-act-summary-button, .coordination-act-row-actions .outline-button) {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 29px; padding: 4px 7px; font-size: 10px;
+}
+.coordination-act-row-actions .outline-button { height: 32px; }
+.coordination-act-row button > svg { flex-shrink: 0; width: 13px; height: 13px; }
+@media (pointer: coarse) {
+  .coordination-act-filter-controls :is(input, select, .outline-button),
+  .coordination-act-list :is(.coordination-act-summary-button, .coordination-act-row-actions .outline-button) { min-height: 44px; }
+}
+.coordination-act-summary-button[aria-expanded="true"] { outline: 1px solid var(--blue); }
+.coordination-act-inline-summary { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+.coordination-act-inline-summary h2 { margin: 0 0 7px; font-size: 12px; font-weight: 650; }
+[data-theme="dark"] .coordination-act-list :is(.coordination-act-list-label span, li > span) { color: var(--muted); }
 .coordination-landing-divider { height: 1px; margin: 28px 0 24px; background: #e8ebf1; }
 .coordination-settings-group-title { margin: 0 0 14px; font: 700 14px "Segoe UI", sans-serif; color: #263146; }
 .coordination-settings-page {
@@ -1428,7 +1460,8 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-summary-table th { min-width: 88px; max-width: 220px; white-space: normal; }
 .coordination-summary-table :is(th, td):is(:nth-child(8), :nth-child(10)) { min-width: 155px; }
 .coordination-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
-.coordination-act-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.coordination-act-fields { grid-template-columns: minmax(0, 1fr); }
+.coordination-act-missing { overflow-wrap: anywhere; }
 .coordination-build-button { justify-self: start; }
 .coordination-form-hint { color: #929aaa; font-size: 9px; line-height: 1.5; }
 .coordination-meta { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -1672,13 +1705,16 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .dialog-icon { display: grid; flex: 0 0 auto; width: 34px; height: 34px; place-items: center; border-radius: 8px; color: #b5822f; background: #fdf5e7; }
 .dialog-heading h2 { margin: 0 0 3px; font: 700 13px "Segoe UI", sans-serif; }
 .dialog-heading p { overflow: hidden; margin: 0; color: #929aaa; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
-.coordination-act-dialog { width: min(920px, 100%); max-height: calc(100dvh - 40px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.dialog-overlay:has(> .coordination-act-dialog) { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.coordination-act-dialog { width: min(920px, 100%); max-height: 100%; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 .coordination-act-dialog > .dialog-heading { justify-content: space-between; gap: 12px; }
 .coordination-act-dialog > .dialog-heading h2 { font-size: 16px; }
 .coordination-act-dialog > .dialog-heading p { font-size: 11px; color: #596477; }
 .coordination-act-dialog > .dialog-heading .icon-button { flex: 0 0 auto; }
-.coordination-act-dialog-body { min-width: 0; overflow: auto; overscroll-behavior: contain; }
+.coordination-act-dialog-body { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .coordination-act-dialog-body > :first-child { margin-top: 0; }
+.coordination-act-dialog-body :is(.coordination-preview-panel, .coordination-result-panel) { scroll-margin-top: 8px; }
+.coordination-letter-attachments { overflow-wrap: anywhere; }
 .dialog-body { color: #5c6879; font-size: 9px; line-height: 1.6; }
 .dialog-body strong { color: #39445a; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; }

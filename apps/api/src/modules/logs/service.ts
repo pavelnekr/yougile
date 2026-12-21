@@ -301,7 +301,7 @@ export function registerLogHooks(app: FastifyInstance, prisma: PrismaClient): vo
       path: pathname,
       status,
       durationMs,
-      request: request.logDetails ?? request.body ?? null,
+      request: request.logDetails ?? (pathname.startsWith("/api/coordination/acts/") ? null : request.body) ?? null,
       error: detailError,
       entityId: request.logEntityId ?? null
     });
