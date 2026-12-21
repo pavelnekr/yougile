@@ -50,8 +50,12 @@ test("builds all three act letter variants from workbook rows requiring replacem
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("АВР");
   sheet.addRows([
-    ["№", "№ запроса", "ID УС", "Гарантия / ПГСО", "Наименование оборудования", "Замена не потребовалась"],
-    ["1", "11", "101", "Гарантия", "Первое"],
+    ["№", "№ запроса", "ID УС", "Гарантия / ПГСО", "Наименование оборудования", "Замена не потребовалась",
+      "SN демонтированного оборудования", "Наименование оборудования, предоставленного для замены", "S/N предоставленного для замены"],
+    ["1", "11", "101", "Гарантия", "Первое", "", "0001"],
+    ["1", "11", "101", "Гарантия", "Первое", "", "0001", "Модуль <A>", "0002"],
+    ["1", "11", "101", "Гарантия", "Первое", "", "0001", "Модуль <A>", "0002"],
+    ["1", "11", "101", "Гарантия", "Первое", "", "0003"],
     ["1", "11", "101", "ПГСО", "Исключить", "Замена не потребовалась"],
     ["2", "22", "102", "пгсо", "Второе"],
     ["3", "33", "103", "Гарантия", "Третье"],
@@ -69,17 +73,26 @@ test("builds all three act letter variants from workbook rows requiring replacem
     }
   };
   const render = (entry: typeof entries[number]) => {
-    const { coverage, requests } = readActLetterRows(entry);
-    assert.ok(coverage);
+    const rows = readActLetterRows(entry);
+    assert.ok(rows.coverage);
     return buildLetter({
       avrNumber: entry.avrNumber, site: entry.siteNumber, equipment: [], steps: []
-    }, entry, template, undefined, { coverage, requests }).body;
+    }, entry, template, undefined, rows).body;
   };
 
   assert.equal(render(entries[0]), "<p>В рамках договора <strong>ГАРАНТИИ</strong> <strong>03.12.2026г.</strong> проведены АВР по запросу № <strong>11</strong> на УС <strong>101</strong>.</p>");
   assert.equal(render(entries[1]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>08.12.2026г.</strong> проведены АВР по запросу № <strong>22</strong> на УС <strong>102</strong>.</p>");
   assert.equal(render(entries[2]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>08.12.2026г.</strong> и договора <strong>ГАРАНТИИ</strong> <strong>03.12.2026г.</strong> проведены АВР по запросу № <strong>33</strong> на УС <strong>103</strong>.</p>");
   assert.deepEqual(readActLetterRows(entries[0]).equipment, ["Первое"]);
+  assert.deepEqual(readActLetterRows(entries[0]).equipmentRows, [
+    ["Первое", "0001", "Модуль <A>", "0002"],
+    ["Первое", "0003", "", ""]
+  ]);
+  const equipmentTable = buildLetter({
+    avrNumber: "1", site: "101", equipment: [], steps: []
+  }, entries[0], { ...template, body: "{{equipmentTable}}" }, undefined, readActLetterRows(entries[0])).body;
+  assert.match(equipmentTable, /<td align="center">1<\/td><td>Первое<\/td><td>0001<\/td><td>Модуль &lt;A&gt;<\/td><td>0002<\/td>/);
+  assert.doesNotMatch(equipmentTable, /Исключить/);
   assert.equal(readActLetterRows(entries[3]).rowCount, 0);
   assert.equal(readActLetterRows(entries[4]).coverage, undefined);
 });

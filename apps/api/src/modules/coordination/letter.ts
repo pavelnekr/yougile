@@ -190,7 +190,7 @@ function formatWorkDate(value: string): string {
  * Собирает тему и HTML-тело письма по тому же шаблону, что и узел
  * «node-формирование_письма» из воркфлоу.
  */
-export function buildLetter(source: ParsedLetterSource, fields: { region: string; contractor: string; workDate: string }, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate, act?: { coverage: "warranty" | "pgso" | "mixed"; requests: string }): BuiltLetter {
+export function buildLetter(source: ParsedLetterSource, fields: { region: string; contractor: string; workDate: string }, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate, act?: { coverage?: "warranty" | "pgso" | "mixed"; requests: string; equipmentRows: string[][] }): BuiltLetter {
   const avrNumber = source.avrNumber ?? "";
   const site = source.site ?? "";
   const region = fields.region;
@@ -201,11 +201,23 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
   if (!source.avrNumber) warnings.push("В документе не найден номер АВР (формат «Исх-…/NNN») — он не попадёт в тему письма.");
   if (!source.site) warnings.push("В документе не найден идентификатор площадки («ID: …») — в письме будет пусто.");
   if (source.equipment.length === 0) warnings.push("Не найдена таблица оборудования — список замен будет пустым.");
-  if (source.steps.length === 0) warnings.push("Не найдена таблица регламента — алгоритм работ будет пустым.");
+  if (!act && source.steps.length === 0) warnings.push("Не найдена таблица регламента — алгоритм работ будет пустым.");
 
   const equipmentList = source.equipment
     .map((equipment, index) => `${index + 1}. ${escapeHtml(equipment.name)}`)
     .join("<br>");
+  const headers = [
+    "№ п/п",
+    "Наименование демонтированного оборудования",
+    "SN демонтированного оборудования",
+    "Наименование оборудования, предоставленного для замены",
+    "S/N предоставленного для замены"
+  ];
+  const equipmentTable = act?.equipmentRows.length
+    ? `<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%;"><thead><tr>${headers.map((header) => `<th scope="col">${header}</th>`).join("")}</tr></thead><tbody>${
+      act.equipmentRows.map((cells, index) => `<tr><td align="center">${index + 1}</td>${cells.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")
+    }</tbody></table>`
+    : "";
 
   const rows = source.steps.map((step, index) => `
     <tr>
@@ -244,7 +256,7 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
   const variables = template.variables ?? fallback.variables;
   let coverageText = "";
   let coverageHtml = "";
-  if (act && variables) {
+  if (act?.coverage && variables) {
     const contract = variables.pgsoContractNumber?.replace(/^№\s*/, "") || "";
     const describe = (html: boolean) => {
       const bold = (value: string) => html ? "<strong>" + escapeHtml(value) + "</strong>" : value;
@@ -263,12 +275,13 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
     warranty: variables.warranty.replace(/\r?\n/g, " "),
     pgso: variables.pgso.replace(/\r?\n/g, " ")
   } : templateValues);
+  const bodyValues = act ? { ...templateValues, equipmentTable } : templateValues;
   const body = render(template.body, variables ? {
-    ...templateValues,
+    ...bodyValues,
     coverage: coverageHtml,
     warranty: escapeHtml(variables.warranty).replace(/\r?\n/g, "<br>"),
     pgso: escapeHtml(variables.pgso).replace(/\r?\n/g, "<br>")
-  } : templateValues);
+  } : bodyValues);
 
   return {
     subject,

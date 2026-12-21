@@ -2,6 +2,13 @@ import ExcelJS from "exceljs";
 
 export const actCoverageColumn = "Гарантия / ПГСО";
 
+const equipmentColumns = [
+  "Наименование оборудования",
+  "SN демонтированного оборудования",
+  "Наименование оборудования, предоставленного для замены",
+  "S/N предоставленного для замены"
+];
+
 export const actSummaryColumns = [
   "№",
   "№ запроса",
@@ -10,10 +17,7 @@ export const actSummaryColumns = [
   actCoverageColumn,
   "Монтаж",
   "Дата проведения АВР (выезд на УС)",
-  "Наименование оборудования",
-  "SN демонтированного оборудования",
-  "Наименование оборудования, предоставленного для замены",
-  "S/N предоставленного для замены",
+  ...equipmentColumns,
   "Замена не потребовалась"
 ];
 
@@ -32,6 +36,28 @@ function normalizeHeader(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+function readEquipmentTableRows(rows: string[][]): string[][] {
+  const indexes = equipmentColumns.map((column) => actSummaryColumns.indexOf(column));
+  const entries = rows.map((row) => indexes.map((index) => row[index] ?? "")).filter((cells) => cells.some(Boolean));
+  const replaced = new Set(entries
+    .filter(([, serial, replacement, replacementSerial]) => serial && (replacement || replacementSerial))
+    .map(([name, serial]) => JSON.stringify([normalizeHeader(name), normalizeHeader(serial)])));
+  const seen = new Set<string>();
+
+  return entries.filter((cells) => {
+    const [name, serial, replacement, replacementSerial] = cells;
+    if (serial && !replacement && !replacementSerial &&
+        replaced.has(JSON.stringify([normalizeHeader(name), normalizeHeader(serial)]))) return false;
+
+    // Rows without serial numbers may describe separate units of the same model.
+    if (!serial && !replacementSerial) return true;
+    const key = JSON.stringify(cells.map(normalizeHeader));
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "avrNumber">) {
   const replacementIndex = actSummaryColumns.indexOf("Замена не потребовалась");
   const coverageIndex = actSummaryColumns.indexOf(actCoverageColumn);
@@ -46,6 +72,7 @@ export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "av
     rowCount: rows.length,
     coverage: valid ? (hasWarranty && hasPgso ? "mixed" as const : hasWarranty ? "warranty" as const : "pgso" as const) : undefined,
     equipment: [...new Set(rows.map((row) => row[equipmentIndex]).filter(Boolean))],
+    equipmentRows: readEquipmentTableRows(rows),
     requests: [...new Set(rows.map((row) => (row[requestIndex] ?? "").trim()).filter(Boolean))].join(", ") || entry.avrNumber
   };
 }

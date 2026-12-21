@@ -42,7 +42,7 @@ type LetterPreview = {
   body: string;
   fileName: string;
   siteNumber: string;
-  directoryImportedAt: string;
+  directoryImportedAt?: string;
   recipients: string[];
   ccRecipients: string[];
   extracted: {
@@ -339,7 +339,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         request = { method: "POST", body: form };
       }
       const response = await apiFetch(`${apiPrefix}/send`, request);
-      const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string };
+      const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string; actRecipient?: string };
+      if (isActs && response.status === 409 && data.actRecipient) setRecipientInput(data.actRecipient);
       if (!response.ok || !data.sent) throw new Error(data.error ?? "Не удалось отправить письмо.");
       setSent({ recipients: data.recipients ?? [], cc: data.cc ?? [], subject: preview.subject });
       setPreview(null);
@@ -787,7 +788,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
           {!preview && !sent && (
             <div className="panel coordination-form-panel">
               <button type="button" className="btn-primary coordination-build-button" disabled={busy} onClick={() => void loadWorkStep("preview")}>
-                <Mail size={15} aria-hidden="true" /> {pendingStep === "preview" ? "Собираем письмо…" : "Сформировать письмо"}
+                <Eye size={15} aria-hidden="true" /> {pendingStep === "preview" ? "Готовим предпросмотр…" : "Предпросмотр письма"}
               </button>
             </div>
           )}
@@ -808,7 +809,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 <span>{preview.extracted.avrNumber ? `АВР №${preview.extracted.avrNumber}` : "АВР не найден"}</span>
                 <span>{preview.extracted.site ? `Площадка ID ${preview.extracted.site}` : "Площадка не найдена"}</span>
                 <span>{countRu(preview.extracted.equipmentCount, equipmentForms)} оборудования</span>
-                <span>{countRu(preview.extracted.stepsCount, stepForms)} алгоритма</span>
+                {!isActs && <span>{countRu(preview.extracted.stepsCount, stepForms)} алгоритма</span>}
               </div>
 
               {preview.warnings.length > 0 && (
@@ -822,13 +823,15 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               <div className="coordination-address-fields">
                 <label className="field-label" htmlFor="coordination-recipients">
                   <span>Кому</span>
-                  <textarea id="coordination-recipients" value={recipientInput} rows={2} maxLength={3000} disabled={sending} placeholder="Адреса через точку с запятой или с новой строки" onChange={(event) => setRecipientInput(event.target.value)} />
+                  <textarea id="coordination-recipients" value={recipientInput} rows={isActs ? 1 : 2} maxLength={3000} disabled={sending} readOnly={isActs} placeholder="Адреса через точку с запятой или с новой строки" onChange={(event) => setRecipientInput(event.target.value)} />
                 </label>
-                <label className="field-label" htmlFor="coordination-cc">
+                {!isActs && <label className="field-label" htmlFor="coordination-cc">
                   <span>Копия</span>
                   <textarea id="coordination-cc" value={ccInput} rows={2} maxLength={3000} disabled={sending} placeholder="Необязательно: адреса через точку с запятой или с новой строки" onChange={(event) => setCcInput(event.target.value)} />
-                </label>
-                <p className="coordination-address-hint"><Mail size={13} /> В «Кому» подставлены адреса площадки, а в «Копию» — адреса из настроек, региона и подрядчика. Проверьте получателей перед отправкой.{!smtpReady && " SMTP не настроен — отправка недоступна."}</p>
+                </label>}
+                <p className="coordination-address-hint"><Mail size={13} /> {isActs
+                  ? "Получатель выбран в разделе «Настройки по умолчанию»."
+                  : "В «Кому» подставлены адреса площадки, а в «Копию» — адреса из настроек, региона и подрядчика. Проверьте получателей перед отправкой."}{!smtpReady && " SMTP не настроен — отправка недоступна."}</p>
               </div>
 
               <label className="field-label coordination-subject-field" htmlFor="coordination-subject">

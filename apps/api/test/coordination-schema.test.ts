@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mailRecipientsSchema, previewFieldsSchema, sendLetterSchema } from "../src/modules/coordination/schema.js";
+import { mailRecipientsSchema, previewFieldsSchema, sendActLetterSchema, sendLetterSchema } from "../src/modules/coordination/schema.js";
+
+test("письмо актирования принимает одного получателя без копии и справочника", () => {
+  const letter = { siteNumber: "004217", subject: "АВР", body: "<p>Текст</p>", recipients: ["active@example.ru"] };
+  assert.equal(sendActLetterSchema.safeParse(letter).success, true);
+  assert.equal(sendActLetterSchema.safeParse({ ...letter, recipients: [] }).success, false);
+  assert.equal(sendActLetterSchema.safeParse({ ...letter, recipients: [...letter.recipients, "other@example.ru"] }).success, false);
+  assert.equal(sendActLetterSchema.safeParse({ ...letter, cc: ["other@example.ru"] }).success, false);
+});
 
 test("валидирует поля предпросмотра письма и отклоняет неизвестного подрядчика", () => {
   assert.equal(previewFieldsSchema.safeParse({

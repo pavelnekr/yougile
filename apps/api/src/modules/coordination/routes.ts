@@ -6,7 +6,7 @@ import { YougileTokenEncryptionKeyError } from "../../integrations/yougile/token
 import { operatorContactsViewRateLimit, previewRateLimit, rateLimitPerUser, sendLetterRateLimit } from "../auth/rate-limit.js";
 import { requireRole, requireWorkspaceAccess } from "../auth/service.js";
 import { annotateLog, recordLog } from "../logs/service.js";
-import { actDefaultsSchema, actLetterVariablesSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
+import { actDefaultsSchema, actLetterVariablesSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, sendActLetterSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
 import { loadActDefaults, loadActRecipient, saveActDefaults } from "./act-defaults.js";
 import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggestedCc, loadCcDirectory, mergeCcRecipients, saveCcDirectory } from "./cc-recipients.js";
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
@@ -453,12 +453,17 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
               avrNumber: entry.avrNumber,
               equipment: (actRows?.equipment ?? []).map((name, index) => ({ number: String(index + 1), name })),
               steps: []
-            }, entry, template, templateFallback, actRows?.coverage ? { coverage: actRows.coverage, requests: actRows.requests } : undefined)
+            }, entry, template, templateFallback, actRows)
           : await buildLetterFromDocx(buffer, approvalFields.data!, template, templateFallback);
         const siteNumber = extractSiteNumber(letter.extracted.site);
         if (!siteNumber) {
           app.log.warn({ actor: request.sessionUser?.login, reason: "SITE_NUMBER_MISSING" }, "Could not determine coordination email recipients");
           return reply.code(422).send({ error: "В DOCX не найден корректный номер площадки. Проверьте поле «ID» в заявке." });
+        }
+        if (isActs) {
+          const recipient = await loadActRecipient(prisma);
+          if (!recipient) return reply.code(409).send({ error: "Выберите активного получателя в настройках актирования." });
+          return { ...letter, fileName: normalized.slice(0, 255), siteNumber, recipients: [recipient.email], ccRecipients: [] };
         }
         try {
           const directory = await resolveOperatorRecipients(prisma, siteNumber, contactsKey);
@@ -546,7 +551,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           return reply.code(400).send({ error: "Не удалось прочитать письмо и вложения." });
         }
       }
-      const parsed = sendLetterSchema.safeParse(payload);
+      const parsed = (isActs ? sendActLetterSchema : sendLetterSchema).safeParse(payload);
       if (!parsed.success) {
         return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Проверьте тему и текст письма." });
       }
@@ -555,22 +560,37 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       if (!safeBody) return reply.code(400).send({ error: "Текст письма пуст." });
       const inline = embedMailImages(safeBody);
 
-      let directory: Awaited<ReturnType<typeof resolveOperatorRecipients>>;
-      try {
-        directory = await resolveOperatorRecipients(prisma, parsed.data.siteNumber, contactsKey);
-      } catch (error) {
-        if (error instanceof OperatorContactsLookupError) {
-          app.log.warn({ actor: request.sessionUser?.login, siteNumber: parsed.data.siteNumber, lookupCode: error.code }, "Could not determine coordination email recipients before sending");
-          return reply.code(error.statusCode).send({ error: error.message });
+      let recipients: string[];
+      let cc: string[];
+      if ("directoryImportedAt" in parsed.data) {
+        let directory: Awaited<ReturnType<typeof resolveOperatorRecipients>>;
+        try {
+          directory = await resolveOperatorRecipients(prisma, parsed.data.siteNumber, contactsKey);
+        } catch (error) {
+          if (error instanceof OperatorContactsLookupError) {
+            app.log.warn({ actor: request.sessionUser?.login, siteNumber: parsed.data.siteNumber, lookupCode: error.code }, "Could not determine coordination email recipients before sending");
+            return reply.code(error.statusCode).send({ error: error.message });
+          }
+          app.log.error({ err: error, siteNumber: parsed.data.siteNumber }, "Could not read operator contacts before sending");
+          return reply.code(500).send({ error: "Не удалось прочитать справочник email операторов. Письмо не отправлено." });
         }
-        app.log.error({ err: error, siteNumber: parsed.data.siteNumber }, "Could not read operator contacts before sending");
-        return reply.code(500).send({ error: "Не удалось прочитать справочник email операторов. Письмо не отправлено." });
+        if (directory.directoryImportedAt !== parsed.data.directoryImportedAt) {
+          return reply.code(409).send({ error: "Справочник адресатов обновился после предпросмотра. Пересоберите письмо и проверьте адресатов." });
+        }
+        recipients = parsed.data.recipients;
+        cc = mergeCcRecipients(recipients, parsed.data.cc);
+      } else {
+        const recipient = await loadActRecipient(prisma);
+        if (!recipient) return reply.code(409).send({ error: "Выберите активного получателя в настройках актирования." });
+        if (recipient.email !== parsed.data.recipients[0]) {
+          return reply.code(409).send({
+            error: "Активный получатель изменился. Проверьте новый адрес и подтвердите отправку ещё раз.",
+            actRecipient: recipient.email
+          });
+        }
+        recipients = [recipient.email];
+        cc = [];
       }
-      if (directory.directoryImportedAt !== parsed.data.directoryImportedAt) {
-        return reply.code(409).send({ error: "Справочник адресатов обновился после предпросмотра. Пересоберите письмо и проверьте адресатов." });
-      }
-      const recipients = parsed.data.recipients;
-      const cc = mergeCcRecipients(recipients, parsed.data.cc);
       const smtpSettings = await loadSmtpSettings(prisma, (message) => app.log.warn({ module: "coordination" }, message));
       const actor = request.sessionUser;
       const logBase = {

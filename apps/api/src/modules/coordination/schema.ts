@@ -48,9 +48,8 @@ export type ActDefaults = z.infer<typeof actDefaultsSchema>;
 // Письмо после предпросмотра: адресаты, тема и тело редактируются оператором до отправки.
 // Тело — HTML (письмо формируется таблицами), поэтому верхняя граница щедрая,
 // но ограничена, чтобы в одном запросе нельзя было перегрузить SMTP-сервер.
-export const sendLetterSchema = z.object({
+const letterSendFields = z.object({
   siteNumber: z.string().trim().min(1, "Не найден номер площадки для определения адресатов.").max(64).regex(/^\d+$/, "Номер площадки должен состоять из цифр."),
-  directoryImportedAt: z.string().datetime("Обновите предпросмотр перед отправкой."),
   recipients: z.array(emailSchema).min(1, "Укажите хотя бы одного адресата в поле «Кому».").max(50, "Можно указать не больше 50 адресатов.")
     .refine((items) => new Set(items.map((item) => item.toLowerCase())).size === items.length, "Адреса в поле «Кому» не должны повторяться."),
   cc: z.array(emailSchema).max(50, "Можно указать не больше 50 адресатов в копии.").default([])
@@ -61,6 +60,15 @@ export const sendLetterSchema = z.object({
   body: z.string().trim()
     .min(1, "Текст письма пуст.")
     .max(750_000, "Текст письма не должен превышать 750 000 символов.")
+});
+
+export const sendActLetterSchema = letterSendFields.extend({
+  recipients: z.tuple([emailSchema]),
+  cc: z.tuple([]).default([])
+});
+
+export const sendLetterSchema = letterSendFields.extend({
+  directoryImportedAt: z.string().datetime("Обновите предпросмотр перед отправкой.")
 }).superRefine((value, context) => {
   const to = new Set(value.recipients.map((item) => item.toLowerCase()));
   if (value.cc.some((item) => to.has(item.toLowerCase()))) {

@@ -41,8 +41,15 @@ const templateFields = [
   ["algoTable", "Регламент работ", "<table><tr><th>Этап работ</th><th>Время</th></tr><tr><td>Замена коммутатора</td><td>30 мин</td></tr></table>"]
 ] as const;
 
+const equipmentTableExample = "<table><thead><tr><th>№ п/п</th><th>Наименование демонтированного оборудования</th>" +
+  "<th>SN демонтированного оборудования</th><th>Наименование оборудования, предоставленного для замены</th>" +
+  "<th>S/N предоставленного для замены</th></tr></thead>" +
+  "<tbody><tr><td>1</td><td>Оптический модуль FT-QSFP+-LR4-PSM</td><td>SN-001</td>" +
+  "<td>Оптический модуль QSFP+-LR4-PSM</td><td>SN-002</td></tr></tbody></table>";
+
 function renderExample(source: string, html = false, variables?: ActVariables, coverage: Coverage = "warranty") {
   return source.replace(/{{([A-Za-z]+)}}/g, (token, key: string) => {
+    if (variables && html && key === "equipmentTable") return equipmentTableExample;
     if (variables && key === "coverage") {
       const bold = (value: string) => html ? "<strong>" + actMailTemplateHtml(value, "text") + "</strong>" : value;
       const contract = variables.pgsoContractNumber?.replace(/^№\s*/, "") || "…";
@@ -65,13 +72,17 @@ function parseAddresses(value: string) {
   return value.split(/[;\r\n]/).map((part) => part.trim()).filter(Boolean);
 }
 
-function TemplateFieldPicker({ disabled, label, onInsert, isActs = false }: { disabled: boolean; label: string; onInsert: (token: string) => void; isActs?: boolean }) {
+function TemplateFieldPicker({ disabled, label, onInsert, isActs = false, body = false }: {
+  disabled: boolean; label: string; onInsert: (token: string) => void; isActs?: boolean; body?: boolean;
+}) {
+  const fields = isActs ? [...templateFields, ["coverage", "Гарантия / ПГСО (из XLSM)"]] : templateFields;
   return (
     <select className="coordination-field-picker" aria-label={label} disabled={disabled} value="" onChange={(event) => {
       if (event.target.value) onInsert(`{{${event.target.value}}}`);
     }}>
       <option value="" disabled>+ Вставить переменную</option>
-      {(isActs ? [...templateFields, ["coverage", "Гарантия / ПГСО (из XLSM)"]] : templateFields).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      {fields.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      {isActs && body && <option value="equipmentTable">Таблица оборудования (из XLSM)</option>}
     </select>
   );
 }
@@ -499,7 +510,7 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
                 </div>
                 <ActMailTemplateEditor key={editorRevision} initialHtml={template.body} disabled={templateDisabled}
                   labelId="coordination-settings-body-label" onChange={(body) => setTemplate((current) => ({ ...current, body }))}
-                  renderInsertField={(insert) => <TemplateFieldPicker isActs={isActs} disabled={saving} label="Вставить переменную в текст письма" onInsert={insert} />} />
+                  renderInsertField={(insert) => <TemplateFieldPicker isActs={isActs} body disabled={saving} label="Вставить переменную в текст письма" onInsert={insert} />} />
                 {variables && (
                   <section className="coordination-letter-variables" aria-labelledby="act-letter-variables">
                     <h3 id="act-letter-variables">Переменные письма</h3>
