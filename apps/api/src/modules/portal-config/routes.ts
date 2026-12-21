@@ -11,8 +11,10 @@ import {
   defaultDapsAggregateSchema,
   defaultDapsSourceSchema,
   dapsDatabaseSettingKey,
+  getDapsDatabase,
   resetDapsDatabaseClient
 } from "../daps/database.js";
+import { checkProductionCalendar, defaultProductionCalendarSchema, loadProductionCalendarSchema, productionCalendarSchema, productionCalendarSettingKey } from "../ltp2/production-database.js";
 import { PrismaClient as DapsPrismaClient } from "@prisma/client";
 import { config } from "../../config.js";
 import { defaultNetboxBypassRoles, netboxSettingKey, normalizeNetboxBypassRoles } from "../daps/netbox.js";
@@ -178,6 +180,32 @@ export async function registerPortalConfigRoutes(app: FastifyInstance, prisma: P
       app.log.error({ err: error, actor: request.sessionUser?.login }, "Could not save NetBox settings");
       return reply.code(500).send({ error: "Не удалось сохранить настройки NetBox." });
     }
+  });
+
+  app.get("/api/portal-config/production-calendar", { preHandler: adminOnly }, async () => {
+    const schema = await loadProductionCalendarSchema(prisma);
+    return { schema: schema ?? defaultProductionCalendarSchema, configured: schema !== null };
+  });
+
+  app.put("/api/portal-config/production-calendar", { preHandler: adminOnly }, async (request, reply) => {
+    annotateLog(request, { details: { configuration: "production-calendar" } });
+    const parsed = z.object({ schema: productionCalendarSchema }).strict().safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message });
+    const { schema } = parsed.data;
+    let result: Awaited<ReturnType<typeof checkProductionCalendar>>;
+    try {
+      result = await checkProductionCalendar(await getDapsDatabase(prisma), schema);
+    } catch {
+      request.log.warn("Production calendar configuration check failed");
+      return reply.code(503).send({ error: "Не удалось проверить PostgreSQL. Проверьте подключение к базе в этой вкладке." });
+    }
+    if (result.issues.length) return reply.code(422).send(result);
+    await prisma.appSetting.upsert({
+      where: { key: productionCalendarSettingKey },
+      create: { key: productionCalendarSettingKey, value: schema },
+      update: { value: schema }
+    });
+    return { schema, configured: true, ...result };
   });
 
   app.get("/api/portal-config/daps-database", { preHandler: adminOnly }, async () => {

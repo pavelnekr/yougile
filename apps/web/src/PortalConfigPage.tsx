@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { ChartNoAxesCombined, CheckCircle2, ChevronRight, Columns3, Database, FileSpreadsheet, Filter, Mail, Network, Timer, Eye, EyeOff, Info, LoaderCircle, Plus, Save, SlidersHorizontal, Trash2, XCircle } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import { R7ConfigPanel } from "./R7ConfigPanel";
+import ProductionCalendarConfig from "./ProductionCalendarConfig";
 import { columnForms, countRu, recipientForms } from "./plural";
 import { PORTAL_VERSION } from "./version";
 
@@ -1475,6 +1476,7 @@ export default function PortalConfigPage({
               </button>
               {dapsDatabaseUrl && <button className="text-button" disabled={dapsDatabaseSaving} onClick={() => { setDapsDatabaseUrl(""); setDapsDatabaseError(""); setDapsDatabaseNotice(""); }}>Очистить</button>}
             </div>
+            {tab === "daps" && <ProductionCalendarConfig connectionConfigured={dapsDatabaseConfigured} />}
           </div>
 
           <div

@@ -2491,6 +2491,8 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   line-height: 1.55;
 }
 .portal-config-note svg { flex: 0 0 auto; margin-top: 1px; color: #8b95a5; }
+.portal-config-production-calendar { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--config-line, var(--line)); }
+.portal-config-production-calendar ul { margin: 6px 0 0; padding-inline-start: 20px; }
 
 .portal-config-feedback { display: flex; align-items: center; gap: 6px; margin-top: 13px; font-size: 9px; }
 .portal-config-feedback-error { color: #ad5f4a; }

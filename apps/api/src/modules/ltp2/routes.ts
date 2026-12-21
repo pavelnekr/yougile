@@ -6,6 +6,7 @@ import { annotateLog } from "../logs/service.js";
 import { countVacationDays, defaultVacationAllowance, vacationUsage } from "./allowance.js";
 import { config } from "../../config.js";
 import { normalizeEngineerName } from "../../lib/engineer-name.js";
+import { getProductionCalendar } from "./production-database.js";
 
 const calendarDate = z.string().date().refine((value) => value >= "1900-01-01", "Укажите дату начиная с 1900 года.");
 const vacationSchema = z.object({ startDate: calendarDate, endDate: calendarDate }).strict()
@@ -63,26 +64,27 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
   const writeAccess = requireWorkspaceAccess("LTP2", true);
   const adminOnly = requireRole(PortalRole.ADMIN);
   const teamAccess = [readAccess, requireRole(PortalRole.ADMIN, PortalRole.MANAGER)];
-  const calendarDb = config.PRODUCTION_CALENDAR_DATABASE_URL
+  const legacyCalendarDb = config.PRODUCTION_CALENDAR_DATABASE_URL
     ? new PrismaClient({ datasources: { db: { url: config.PRODUCTION_CALENDAR_DATABASE_URL } } })
     : null;
-  app.addHook("onClose", async () => { await calendarDb?.$disconnect(); });
+  app.addHook("onClose", async () => { await legacyCalendarDb?.$disconnect(); });
 
   app.get("/api/ltp2/production-calendar", { preHandler: readAccess }, async (request, reply) => {
-    if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
     reply.header("Cache-Control", "no-store");
     try {
+      const { db: calendarDb, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
+      if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
       const [engineers, days, roster] = await Promise.all([
         calendarDb.$queryRaw`SELECT engineer_key AS id, full_name AS name, service, shift_number AS shift
-          FROM production_calendar.engineers ORDER BY full_name, engineer_key`,
+          FROM ${schema}.engineers ORDER BY full_name, engineer_key`,
         calendarDb.$queryRaw`SELECT engineer_key AS "engineerId", schedule_date::text AS date, service, shift_number AS shift, status,
           (to_jsonb(d)->>'roster_position')::integer AS "rosterPosition", to_jsonb(d)->>'roster_color' AS "rosterColor"
-          FROM production_calendar.engineer_days d
+          FROM ${schema}.engineer_days d
           WHERE schedule_date >= DATE '2026-01-01' AND schedule_date < DATE '2027-01-01'
           ORDER BY schedule_date`,
         calendarDb.$queryRaw`SELECT month_start::text AS "monthStart", roster_position AS "position",
           engineer_key AS id, display_name AS name, service, shift_number AS shift, roster_color AS color
-          FROM production_calendar.monthly_roster
+          FROM ${schema}.monthly_roster
           WHERE month_start >= DATE '2026-01-01' AND month_start < DATE '2027-01-01'
           ORDER BY month_start, roster_position`
       ]);
@@ -97,12 +99,13 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
   app.put("/api/ltp2/production-calendar/period", { preHandler: productionEditAccess }, async (request, reply) => {
     const parsed = productionPeriodUpdate.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Выберите дни одного месяца и укажите отметку." });
-    if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
     const { cells, status } = parsed.data;
     try {
+      const { db: calendarDb, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
+      if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
       await calendarDb.$transaction(async (tx) => {
         const results = await tx.$queryRaw<{ date: string; outcome: string }[]>`
-          SELECT c.date, production_calendar.set_day_status(
+          SELECT c.date, ${schema}.set_day_status(
             c.date::date, c.position, c."engineerId", c."expectedStatus", ${status}::text
           ) AS outcome
           FROM jsonb_to_recordset(${JSON.stringify(cells)}::jsonb)
@@ -128,11 +131,12 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
   app.post("/api/ltp2/production-calendar/roster", { preHandler: productionEditAccess }, async (request, reply) => {
     const parsed = productionRosterAdd.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Укажите имя инженера, месяц и смену." });
-    if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
     const { monthStart, service, shift, name } = parsed.data;
     try {
+      const { db: calendarDb, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
+      if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
       const [result] = await calendarDb.$queryRaw<{ outcome: string }[]>`
-        SELECT production_calendar.add_shift_engineer(${monthStart}::date, ${service}::text, ${shift}::integer, ${name}::text) AS outcome
+        SELECT ${schema}.add_shift_engineer(${monthStart}::date, ${service}::text, ${shift}::integer, ${name}::text) AS outcome
       `;
       if (result?.outcome === "duplicate") return reply.code(409).send({ error: "Этот инженер уже есть в графике за выбранный месяц." });
       if (result?.outcome === "missing") return reply.code(404).send({ error: "Смена не найдена в выбранном месяце." });
@@ -148,11 +152,12 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
   app.put("/api/ltp2/production-calendar/day", { preHandler: productionEditAccess }, async (request, reply) => {
     const parsed = productionDayUpdate.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Проверьте дату и отметку графика." });
-    if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
     const { date, position, engineerId, expectedStatus, status } = parsed.data;
     try {
+      const { db: calendarDb, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
+      if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
       const [result] = await calendarDb.$queryRaw<{ outcome: string }[]>`
-        SELECT production_calendar.set_day_status(
+        SELECT ${schema}.set_day_status(
           ${date}::date, ${position}::integer, ${engineerId}::text, ${expectedStatus}::text, ${status}::text
         ) AS outcome
       `;
@@ -228,13 +233,14 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
     let sourceWarning: string | undefined;
     if (year === 2026) {
       try {
+        const { db: calendarDb, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
         if (!calendarDb) throw new Error("Calendar database not configured");
         const engineers = await calendarDb.$queryRaw<{ key: string; name: string; days: string[] }[]>`
           SELECT e.engineer_key AS key, e.full_name AS name,
             COALESCE(array_agg(d.schedule_date::text ORDER BY d.schedule_date)
               FILTER (WHERE d.schedule_date IS NOT NULL), ARRAY[]::text[]) AS days
-          FROM production_calendar.engineers e
-          LEFT JOIN production_calendar.engineer_days d ON d.engineer_key = e.engineer_key
+          FROM ${schema}.engineers e
+          LEFT JOIN ${schema}.engineer_days d ON d.engineer_key = e.engineer_key
             AND d.status = 'vacation' AND d.schedule_date BETWEEN ${yearStart}::date AND ${yearEnd}::date
           GROUP BY e.engineer_key, e.full_name ORDER BY e.full_name, e.engineer_key
         `;
