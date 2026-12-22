@@ -221,13 +221,18 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [ccInput, setCcInput] = useState("");
   const [bodyMode, setBodyMode] = useState<"rendered" | "source" | "editor">("rendered");
   const [letterEditorHtml, setLetterEditorHtml] = useState("");
+  const [savedLetterContent, setSavedLetterContent] = useState<{ subject: string; body: string } | null>(null);
+  const [savingLetterContent, setSavingLetterContent] = useState(false);
+  const [letterContentNotice, setLetterContentNotice] = useState("");
+  const letterContentChanged = Boolean(isActs && preview && savedLetterContent &&
+    (preview.subject !== savedLetterContent.subject || preview.body !== savedLetterContent.body));
   const [bodyRevision, setBodyRevision] = useState(0);
   const [tableToolbar, setTableToolbar] = useState<TableToolbarState | null>(null);
   const [sent, setSent] = useState<SentLetter | null>(null);
 
   const [pendingStep, setPendingStep] = useState<CoordinationWorkStep | null>(null);
   const [sending, setSending] = useState(false);
-  const busy = pendingStep !== null || (isActs && (sending || savingActs || batchSending || savingAttachmentDraft || returnDocumentAction !== null));
+  const busy = pendingStep !== null || (isActs && (sending || savingActs || batchSending || savingAttachmentDraft || savingLetterContent || returnDocumentAction !== null));
   const [error, setError] = useState("");
 
   const previewStepRef = useRef<HTMLDivElement>(null);
@@ -304,6 +309,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const smtpReady = Boolean(config?.smtpConfigured);
 
   const clearDocument = () => {
+    setSavedLetterContent(null);
+    setLetterContentNotice("");
     setPreview(null);
     setSent(null);
     setLetterAttachments([]);
@@ -518,6 +525,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         throw new Error("Сервер вернул неполные данные письма.");
       }
       setPreview(data);
+      setSavedLetterContent({ subject: data.subject, body: data.body });
       setRecipientInput(data.recipients.join("; "));
       const toAddresses = new Set(data.recipients.map((address) => address.toLowerCase()));
       setCcInput((data.ccRecipients ?? []).filter((address) => !toAddresses.has(address.toLowerCase())).join("; "));
@@ -556,11 +564,38 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     }
   };
 
+  const persistLetterContent = async (content: { subject: string; body: string }) => {
+    if (!documentAct || !canSendAct) return;
+    const response = await apiFetch(`${apiPrefix}/saved/${documentAct.id}/letter-draft`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subject: content.subject, body: content.body })
+    });
+    const data = await response.json() as { act?: SavedAct; error?: string };
+    if (!response.ok || !data.act) throw new Error(data.error ?? "Не удалось сохранить письмо АВР.");
+    applyDelivery(data);
+    setSavedLetterContent({ subject: content.subject, body: content.body });
+    setLetterContentNotice("Тема и текст сохранены для массовой отправки.");
+  };
+
+  const saveLetterContent = async () => {
+    if (!preview || busy || !letterContentChanged) return;
+    setSavingLetterContent(true);
+    setError("");
+    try {
+      await persistLetterContent(preview);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSavingLetterContent(false);
+    }
+  };
+
   const sendLetter = async () => {
-    if (!preview || sending || loadingAttachmentDraft || savingAttachmentDraft || (isActs && (!documentAct || !canSendAct))) return;
+    if (!preview || sending || savingLetterContent || loadingAttachmentDraft || savingAttachmentDraft || (isActs && (!documentAct || !canSendAct))) return;
     setSending(true);
     setError("");
     try {
+      if (letterContentChanged) await persistLetterContent(preview);
       const letter = JSON.stringify({
         subject: preview.subject,
         body: preview.body,
@@ -604,10 +639,12 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   };
 
   const updateSubject = (subject: string) => {
+    setLetterContentNotice("");
     if (preview) setPreview({ ...preview, subject });
   };
 
   const updateBody = (nextBody: string) => {
+    setLetterContentNotice("");
     if (preview) setPreview({ ...preview, body: nextBody });
   };
 
@@ -1278,6 +1315,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   id="coordination-subject"
                   value={preview.subject}
                   maxLength={500}
+                  disabled={savingLetterContent || sending}
                   onChange={(event) => updateSubject(event.target.value)}
                 />
               </label>
@@ -1319,7 +1357,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
               {bodyMode === "editor" ? (
                 <EquipmentReturnPreview kind="letter" html={letterEditorHtml} editing={{
-                  disabled: sending,
+                  disabled: sending || savingLetterContent,
                   onChange: (html) => updateBody(html ?? letterEditorHtml)
                 }} />
               ) : bodyMode === "rendered" ? (
@@ -1327,7 +1365,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   <div
                     ref={letterRef}
                     className="coordination-letter coordination-letter-editable"
-                    contentEditable
+                    contentEditable={!sending && !savingLetterContent}
                     suppressContentEditableWarning
                     role="textbox"
                     aria-multiline="true"
@@ -1377,15 +1415,22 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   value={preview.body}
                   rows={16}
                   maxLength={750_000}
+                  disabled={sending || savingLetterContent}
                   onChange={(event) => updateBody(event.target.value)}
                   aria-label="HTML-код письма"
                 />
               )}
 
               <div className="coordination-preview-actions">
+                {isActs && canSendAct && (
+                  <button type="button" className="outline-button" disabled={busy || !letterContentChanged || !preview.subject.trim() || !preview.body.trim()}
+                    onClick={() => void saveLetterContent()}>
+                    {savingLetterContent ? "Сохраняем…" : "Сохранить письмо"}
+                  </button>
+                )}
                 <button
                   className="btn-primary"
-                  disabled={sending || loadingAttachmentDraft || savingAttachmentDraft || (isActs && !canSendAct) || !smtpReady || !preview.subject.trim() || !preview.body.trim()}
+                  disabled={sending || savingLetterContent || loadingAttachmentDraft || savingAttachmentDraft || (isActs && !canSendAct) || !smtpReady || !preview.subject.trim() || !preview.body.trim()}
                   onClick={() => void sendLetter()}
                 >
                   {sending ? <><LoaderCircle size={15} className="template-spinner" /> Отправляем…</> : <><Send size={15} /> Отправить письмо</>}
@@ -1394,6 +1439,9 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   {isActs ? "К сводке" : "Изменить данные"}
                 </button>
               </div>
+              {isActs && (letterContentChanged || letterContentNotice) && (
+                <p className="coordination-form-hint" role="status">{letterContentChanged ? "Есть несохранённые изменения письма." : letterContentNotice}</p>
+              )}
               {!smtpReady && <span className="coordination-form-hint">Отправка включается настройкой SMTP-сервера в «Конфигурация портала» → «Оповещения».</span>}
             </div>
       )}

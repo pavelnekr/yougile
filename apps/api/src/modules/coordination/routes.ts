@@ -7,14 +7,14 @@ import { YougileTokenEncryptionKeyError } from "../../integrations/yougile/token
 import { operatorContactsViewRateLimit, previewRateLimit, rateLimitPerUser, sendLetterRateLimit } from "../auth/rate-limit.js";
 import { requireRole, requireWorkspaceAccess } from "../auth/service.js";
 import { annotateLog, recordLog } from "../logs/service.js";
-import { actDefaultsSchema, actLetterVariablesSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, savedActIdSchema, sendActLetterSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
+import { actDefaultsSchema, actLetterDraftSchema, actLetterVariablesSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, savedActIdSchema, sendActLetterSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
 import { loadActDefaults, loadActRecipient, saveActDefaults } from "./act-defaults.js";
 import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggestedCc, loadCcDirectory, mergeCcRecipients, saveCcDirectory } from "./cc-recipients.js";
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
 import { buildLetter, type LetterTemplate } from "./letter.js";
 import { letterFileList, loadLetterFiles, loadLetterFileAttachments, saveLetterFiles, type LetterFile } from "./letter-files.js";
 import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, type ActWorkbookEntry } from "./letter-xlsx.js";
-import { listSavedActs, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActs, saveReturnDocument } from "./saved-acts.js";
+import { listSavedActs, loadActLetterDraft, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActLetterDraft, saveActs, saveReturnDocument } from "./saved-acts.js";
 import { buildEquipmentReturnAct, equipmentReturnActToHtml, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, replaceReturnDocumentBody, saveEquipmentReturnSettings, validateEquipmentReturnDocx } from "./equipment-return.js";
 import {
   buildLetterFromDocx,
@@ -528,6 +528,19 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
             return reply.code(502).send({ error: message });
           }
         }
+        if (entry && actId) {
+          const draft = await loadActLetterDraft(prisma, actId);
+          if (draft) {
+            const recipient = await loadActRecipient(prisma);
+            if (!recipient) return reply.code(409).send({ error: "Выберите активного получателя в настройках актирования." });
+            const siteNumber = extractSiteNumber(entry.siteNumber);
+            if (!siteNumber) return reply.code(422).send({ error: "Проверьте номер площадки в сохранённом АВР." });
+            return {
+              ...draft, fileName: filename, siteNumber, recipients: [recipient.email], ccRecipients: [], warnings: [],
+              extracted: { avrNumber: entry.avrNumber, site: entry.siteNumber, equipmentCount: readActLetterRows(entry).equipment.length, stepsCount: 0 }
+            };
+          }
+        }
         const template = await loadLetterTemplate(prisma, templateKey, templateFallback);
         if (!template.subject.trim() || !template.body.trim()) {
           return reply.code(409).send({ error: "Сохраните шаблон письма в настройках сценария." });
@@ -576,6 +589,8 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
     };
     const previewAccess = { preHandler: [readAccess, rateLimitPerUser(previewRateLimit)] };
     app.post(`${prefix}/preview`, previewAccess, preview);
+    let batchSending = false;
+    const activeActActions = new Set<string>();
     if (isActs) {
       app.get(`${prefix}/defaults`, { preHandler: readAccess }, async () => ({
         ...await loadActDefaults(prisma),
@@ -599,20 +614,47 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       app.post(summaryPath, previewAccess, preview);
       app.post(equipmentReturnPath, previewAccess, preview);
       app.post(equipmentReturnPreviewPath, previewAccess, preview);
-      let batchSending = false;
-      const returnDocumentActions = new Set<string>();
+      app.put(`${prefix}/saved/:id/letter-draft`, {
+        preHandler: [writeAccess, rateLimitPerUser(previewRateLimit)],
+        bodyLimit: 3 * 1024 * 1024
+      }, async (request, reply) => {
+        const params = z.object({ id: savedActIdSchema }).safeParse(request.params);
+        const draft = actLetterDraftSchema.safeParse(request.body);
+        if (!params.success || !draft.success) {
+          return reply.code(400).send({ error: draft.error?.issues[0]?.message ?? "Выберите сохранённый АВР." });
+        }
+        const { id } = params.data;
+        const body = sanitizeLetterTemplateBody(draft.data.body, true).trim();
+        if (!body) return reply.code(400).send({ error: "Текст письма пуст." });
+        if (batchSending || activeActActions.has(id)) {
+          return reply.code(409).send({ error: "АВР уже отправляется или обновляется. Повторите попытку позже." });
+        }
+        activeActActions.add(id);
+        try {
+          if (!await prisma.coordinationAct.findUnique({ where: { id }, select: { id: true } })) {
+            return reply.code(404).send({ error: "Сохранённый АВР не найден." });
+          }
+          const act = await saveActLetterDraft(prisma, id, { subject: draft.data.subject, body });
+          annotateLog(request, { message: "Сохранено письмо АВР.", details: { actId: id } });
+          return { act };
+        } catch (error) {
+          return savedActFailure(app, prisma, reply, error, "Не удалось сохранить письмо АВР.");
+        } finally {
+          activeActActions.delete(id);
+        }
+      });
       app.post(equipmentReturnSendPath, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, async (request, reply) => {
         const selection = savedActFieldsSchema.safeParse(request.body);
         if (!selection.success) return reply.code(400).send({ error: "Выберите сохранённый АВР." });
         const { actId } = selection.data;
-        if (batchSending || returnDocumentActions.has(actId)) {
+        if (batchSending || activeActActions.has(actId)) {
           return reply.code(409).send({ error: "Акт уже отправляется или обновляется. Повторите попытку позже." });
         }
-        returnDocumentActions.add(actId);
+        activeActActions.add(actId);
         try {
           return await preview(request, reply);
         } finally {
-          returnDocumentActions.delete(actId);
+          activeActActions.delete(actId);
         }
       });
       const returnDocumentPath = `${equipmentReturnPath}/:id/document`;
@@ -627,10 +669,10 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         if (!selection.success) return reply.code(400).send({ error: "Выберите сохранённый АВР." });
         const { id } = selection.data;
         const writing = request.method !== "GET";
-        if (writing && (batchSending || returnDocumentActions.has(id))) {
+        if (writing && (batchSending || activeActActions.has(id))) {
           return reply.code(409).send({ error: "Акт уже отправляется или обновляется. Повторите попытку позже." });
         }
-        if (writing) returnDocumentActions.add(id);
+        if (writing) activeActActions.add(id);
         try {
           const saved = await loadSavedAct(prisma, id);
           if (!saved) return reply.code(404).send({ error: "Сохранённый АВР не найден." });
@@ -679,7 +721,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         } catch (error) {
           return savedActFailure(app, prisma, reply, error, "Не удалось обработать документ акта возврата.");
         } finally {
-          if (writing) returnDocumentActions.delete(id);
+          if (writing) activeActActions.delete(id);
         }
       };
       app.get(returnDocumentPath, writeDocumentAccess, returnDocument);
@@ -756,7 +798,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           recipient: equipmentReturnSendSchema.shape.recipient
         }).safeParse(request.body);
         if (!parsed.success) return reply.code(400).send({ error: "Выберите сохранённые АВР и проверьте получателя." });
-        if (batchSending || returnDocumentActions.size) {
+        if (batchSending || activeActActions.size) {
           return reply.code(409).send({ error: "Уже выполняется отправка писем или обновление акта. Повторите попытку позже." });
         }
 
@@ -797,7 +839,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
             const { entry, actSentAt, letterSentAt } = saved;
             const rows = readActLetterRows(entry);
             for (const kind of ["act", "letter"] as const) {
-              if (kind === "act" ? actSentAt || !entry.returnEquipment.length : letterSentAt || !rows.rowCount) {
+              if (kind === "act" ? actSentAt || !entry.returnEquipment.length : letterSentAt) {
                 skipped++;
                 continue;
               }
@@ -819,7 +861,12 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                   }
                   await sendReturnMail(entry, document, recipient, smtp);
                 } else {
-                  const prepared = prepareActLetter(entry, template, rows);
+                  const draft = await loadActLetterDraft(prisma, id);
+                  if (!draft && !rows.rowCount) {
+                    skipped++;
+                    continue;
+                  }
+                  const prepared = draft ? { letter: draft, error: undefined } : prepareActLetter(entry, template, rows);
                   if (prepared.error) {
                     result.errors.push(`${label} — ${prepared.error}`);
                     continue;
@@ -967,6 +1014,10 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         request: { subject: parsed.data.subject, siteNumber: parsed.data.siteNumber, recipientCount: recipients.length, ccCount: cc.length }
       };
 
+      if (actId && (batchSending || activeActActions.has(actId))) {
+        return reply.code(409).send({ error: "АВР уже отправляется или обновляется. Повторите попытку позже." });
+      }
+      if (actId) activeActActions.add(actId);
       try {
         if (actId && !request.isMultipart()) attachments.push(...await loadLetterFileAttachments(prisma, actId));
         const result = await sendLetter({ subject: parsed.data.subject, body: inline.body }, recipients, cc, smtpSettings, [...attachments, ...inline.attachments]);
@@ -999,6 +1050,8 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           error: error instanceof Error ? error.message : String(error)
         });
         return reply.code(502).send({ error: message });
+      } finally {
+        if (actId) activeActActions.delete(actId);
       }
     });
   }

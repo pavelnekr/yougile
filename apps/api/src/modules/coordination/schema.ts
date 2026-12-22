@@ -63,6 +63,7 @@ const letterSendFields = z.object({
 });
 
 export const savedActIdSchema = z.string().regex(/^[a-f0-9]{64}$/, "Выберите сохранённый АВР.");
+export const actLetterDraftSchema = letterSendFields.pick({ subject: true, body: true });
 
 export const sendActLetterSchema = letterSendFields.extend({
   actId: savedActIdSchema,

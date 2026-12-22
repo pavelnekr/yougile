@@ -63,6 +63,11 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
     coordinationAct: {
       findMany: async () => [...rows.values()],
       findUnique: async ({ where }: { where: { id: string } }) => rows.get(where.id) ?? null,
+      findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
+        const row = rows.get(where.id);
+        if (!row) throw new Error("Saved act not found");
+        return row;
+      },
       upsert: async ({ where, update }: { where: { id: string }; update: Snapshot }) => {
         if (missingTable) throw new Prisma.PrismaClientKnownRequestError("Table missing", { clientVersion: "test", code: "P2021" });
         const current = rows.get(where.id) ?? { id: where.id, createdAt: new Date(), actSentAt: null, letterSentAt: null };
@@ -89,7 +94,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   await registerCoordinationRoutes(server, prisma);
 
   let rejectSend = true;
-  const mails: { to: string; attachments?: { filename: string; content: Buffer }[] }[] = [];
+  const mails: { to: string; subject: string; html?: string; attachments?: { filename: string; content: Buffer }[] }[] = [];
   t.mock.method(nodemailer, "createTransport", () => ({
     async sendMail(mail: typeof mails[number]) {
       if (rejectSend) throw new Error("Test SMTP rejected the message");
@@ -203,6 +208,27 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.equal(mails[3]?.attachments?.[0].content.toString(), "Example attachment");
   const removed = await server.inject({ method: "DELETE", url: `${filesPath}/${file.id}`, headers: secondOperator });
   assert.deepEqual(removed.json().files, []);
+
+  const draftPath = `${prefix}/saved/${id}/letter-draft`;
+  const draft = { subject: "Edited subject", body: '<p><strong>Edited text</strong><script>alert(1)</script></p>' };
+  const persisted = await server.inject({ method: "PUT", url: draftPath, payload: draft });
+  assert.equal(persisted.statusCode, 200, persisted.body);
+  assert.equal(persisted.json().act.letterSentAt, null);
+  assert.ok(persisted.json().act.actSentAt);
+  assert.doesNotMatch(String(settings.get(`coordination:acts:letter-draft:${id}`)), /Edited subject|Edited text/);
+  settings.delete("coordination:letter-template:acts");
+  const reopened = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id }, headers: secondOperator });
+  assert.equal(reopened.statusCode, 200, reopened.body);
+  assert.equal(reopened.json().subject, draft.subject);
+  assert.equal(reopened.json().body, "<p><strong>Edited text</strong></p>");
+  const sendDraft = await server.inject({ method: "POST", url: `${prefix}/send-selected`, payload: { actIds: [id], recipient } });
+  assert.equal(sendDraft.statusCode, 200, sendDraft.body);
+  assert.equal(sendDraft.json().sent, 1);
+  assert.equal(mails[4]?.subject, draft.subject);
+  assert.equal(mails[4]?.html, reopened.json().body);
+  const duplicateSave = await server.inject({ method: "PUT", url: draftPath, payload: draft });
+  assert.equal(duplicateSave.statusCode, 200, duplicateSave.body);
+  assert.ok(duplicateSave.json().act.letterSentAt);
 
   missingTable = true;
   const unavailable = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });
