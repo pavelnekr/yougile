@@ -18,7 +18,7 @@ const alignmentTools = [
 const fonts = ["Arial", "Calibri", "Georgia", "Segoe UI", "Times New Roman", "Verdana", "Courier New"];
 const sizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 48, 72];
 
-export default function EquipmentReturnPreview({ html, editing }: { html: string; editing?: DocumentEditing }) {
+export default function EquipmentReturnPreview({ html, editing, kind = "act" }: { html: string; editing?: DocumentEditing; kind?: "act" | "letter" }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const editingRef = useRef(editing);
   editingRef.current = editing;
@@ -73,7 +73,7 @@ export default function EquipmentReturnPreview({ html, editing }: { html: string
     setHasSelection(false);
     setHasTextSelection(false);
     body.contentEditable = options.disabled ? "false" : "true";
-    body.setAttribute("aria-label", "Текст акта");
+    body.setAttribute("aria-label", kind === "act" ? "Текст акта" : "Текст письма");
     body.addEventListener("input", () => reportChange(body));
     body.addEventListener("paste", (event) => {
       event.preventDefault();
@@ -99,7 +99,7 @@ export default function EquipmentReturnPreview({ html, editing }: { html: string
   return (
     <>
       {editing && (
-        <div className="equipment-return-format-bar" role="group" aria-label="Форматирование акта">
+        <div className="equipment-return-format-bar" role="group" aria-label={kind === "act" ? "Форматирование акта" : "Форматирование письма"}>
           {([
             ["undo", "Отменить", Undo2], ["redo", "Повторить", Redo2],
             ["insertUnorderedList", "Маркированный список", List], ["insertOrderedList", "Нумерованный список", ListOrdered]
@@ -146,13 +146,13 @@ export default function EquipmentReturnPreview({ html, editing }: { html: string
         </div>
       )}
       <iframe ref={frameRef} onLoad={editing ? enableEditing : undefined} className="equipment-return-preview-frame"
-      title={editing ? "Редактор акта возврата оборудования" : "Предпросмотр акта возврата оборудования"}
+      title={kind === "letter" ? "Редактор письма АВР" : editing ? "Редактор акта возврата оборудования" : "Предпросмотр акта возврата оборудования"}
       sandbox={editing ? "allow-same-origin" : ""} srcDoc={`<!doctype html>
       <html lang="ru"><head>
       <meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
       <style>
-        body { margin: 20px auto; padding: 0 20px; max-width: 760px; color: #202a3b; font: 14px/1.5 'Times New Roman', serif; overflow-wrap: anywhere; }
+        body { margin: 20px auto; padding: 0 20px; max-width: 760px; color: #202a3b; font: 14px/1.5 ${kind === "act" ? "'Times New Roman', serif" : "Arial, sans-serif"}; overflow-wrap: anywhere; }
         table { width: 100%; border-collapse: collapse; margin: 12px 0; }
         td, th { border: 1px solid #bac3cf; padding: 5px; vertical-align: top; }
         td p, th p { margin: 0; }

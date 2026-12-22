@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { PortalRole, Prisma, type PrismaClient } from "@prisma/client";
@@ -12,6 +12,7 @@ import { loadActDefaults, loadActRecipient, saveActDefaults } from "./act-defaul
 import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggestedCc, loadCcDirectory, mergeCcRecipients, saveCcDirectory } from "./cc-recipients.js";
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
 import { buildLetter, type LetterTemplate } from "./letter.js";
+import { letterFileList, loadLetterFiles, loadLetterFileAttachments, saveLetterFiles, type LetterFile } from "./letter-files.js";
 import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, type ActWorkbookEntry } from "./letter-xlsx.js";
 import { listSavedActs, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActs, saveReturnDocument } from "./saved-acts.js";
 import { buildEquipmentReturnAct, equipmentReturnActToHtml, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, replaceReturnDocumentBody, saveEquipmentReturnSettings, validateEquipmentReturnDocx } from "./equipment-return.js";
@@ -685,6 +686,70 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       app.patch(returnDocumentPath, { ...writeDocumentAccess, bodyLimit: 4 * 1024 * 1024 }, returnDocument);
       app.put(returnDocumentPath, writeDocumentAccess, returnDocument);
 
+      const letterFilesPath = `${prefix}/saved/:id/letter-files`;
+      const manageLetterFiles = async (request: FastifyRequest, reply: FastifyReply) => {
+        const params = z.object({ id: savedActIdSchema, fileId: z.string().uuid().optional() }).safeParse(request.params);
+        if (!params.success) return reply.code(400).send({ error: "Выберите сохранённый АВР и вложение." });
+        const { id, fileId } = params.data;
+        try {
+          if (!await prisma.coordinationAct.findUnique({ where: { id }, select: { id: true } })) {
+            return reply.code(404).send({ error: "Сохранённый АВР не найден." });
+          }
+          const { files, value } = await loadLetterFiles(prisma, id);
+          if (request.method === "GET") {
+            if (!fileId) return { files: letterFileList(files) };
+            const file = files.find((item) => item.id === fileId);
+            if (!file) return reply.code(404).send({ error: "Вложение не найдено." });
+            const filename = encodeURIComponent(file.name).replace(/[!'()*]/g, (char) => "%" + char.charCodeAt(0).toString(16));
+            return reply.type("application/octet-stream").header("Cache-Control", "no-store")
+              .header("Content-Disposition", `attachment; filename*=UTF-8''${filename}`)
+              .send(Buffer.from(file.data, "base64"));
+          }
+
+          let next = files.filter((file) => file.id !== fileId);
+          if (request.method === "DELETE" && next.length === files.length) return { files: letterFileList(files) };
+          if (request.method === "POST") {
+            if (!request.isMultipart()) return reply.code(400).send({ error: "Выберите файлы для загрузки." });
+            const incoming: LetterFile[] = [];
+            let receivedBytes = 0;
+            for await (const part of request.parts({ limits: { files: 20, fields: 0, parts: 21, fileSize: config.UPLOAD_MAX_BYTES } })) {
+              if (part.type !== "file" || part.fieldname !== "attachments") return reply.code(400).send({ error: "Проверьте список вложений." });
+              const content = await part.toBuffer();
+              receivedBytes += content.length;
+              if (part.file.truncated || receivedBytes > config.UPLOAD_MAX_BYTES) return reply.code(413).send({ error: "Превышен допустимый размер вложений." });
+              const name = part.filename.split(/[\\/]/).pop()?.replace(/[\x00-\x1F\x7F]/g, "").trim();
+              if (!name || name.length > 255) return reply.code(400).send({ error: "Проверьте имя вложения." });
+              const data = content.toString("base64");
+              if (!incoming.some((file) => file.name === name && file.data === data)) {
+                incoming.push({ id: randomUUID(), name, size: content.length, data });
+              }
+            }
+            if (!incoming.length) return reply.code(400).send({ error: "Выберите файлы для загрузки." });
+            next = [...files, ...incoming.filter((item) => !files.some((file) => file.name === item.name && file.data === item.data))];
+            if (next.length > 20 || next.reduce((sum, file) => sum + file.size, 0) > config.UPLOAD_MAX_BYTES) {
+              return reply.code(413).send({ error: "Превышен допустимый размер или количество вложений. Можно прикрепить до 20 файлов." });
+            }
+            if (next.length === files.length) return { files: letterFileList(files) };
+          }
+          if (!await saveLetterFiles(prisma, id, next, value)) {
+            return reply.code(409).send({ error: "Список вложений изменился. Повторите действие." });
+          }
+          return { files: letterFileList(next) };
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+            return reply.code(409).send({ error: "Список вложений изменился. Повторите действие." });
+          }
+          if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 413) {
+            return reply.code(413).send({ error: "Превышен допустимый размер или количество вложений." });
+          }
+          return savedActFailure(app, prisma, reply, error, "Не удалось обработать вложения АВР.");
+        }
+      };
+      app.get(letterFilesPath, { preHandler: readAccess }, manageLetterFiles);
+      app.get(`${letterFilesPath}/:fileId`, { preHandler: readAccess }, manageLetterFiles);
+      app.post(letterFilesPath, writeDocumentAccess, manageLetterFiles);
+      app.delete(`${letterFilesPath}/:fileId`, writeDocumentAccess, manageLetterFiles);
+
       app.post(`${prefix}/send-selected`, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, async (request, reply) => {
         const parsed = z.object({
           actIds: z.array(savedActIdSchema).min(1),
@@ -768,7 +833,8 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                     continue;
                   }
                   const inline = embedMailImages(body);
-                  await sendLetter({ subject: letter.data.subject, body: inline.body }, [recipient.email], [], smtp, inline.attachments);
+                  const files = await loadLetterFileAttachments(prisma, id);
+                  await sendLetter({ subject: letter.data.subject, body: inline.body }, [recipient.email], [], smtp, [...files, ...inline.attachments]);
                 }
               } catch (error) {
                 app.log.error({ actId: id, kind }, "Could not deliver selected coordination mail");
@@ -902,6 +968,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       };
 
       try {
+        if (actId && !request.isMultipart()) attachments.push(...await loadLetterFileAttachments(prisma, actId));
         const result = await sendLetter({ subject: parsed.data.subject, body: inline.body }, recipients, cc, smtpSettings, [...attachments, ...inline.attachments]);
         if (actId) {
           const delivery = await saveDeliveryStatus(app, prisma, actId, "letter");

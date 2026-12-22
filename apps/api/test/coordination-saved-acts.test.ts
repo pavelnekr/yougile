@@ -53,7 +53,11 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
     $transaction: (operations: Promise<unknown>[]) => Promise.all(operations),
     appSetting: {
       findUnique: async ({ where }: { where: { key: string } }) => settings.has(where.key) ? { value: settings.get(where.key) } : null,
-      upsert: async ({ create }: { create: { key: string; value: unknown } }) => { settings.set(create.key, create.value); }
+      upsert: async ({ create }: { create: { key: string; value: unknown } }) => { settings.set(create.key, create.value); },
+      create: async ({ data }: { data: { key: string; value: unknown } }) => { settings.set(data.key, data.value); },
+      deleteMany: async ({ where }: { where: { key: string; value: { equals: unknown } } }) => ({
+        count: Number(settings.get(where.key) === where.value.equals && settings.delete(where.key))
+      })
     },
     portalLog: { create: async ({ data }: { data: unknown }) => { logs.push(data); } },
     coordinationAct: {
@@ -180,6 +184,25 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.equal(batch.statusCode, 200, batch.body);
   assert.equal(batch.json().sent, 1);
   assert.deepEqual(mails[2]?.attachments?.[0].content, overridden.rawPayload);
+
+  const filesPath = `${prefix}/saved/${id}/letter-files`;
+  const attachment = {
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+    payload: Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="attachments"; filename="fixture.txt"\r\n\r\nExample attachment\r\n--${boundary}--\r\n`)
+  };
+  const savedFile = await server.inject({ method: "POST", url: filesPath, ...attachment });
+  assert.equal(savedFile.statusCode, 200, savedFile.body);
+  const [file] = savedFile.json().files;
+  assert.equal(file.name, "fixture.txt");
+  assert.doesNotMatch(String(settings.get(`coordination:acts:letter-files:${id}`)), /fixture|Example attachment/);
+  const remoteList = await server.inject({ url: filesPath, headers: secondOperator });
+  assert.deepEqual(remoteList.json().files, [file]);
+  const downloaded = await server.inject({ url: `${filesPath}/${file.id}`, headers: secondOperator });
+  assert.equal(downloaded.body, "Example attachment");
+  assert.equal((await send()).statusCode, 200);
+  assert.equal(mails[3]?.attachments?.[0].content.toString(), "Example attachment");
+  const removed = await server.inject({ method: "DELETE", url: `${filesPath}/${file.id}`, headers: secondOperator });
+  assert.deepEqual(removed.json().files, []);
 
   missingTable = true;
   const unavailable = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });

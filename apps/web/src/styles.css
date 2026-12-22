@@ -1815,7 +1815,27 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-act-dialog-body { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .coordination-act-dialog-body > :first-child { margin-top: 0; }
 .coordination-act-dialog-body :is(.coordination-preview-panel, .coordination-result-panel) { scroll-margin-top: 8px; }
-.coordination-letter-attachments { overflow-wrap: anywhere; }
+.coordination-attachment-bar, .coordination-letter-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.coordination-attachment-bar { padding: 8px 12px; }
+.coordination-attachment-bar p { margin: 0; font-size: 11px; overflow-wrap: anywhere; }
+.coordination-attachment-upload { height: 30px; }
+.coordination-letter-attachments { margin: 0; padding: 0; min-width: 0; list-style: none; }
+.coordination-letter-attachments li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(280px, 100%);
+  padding: 2px 3px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 11px;
+}
+.coordination-letter-attachments li a { min-width: 0; overflow: hidden; color: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.coordination-letter-attachments .icon-button { flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; }
+@media (pointer: coarse) {
+  .coordination-attachment-upload { min-height: 44px; }
+  .coordination-letter-attachments .icon-button { width: 44px; height: 44px; }
+}
 .dialog-body { color: #5c6879; font-size: 9px; line-height: 1.6; }
 .dialog-body strong { color: #39445a; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; }

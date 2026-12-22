@@ -13,11 +13,13 @@ import {
   RefreshCw,
   Send,
   Settings,
-  Upload
+  Upload,
+  X
 } from "lucide-react";
 import { useStepScroll } from "./useStepScroll";
 import { apiFetch } from "./apiClient";
 import ConfirmDialog from "./ConfirmDialog";
+import { readAttachmentDraft, writeAttachmentDraft } from "./letterAttachmentDraft";
 import { CoordinationActDialog, type CoordinationActScenario } from "./CoordinationActScenarios";
 import EquipmentReturnPreview from "./EquipmentReturnPreview";
 import { sanitizeEditorHtml } from "./sanitizeEditorHtml";
@@ -110,12 +112,13 @@ function CoordinationDocumentSurface({ scenario, context, busy, onClose, childre
 }
 
 /** Предпросмотр письма по загруженному файлу и отправка после подтверждения. */
-export default function CoordinationPage({ onBack, onSettings, actScenario: routeActScenario, canSendAct = false, scenario = "approval" }: {
+export default function CoordinationPage({ onBack, onSettings, actScenario: routeActScenario, canSendAct = false, scenario = "approval", attachmentDraftOwner }: {
   onBack: () => void;
   onSettings: () => void;
   actScenario?: CoordinationActScenario;
   canSendAct?: boolean;
   scenario?: "approval" | "acts";
+  attachmentDraftOwner?: string;
 }) {
   const isActs = scenario === "acts";
   const [openActScenario, setOpenActScenario] = useState<CoordinationActScenario | null>(null);
@@ -152,7 +155,53 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [workDate, setWorkDate] = useState("");
 
   const [preview, setPreview] = useState<LetterPreview | null>(null);
-  const [letterAttachments, setLetterAttachments] = useState<File[]>([]);
+  const [letterAttachments, setLetterAttachments] = useState<{ id: string; name: string; size: number }[]>([]);
+  const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
+  const [savingAttachmentDraft, setSavingAttachmentDraft] = useState(false);
+  const [attachmentDraftNotice, setAttachmentDraftNotice] = useState("");
+  const [attachmentDraftReload, setAttachmentDraftReload] = useState(0);
+  const attachmentPath = actScenario === "Формирование письма АВР" && documentAct
+    ? `${apiPrefix}/saved/${documentAct.id}/letter-files` : null;
+  const localDraftKey = documentAct && attachmentDraftOwner && canSendAct
+    ? JSON.stringify([attachmentDraftOwner, documentAct.id]) : null;
+  const loadingAttachmentDraft = Boolean(attachmentPath && loadedDraftKey !== attachmentPath);
+
+  useEffect(() => {
+    if (!attachmentPath) return;
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const response = await apiFetch(attachmentPath, { signal: controller.signal });
+        const result = await response.json() as { files?: typeof letterAttachments; error?: string };
+        if (!response.ok || !result.files) throw new Error(result.error ?? "Не удалось загрузить вложения.");
+        if (controller.signal.aborted) return;
+        setLetterAttachments(result.files);
+        if (localDraftKey) {
+          const local = await readAttachmentDraft(localDraftKey).catch(() => [] as File[]);
+          if (local.length && !controller.signal.aborted) {
+            const body = new FormData();
+            for (const file of local) body.append("attachments", file);
+            const upload = await apiFetch(attachmentPath, { method: "POST", body, signal: controller.signal });
+            const data = await upload.json() as typeof result;
+            if (!upload.ok || !data.files) {
+              throw new Error(data.error ?? "Не удалось перенести локальные вложения на сервер.");
+            }
+            await writeAttachmentDraft(localDraftKey, []).catch(() => {});
+            if (controller.signal.aborted) return;
+            setLetterAttachments(data.files);
+          }
+        }
+        if (!controller.signal.aborted) {
+          setLoadedDraftKey(attachmentPath);
+          setAttachmentDraftNotice("");
+        }
+      } catch (reason) {
+        if (!controller.signal.aborted) setAttachmentDraftNotice(errorMessage(reason));
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [attachmentPath, localDraftKey, attachmentDraftReload]);
   const letterAttachmentInput = useRef<HTMLInputElement>(null);
   const showPreview = showLetter && Boolean(preview);
   const [actSummary, setActSummary] = useState<ActWorkSummary | null>(null);
@@ -162,17 +211,23 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [returnEditor, setReturnEditor] = useState<{ draft: string | null; html: string; revision: string } | null>(null);
   const [returnDocumentAction, setReturnDocumentAction] = useState<"load" | "save" | "upload" | null>(null);
   const [returnDocumentNotice, setReturnDocumentNotice] = useState("");
+  useEffect(() => {
+    if (returnDocumentNotice !== "Акт загружен.") return;
+    const timeout = window.setTimeout(() => setReturnDocumentNotice(""), 3000);
+    return () => window.clearTimeout(timeout);
+  }, [returnDocumentNotice]);
   const returnUploadInput = useRef<HTMLInputElement>(null);
   const [recipientInput, setRecipientInput] = useState("");
   const [ccInput, setCcInput] = useState("");
-  const [bodyMode, setBodyMode] = useState<"rendered" | "source">("rendered");
+  const [bodyMode, setBodyMode] = useState<"rendered" | "source" | "editor">("rendered");
+  const [letterEditorHtml, setLetterEditorHtml] = useState("");
   const [bodyRevision, setBodyRevision] = useState(0);
   const [tableToolbar, setTableToolbar] = useState<TableToolbarState | null>(null);
   const [sent, setSent] = useState<SentLetter | null>(null);
 
   const [pendingStep, setPendingStep] = useState<CoordinationWorkStep | null>(null);
   const [sending, setSending] = useState(false);
-  const busy = pendingStep !== null || (isActs && (sending || savingActs || batchSending || returnDocumentAction !== null));
+  const busy = pendingStep !== null || (isActs && (sending || savingActs || batchSending || savingAttachmentDraft || returnDocumentAction !== null));
   const [error, setError] = useState("");
 
   const previewStepRef = useRef<HTMLDivElement>(null);
@@ -252,6 +307,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setPreview(null);
     setSent(null);
     setLetterAttachments([]);
+    setLoadedDraftKey(null);
+    setAttachmentDraftNotice("");
     setReturnPreviewOpen(false);
     setReturnPreviewHtml("");
     setReturnSentRecipient("");
@@ -473,8 +530,34 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     }
   };
 
+  const updateAttachments = async (change: File[] | string) => {
+    if (!attachmentPath || savingAttachmentDraft) return;
+    setSavingAttachmentDraft(true);
+    setAttachmentDraftNotice("");
+    try {
+      let response: Response;
+      if (typeof change === "string") {
+        response = await apiFetch(`${attachmentPath}/${change}`, { method: "DELETE" });
+      } else {
+        const body = new FormData();
+        for (const file of change) body.append("attachments", file);
+        response = await apiFetch(attachmentPath, { method: "POST", body });
+      }
+      const data = await response.json() as { files?: typeof letterAttachments; error?: string };
+      if (!response.ok || !data.files) {
+        if (response.status === 409) setAttachmentDraftReload((value) => value + 1);
+        throw new Error(data.error ?? "Не удалось обновить вложения.");
+      }
+      setLetterAttachments(data.files);
+    } catch (reason) {
+      setAttachmentDraftNotice(errorMessage(reason));
+    } finally {
+      setSavingAttachmentDraft(false);
+    }
+  };
+
   const sendLetter = async () => {
-    if (!preview || sending || (isActs && (!documentAct || !canSendAct))) return;
+    if (!preview || sending || loadingAttachmentDraft || savingAttachmentDraft || (isActs && (!documentAct || !canSendAct))) return;
     setSending(true);
     setError("");
     try {
@@ -487,14 +570,9 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         recipients: parseRecipientInput(recipientInput),
         cc: parseRecipientInput(ccInput)
       });
-      let request: RequestInit = { method: "POST", headers: { "Content-Type": "application/json" }, body: letter };
-      if (isActs && letterAttachments.length) {
-        const form = new FormData();
-        form.append("letter", letter);
-        for (const attachment of letterAttachments) form.append("attachments", attachment);
-        request = { method: "POST", body: form };
-      }
-      const response = await apiFetch(`${apiPrefix}/send`, request);
+      const response = await apiFetch(`${apiPrefix}/send`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: letter
+      });
       const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string; actRecipient?: string } & ActDelivery;
       if (isActs && response.status === 409 && data.actRecipient) setRecipientInput(data.actRecipient);
       if (!response.ok || !data.sent) throw new Error(data.error ?? "Не удалось отправить письмо.");
@@ -713,6 +791,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setError("");
     setDocumentAct(option);
     setOpenActScenario(mode);
+    if (mode === "Формирование письма АВР") void loadWorkStep("preview", option);
   };
 
   return (
@@ -1112,32 +1191,42 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       {documentAct && actScenario === "Формирование письма АВР" && (
         <>
           {!sent && (
-            <div className="panel coordination-form-panel">
-              <input ref={letterAttachmentInput} type="file" multiple hidden disabled={busy} onChange={(event) => {
+            <div className="panel coordination-attachment-bar">
+              <input ref={letterAttachmentInput} type="file" multiple hidden disabled={busy || loadingAttachmentDraft || !canSendAct} onChange={(event) => {
                 const files = Array.from(event.currentTarget.files ?? []);
-                setLetterAttachments((current) => [...current, ...files]);
+                if (files.length) void updateAttachments(files);
                 event.currentTarget.value = "";
               }} />
-              <button type="button" className="outline-button coordination-build-button" disabled={busy} onClick={() => letterAttachmentInput.current?.click()}>
+              <button type="button" className="outline-button coordination-attachment-upload" disabled={busy || loadingAttachmentDraft || !canSendAct} onClick={() => letterAttachmentInput.current?.click()}>
                 <Upload size={15} aria-hidden="true" /> Загрузить вложения
               </button>
+              {loadingAttachmentDraft && !attachmentDraftNotice && <p role="status">Загружаем вложения…</p>}
+              {attachmentDraftNotice && <p role="status">{attachmentDraftNotice}</p>}
+              {loadingAttachmentDraft && attachmentDraftNotice && <button type="button" className="text-button"
+                onClick={() => { setAttachmentDraftNotice(""); setAttachmentDraftReload((value) => value + 1); }}>Повторить загрузку</button>}
               {letterAttachments.length > 0 && (
                 <ul className="coordination-letter-attachments" aria-label="Вложения письма">
-                  {letterAttachments.map((attachment, index) => (
-                    <li key={index}>
-                      {attachment.name}{" "}
-                      <button type="button" className="text-button" disabled={busy} aria-label={`Удалить вложение ${attachment.name}`}
-                        onClick={() => setLetterAttachments((current) => current.filter((_, item) => item !== index))}>Удалить</button>
+                  {letterAttachments.map((attachment) => (
+                    <li key={attachment.id}>
+                      <a href={`${attachmentPath}/${attachment.id}`} title={attachment.name}>{attachment.name}</a>
+                      <button type="button" className="icon-button" disabled={busy || !canSendAct} aria-label={`Удалить вложение ${attachment.name}`}
+                        title="Удалить вложение" onClick={() => void updateAttachments(attachment.id)}>
+                        <X size={13} aria-hidden="true" />
+                      </button>
                     </li>
                   ))}
                 </ul>
               )}
             </div>
           )}
-          {!preview && !sent && (
+          {pendingStep === "preview" && (
+            <p className="coordination-form-hint" role="status">Формируем письмо…</p>
+          )}
+          {!preview && !sent && error && !busy && (
             <div className="panel coordination-form-panel">
-              <button type="button" className="btn-primary coordination-build-button" disabled={busy} onClick={() => void loadWorkStep("preview")}>
-                <Eye size={15} aria-hidden="true" /> {pendingStep === "preview" ? "Готовим предпросмотр…" : "Предпросмотр письма"}
+              <button type="button" className="outline-button coordination-build-button"
+                onClick={() => void loadWorkStep("preview", documentAct)}>
+                <RefreshCw size={15} aria-hidden="true" /> Повторить загрузку письма
               </button>
             </div>
           )}
@@ -1148,7 +1237,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
             <div className="panel coordination-preview-panel" ref={previewStepRef}>
               <div className="assignment-panel-heading">
                 <div>
-                  <h2>{isActs ? "Предпросмотр письма" : "2. Предпросмотр письма"}</h2>
+                  <h2>{isActs ? "Письмо АВР" : "2. Предпросмотр письма"}</h2>
                   <p>{preview.fileName} · тему и текст можно отредактировать перед отправкой, а таблицу — дополнить строками и столбцами</p>
                 </div>
                 <span className="preview-valid-label"><CheckCircle2 size={14} /> Готово к отправке</span>
@@ -1205,6 +1294,17 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   >
                     <Eye size={13} /> Просмотр
                   </button>
+                  {isActs && canSendAct && (
+                    <button type="button" role="tab" aria-selected={bodyMode === "editor"}
+                      className={bodyMode === "editor" ? "coordination-mode-active" : ""} disabled={sending}
+                      onClick={() => {
+                        if (bodyMode === "editor") return;
+                        setLetterEditorHtml(sanitizeEditorHtml(preview.body));
+                        setBodyMode("editor");
+                      }}>
+                      <Pencil size={13} /> Редактор
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="tab"
@@ -1217,7 +1317,12 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 </div>
               </div>
 
-              {bodyMode === "rendered" ? (
+              {bodyMode === "editor" ? (
+                <EquipmentReturnPreview kind="letter" html={letterEditorHtml} editing={{
+                  disabled: sending,
+                  onChange: (html) => updateBody(html ?? letterEditorHtml)
+                }} />
+              ) : bodyMode === "rendered" ? (
                 <div className="coordination-letter-frame" ref={frameRef} onMouseLeave={clearTableHover}>
                   <div
                     ref={letterRef}
@@ -1280,7 +1385,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               <div className="coordination-preview-actions">
                 <button
                   className="btn-primary"
-                  disabled={sending || (isActs && !canSendAct) || !smtpReady || !preview.subject.trim() || !preview.body.trim()}
+                  disabled={sending || loadingAttachmentDraft || savingAttachmentDraft || (isActs && !canSendAct) || !smtpReady || !preview.subject.trim() || !preview.body.trim()}
                   onClick={() => void sendLetter()}
                 >
                   {sending ? <><LoaderCircle size={15} className="template-spinner" /> Отправляем…</> : <><Send size={15} /> Отправить письмо</>}

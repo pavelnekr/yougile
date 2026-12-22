@@ -811,6 +811,7 @@ function App() {
             <CoordinationPage
               key="acts"
               scenario="acts"
+              attachmentDraftOwner={sessionUser.id}
               actScenario={activeSection === "Актирование АВР" ? undefined : activeSection}
               canSendAct={sessionUser.role !== "VIEWER"}
               onBack={() => chooseSection(activeSection === "Актирование АВР" ? "Согласование/Оповещение" : "Актирование АВР")}
