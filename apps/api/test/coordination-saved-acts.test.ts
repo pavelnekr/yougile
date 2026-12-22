@@ -51,7 +51,10 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   ]);
   const prisma = {
     $transaction: (operations: Promise<unknown>[]) => Promise.all(operations),
-    appSetting: { findUnique: async ({ where }: { where: { key: string } }) => ({ value: settings.get(where.key) }) },
+    appSetting: {
+      findUnique: async ({ where }: { where: { key: string } }) => settings.has(where.key) ? { value: settings.get(where.key) } : null,
+      upsert: async ({ create }: { create: { key: string; value: unknown } }) => { settings.set(create.key, create.value); }
+    },
     portalLog: { create: async ({ data }: { data: unknown }) => { logs.push(data); } },
     coordinationAct: {
       findMany: async () => [...rows.values()],
@@ -82,7 +85,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   await registerCoordinationRoutes(server, prisma);
 
   let rejectSend = true;
-  const mails: { to: string; attachments?: { filename: string }[] }[] = [];
+  const mails: { to: string; attachments?: { filename: string; content: Buffer }[] }[] = [];
   t.mock.method(nodemailer, "createTransport", () => ({
     async sendMail(mail: typeof mails[number]) {
       if (rejectSend) throw new Error("Test SMTP rejected the message");
@@ -139,6 +142,44 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.match(updated.body, /Updated equipment/);
   assert.doesNotMatch(updated.body, /Test equipment/);
   assert.doesNotMatch(JSON.stringify(logs), /recipient@example|Test equipment|Updated equipment|001153|workbook-fixture/);
+
+  const documentPath = `${prefix}/equipment-return-act/${id}/document`;
+  const editor = await server.inject({ url: documentPath });
+  assert.equal(editor.statusCode, 200, editor.body);
+  const { html, revision } = editor.json();
+  assert.match(html, /Return item/);
+  const payload = { html: `<p>Добавленный абзац</p>${html.replace("Return item", "Edited return item")}`, revision };
+  const edited = await server.inject({
+    method: "PATCH", url: documentPath, payload
+  });
+  assert.equal(edited.statusCode, 200, edited.body);
+  assert.match(edited.json().html, /Edited return item/);
+  assert.match(edited.json().html, /Добавленный абзац/);
+  const stale = await server.inject({ method: "PATCH", url: documentPath, payload });
+  assert.equal(stale.statusCode, 409, stale.body);
+  assert.equal(edited.json().act.actSentAt, null);
+  assert.equal(edited.json().act.letterSentAt, letter.json().act.letterSentAt);
+  const overridden = await server.inject({ method: "POST", url: `${prefix}/equipment-return-act`, payload: { actId: id } });
+  assert.equal(overridden.statusCode, 200);
+
+  const boundary = "return-document-test";
+  const uploadAct = await server.inject({
+    method: "PUT", url: documentPath,
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+    payload: Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="document"; filename="act.docx"\r\n\r\n`),
+      overridden.rawPayload,
+      Buffer.from(`\r\n--${boundary}--\r\n`)
+    ])
+  });
+  assert.equal(uploadAct.statusCode, 200, uploadAct.body);
+  assert.match(uploadAct.json().html, /Edited return item/);
+  const persistedDocx = settings.get(`coordination:acts:return-docx:${id}`);
+  assert.match(String(persistedDocx), /^v1:/);
+  const batch = await server.inject({ method: "POST", url: `${prefix}/send-selected`, payload: { actIds: [id], recipient } });
+  assert.equal(batch.statusCode, 200, batch.body);
+  assert.equal(batch.json().sent, 1);
+  assert.deepEqual(mails[2]?.attachments?.[0].content, overridden.rawPayload);
 
   missingTable = true;
   const unavailable = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });

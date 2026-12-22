@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { PortalRole, Prisma, type PrismaClient } from "@prisma/client";
@@ -12,8 +13,8 @@ import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggest
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
 import { buildLetter, type LetterTemplate } from "./letter.js";
 import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, type ActWorkbookEntry } from "./letter-xlsx.js";
-import { listSavedActs, loadSavedAct, recordActDelivery, saveActs } from "./saved-acts.js";
-import { buildEquipmentReturnAct, previewEquipmentReturnEntry, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, saveEquipmentReturnSettings } from "./equipment-return.js";
+import { listSavedActs, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActs, saveReturnDocument } from "./saved-acts.js";
+import { buildEquipmentReturnAct, equipmentReturnActToHtml, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, replaceReturnDocumentBody, saveEquipmentReturnSettings, validateEquipmentReturnDocx } from "./equipment-return.js";
 import {
   buildLetterFromDocx,
   coordinationCcRecipientsSettingKey,
@@ -480,18 +481,22 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           if (!entry.returnEquipment.length) {
             return reply.code(422).send({ error: "Для выбранного АВР нет строк с отметкой «Замена не потребовалась»." });
           }
-          if (!entry.region) {
-            return reply.code(422).send({ error: "Для номера акта заполните столбец «ФО» в книге Excel." });
-          }
           const mail = path === equipmentReturnSendPath ? equipmentReturnSendSchema.safeParse(request.body) : null;
           if (mail && !mail.success) {
             return reply.code(400).send({ error: "Укажите корректный email получателя." });
           }
           let document: Buffer;
           try {
-            const settings = await loadEquipmentReturnSettings(prisma);
-            if (path === equipmentReturnPreviewPath) return { html: await previewEquipmentReturnEntry(entry, settings) };
-            document = await buildEquipmentReturnAct(entry, settings);
+            const savedDocument = await loadSavedReturnDocument(prisma, actId);
+            if (savedDocument) {
+              if (path === equipmentReturnPreviewPath) return { html: await equipmentReturnActToHtml(savedDocument) };
+              document = savedDocument;
+            } else {
+              if (!entry.region) return reply.code(422).send({ error: "Для номера акта заполните столбец «ФО» в книге Excel." });
+              const settings = await loadEquipmentReturnSettings(prisma);
+              document = await buildEquipmentReturnAct(entry, settings);
+              if (path === equipmentReturnPreviewPath) return { html: await equipmentReturnActToHtml(document) };
+            }
           } catch {
             app.log.error({ actId }, "Could not build equipment return act");
             return reply.code(500).send({ error: "Не удалось сформировать акт возврата оборудования." });
@@ -593,16 +598,102 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       app.post(summaryPath, previewAccess, preview);
       app.post(equipmentReturnPath, previewAccess, preview);
       app.post(equipmentReturnPreviewPath, previewAccess, preview);
-      app.post(equipmentReturnSendPath, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, preview);
-
       let batchSending = false;
+      const returnDocumentActions = new Set<string>();
+      app.post(equipmentReturnSendPath, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, async (request, reply) => {
+        const selection = savedActFieldsSchema.safeParse(request.body);
+        if (!selection.success) return reply.code(400).send({ error: "Выберите сохранённый АВР." });
+        const { actId } = selection.data;
+        if (batchSending || returnDocumentActions.has(actId)) {
+          return reply.code(409).send({ error: "Акт уже отправляется или обновляется. Повторите попытку позже." });
+        }
+        returnDocumentActions.add(actId);
+        try {
+          return await preview(request, reply);
+        } finally {
+          returnDocumentActions.delete(actId);
+        }
+      });
+      const returnDocumentPath = `${equipmentReturnPath}/:id/document`;
+      const writeDocumentAccess = { preHandler: [writeAccess, rateLimitPerUser(previewRateLimit)] };
+      const documentEditSchema = z.object({
+        html: z.string().trim().min(1).max(750_000),
+        revision: z.string().regex(/^[a-f0-9]{64}$/)
+      });
+
+      const returnDocument = async (request: FastifyRequest, reply: FastifyReply) => {
+        const selection = z.object({ id: savedActIdSchema }).safeParse(request.params);
+        if (!selection.success) return reply.code(400).send({ error: "Выберите сохранённый АВР." });
+        const { id } = selection.data;
+        const writing = request.method !== "GET";
+        if (writing && (batchSending || returnDocumentActions.has(id))) {
+          return reply.code(409).send({ error: "Акт уже отправляется или обновляется. Повторите попытку позже." });
+        }
+        if (writing) returnDocumentActions.add(id);
+        try {
+          const saved = await loadSavedAct(prisma, id);
+          if (!saved) return reply.code(404).send({ error: "Сохранённый АВР не найден." });
+          if (!saved.entry.returnEquipment.length) return reply.code(422).send({ error: "Для выбранного АВР нет акта возврата." });
+
+          let document: Buffer;
+          let html: string;
+          if (request.method === "PUT") {
+            if (!request.isMultipart()) return reply.code(400).send({ error: "Выберите файл DOCX." });
+            try {
+              const upload = await request.file({ limits: { files: 1, fields: 0, parts: 1, fileSize: config.UPLOAD_MAX_BYTES } });
+              if (!upload || !/\.docx$/i.test(upload.filename)) return reply.code(400).send({ error: "Выберите файл DOCX." });
+              document = await upload.toBuffer();
+              if (upload.file.truncated) return reply.code(413).send({ error: "Файл превышает допустимый размер." });
+            } catch (error) {
+              if (error instanceof app.multipartErrors.RequestFileTooLargeError) {
+                return reply.code(413).send({ error: "Файл превышает допустимый размер." });
+              }
+              return reply.code(400).send({ error: "Не удалось прочитать загруженный файл." });
+            }
+            try {
+              html = await validateEquipmentReturnDocx(document, 4 * config.UPLOAD_MAX_BYTES);
+            } catch {
+              return reply.code(400).send({ error: "Не удалось открыть документ. Выберите корректный файл DOCX без макросов." });
+            }
+          } else {
+            const existing = await loadSavedReturnDocument(prisma, id);
+            if (!existing && !saved.entry.region) {
+              return reply.code(422).send({ error: "Для номера акта заполните столбец «ФО» в книге Excel или загрузите готовый DOCX." });
+            }
+            const source = existing ?? await buildEquipmentReturnAct(saved.entry, await loadEquipmentReturnSettings(prisma));
+            const currentHtml = await equipmentReturnActToHtml(source);
+            const revision = createHash("sha256").update(existing ?? currentHtml).digest("hex");
+            if (request.method === "GET") return { html: currentHtml, revision };
+            const edit = documentEditSchema.safeParse(request.body);
+            if (!edit.success) return reply.code(400).send({ error: "Проверьте содержимое и размер акта." });
+            if (revision !== edit.data.revision) return reply.code(409).send({ error: "Акт изменился. Откройте редактор заново." });
+            const edited = await replaceReturnDocumentBody(source, edit.data.html);
+            if (!edited) return reply.code(400).send({ error: "Добавьте содержимое акта перед сохранением." });
+            document = edited;
+            html = await equipmentReturnActToHtml(document);
+          }
+          const act = await saveReturnDocument(prisma, id, document);
+          annotateLog(request, { message: request.method === "PUT" ? "Загружен DOCX акта возврата." : "Отредактирован акт возврата.", details: { actId: id } });
+          return { act, html };
+        } catch (error) {
+          return savedActFailure(app, prisma, reply, error, "Не удалось обработать документ акта возврата.");
+        } finally {
+          if (writing) returnDocumentActions.delete(id);
+        }
+      };
+      app.get(returnDocumentPath, writeDocumentAccess, returnDocument);
+      app.patch(returnDocumentPath, { ...writeDocumentAccess, bodyLimit: 4 * 1024 * 1024 }, returnDocument);
+      app.put(returnDocumentPath, writeDocumentAccess, returnDocument);
+
       app.post(`${prefix}/send-selected`, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, async (request, reply) => {
         const parsed = z.object({
           actIds: z.array(savedActIdSchema).min(1),
           recipient: equipmentReturnSendSchema.shape.recipient
         }).safeParse(request.body);
         if (!parsed.success) return reply.code(400).send({ error: "Выберите сохранённые АВР и проверьте получателя." });
-        if (batchSending) return reply.code(409).send({ error: "Массовая отправка уже выполняется." });
+        if (batchSending || returnDocumentActions.size) {
+          return reply.code(409).send({ error: "Уже выполняется отправка писем или обновление акта. Повторите попытку позже." });
+        }
 
         batchSending = true;
         try {
@@ -648,13 +739,14 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
               const label = kind === "act" ? "Акт возврата" : "Письмо АВР";
               try {
                 if (kind === "act") {
-                  if (!entry.region) {
-                    result.errors.push(`${label} — заполните столбец «ФО» в книге Excel.`);
-                    continue;
-                  }
                   let document: Buffer;
                   try {
-                    document = await buildEquipmentReturnAct(entry, returnSettings);
+                    const savedDocument = await loadSavedReturnDocument(prisma, id);
+                    if (!savedDocument && !entry.region) {
+                      result.errors.push(`${label} — заполните столбец «ФО» в книге Excel или загрузите готовый DOCX.`);
+                      continue;
+                    }
+                    document = savedDocument ?? await buildEquipmentReturnAct(entry, returnSettings);
                   } catch {
                     app.log.error({ actId: id }, "Could not build selected equipment return act");
                     result.errors.push("Не удалось сформировать акт возврата оборудования.");

@@ -9,6 +9,7 @@ import {
   FileText,
   LoaderCircle,
   Mail,
+  Pencil,
   RefreshCw,
   Send,
   Settings,
@@ -158,6 +159,10 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [returnPreviewOpen, setReturnPreviewOpen] = useState(false);
   const [returnPreviewHtml, setReturnPreviewHtml] = useState("");
   const [returnSentRecipient, setReturnSentRecipient] = useState("");
+  const [returnEditor, setReturnEditor] = useState<{ draft: string | null; html: string; revision: string } | null>(null);
+  const [returnDocumentAction, setReturnDocumentAction] = useState<"load" | "save" | "upload" | null>(null);
+  const [returnDocumentNotice, setReturnDocumentNotice] = useState("");
+  const returnUploadInput = useRef<HTMLInputElement>(null);
   const [recipientInput, setRecipientInput] = useState("");
   const [ccInput, setCcInput] = useState("");
   const [bodyMode, setBodyMode] = useState<"rendered" | "source">("rendered");
@@ -167,7 +172,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const [pendingStep, setPendingStep] = useState<CoordinationWorkStep | null>(null);
   const [sending, setSending] = useState(false);
-  const busy = pendingStep !== null || (isActs && (sending || savingActs || batchSending));
+  const busy = pendingStep !== null || (isActs && (sending || savingActs || batchSending || returnDocumentAction !== null));
   const [error, setError] = useState("");
 
   const previewStepRef = useRef<HTMLDivElement>(null);
@@ -250,6 +255,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setReturnPreviewOpen(false);
     setReturnPreviewHtml("");
     setReturnSentRecipient("");
+    setReturnEditor(null);
+    setReturnDocumentNotice("");
   };
 
   const invalidatePreview = () => {
@@ -313,6 +320,50 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const applyDelivery = ({ act, statusWarning }: ActDelivery) => {
     if (act) setSavedActs((current) => current.map((item) => item.id === act.id ? act : item));
     if (statusWarning) setError(statusWarning);
+  };
+
+  const updateReturnDocument = async (action: "load" | "save" | "upload", file?: File) => {
+    if (busy || !documentAct || !canSendAct) return;
+    let request: RequestInit;
+    if (action === "upload") {
+      if (!file) return;
+      const form = new FormData();
+      form.append("document", file);
+      request = { method: "PUT", body: form };
+    } else if (action === "save") {
+      if (!returnEditor?.draft?.trim()) return;
+      request = {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ html: returnEditor.draft, revision: returnEditor.revision })
+      };
+    } else {
+      request = { method: "GET" };
+    }
+    setError("");
+    setReturnDocumentNotice("");
+    setReturnDocumentAction(action);
+    try {
+      const response = await apiFetch(`${apiPrefix}/equipment-return-act/${documentAct.id}/document`, request);
+      const data = await response.json() as { error?: string; html?: string; revision?: string; act?: SavedAct };
+      if (!response.ok) throw new Error(data.error ?? "Не удалось обработать акт возврата.");
+      if (action === "load" && data.html !== undefined && data.revision) {
+        setReturnEditor({ draft: null, html: data.html, revision: data.revision });
+      } else if (data.act && data.html !== undefined) {
+        applyDelivery(data);
+        setDocumentAct(data.act);
+        setReturnPreviewHtml(data.html);
+        setReturnPreviewOpen(true);
+        setReturnEditor(null);
+        setReturnSentRecipient("");
+        setReturnDocumentNotice(action === "upload" ? "Акт загружен." : "Изменения акта сохранены.");
+      } else {
+        throw new Error("Сервер вернул неполные данные акта.");
+      }
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setReturnDocumentAction(null);
+    }
   };
 
   const sendSelected = async (selection: BatchSelection) => {
@@ -974,8 +1025,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
           <>
             <section className="panel coordination-form-panel" aria-label="Акт возврата">
               <div className="coordination-preview-actions equipment-return-act-actions">
-                <button type="button" className="outline-button" aria-expanded={returnPreviewOpen} aria-controls="equipment-return-act-preview"
-                  disabled={busy} onClick={() => {
+                <button type="button" className="outline-button" aria-expanded={returnPreviewOpen && !returnEditor} aria-controls="equipment-return-act-preview"
+                  disabled={busy || Boolean(returnEditor)} onClick={() => {
                     setReturnPreviewOpen(!returnPreviewOpen);
                     if (!returnPreviewOpen && !returnPreviewHtml) void loadWorkStep("equipment-return-act/preview");
                   }}>
@@ -984,8 +1035,49 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 <button type="button" className="outline-button" disabled={busy} onClick={() => void loadWorkStep("equipment-return-act")}>
                   <Download size={15} aria-hidden="true" /> {pendingStep === "equipment-return-act" ? "Формируем акт…" : "Скачать акт (DOCX)"}
                 </button>
+                {canSendAct && (
+                  <>
+                    <button type="button" className="outline-button" disabled={busy || Boolean(returnEditor)}
+                      onClick={() => void updateReturnDocument("load")}>
+                      <Pencil size={15} aria-hidden="true" /> {returnDocumentAction === "load" ? "Открываем редактор…" : "Редактировать акт"}
+                    </button>
+                    <input ref={returnUploadInput} type="file" accept=".docx" hidden disabled={busy || Boolean(returnEditor)}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        event.currentTarget.value = "";
+                        if (file) void updateReturnDocument("upload", file);
+                      }} />
+                    <button type="button" className="outline-button" disabled={busy || Boolean(returnEditor)}
+                      onClick={() => returnUploadInput.current?.click()}>
+                      <Upload size={15} aria-hidden="true" /> {returnDocumentAction === "upload" ? "Загружаем акт…" : "Загрузить акт (DOCX)"}
+                    </button>
+                  </>
+                )}
               </div>
-              <div id="equipment-return-act-preview" hidden={!returnPreviewOpen}>
+              {returnDocumentNotice && <p className="coordination-result-body" role="status">{returnDocumentNotice}</p>}
+              {returnEditor && (
+                <form className="equipment-return-document-editor" onSubmit={(event) => {
+                  event.preventDefault();
+                  void updateReturnDocument("save");
+                }}>
+                  <div className="equipment-return-document-toolbar">
+                    <div>
+                      <h3>Редактирование акта</h3>
+                    </div>
+                    <div className="equipment-return-document-actions">
+                      <button type="submit" className="btn-primary" disabled={busy || !returnEditor.draft?.trim()}>
+                        {returnDocumentAction === "save" ? "Сохраняем…" : "Сохранить акт"}
+                      </button>
+                      <button type="button" className="outline-button" disabled={busy} onClick={() => setReturnEditor(null)}>Отмена</button>
+                    </div>
+                  </div>
+                  <EquipmentReturnPreview html={returnEditor.html} editing={{
+                    disabled: busy,
+                    onChange: (draft) => setReturnEditor((current) => current && { ...current, draft })
+                  }} />
+                </form>
+              )}
+              <div id="equipment-return-act-preview" hidden={!returnPreviewOpen || Boolean(returnEditor)}>
                 {pendingStep === "equipment-return-act/preview" && <p role="status">Формируем предпросмотр…</p>}
                 {returnPreviewHtml && <EquipmentReturnPreview html={returnPreviewHtml} />}
                 {!returnPreviewHtml && !busy && (
@@ -1000,13 +1092,13 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 <div className="assignment-panel-heading"><h2 id="equipment-return-send-title">Отправка акта</h2></div>
                 <form className="equipment-return-act-send" onSubmit={(event) => {
                   event.preventDefault();
-                  if (smtpReady && config?.actRecipient && !busy) void loadWorkStep("equipment-return-act/send");
+                  if (smtpReady && config?.actRecipient && !busy && !returnEditor) void loadWorkStep("equipment-return-act/send");
                 }}>
                   <div className="field-label">
                     <span>Получатель</span>
                     <strong>{config?.actRecipient ? `${config.actRecipient.name} · ${config.actRecipient.email}` : "Активный сотрудник не выбран"}</strong>
                   </div>
-                  <button type="submit" className="btn-primary" disabled={busy || !smtpReady || !config?.actRecipient}>
+                  <button type="submit" className="btn-primary" disabled={busy || Boolean(returnEditor) || !smtpReady || !config?.actRecipient}>
                     <Send size={15} aria-hidden="true" /> {pendingStep === "equipment-return-act/send" ? "Отправляем…" : "Отправить акт"}
                   </button>
                 </form>

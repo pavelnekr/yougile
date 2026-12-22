@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import JSZip from "jszip";
 import mammoth from "mammoth";
 import sanitizeHtml from "sanitize-html";
+import { fromBufferPromise } from "yauzl";
 import { z } from "zod";
 import { sanitizeLetterTemplateBody } from "./service.js";
 import type { ActWorkbookEntry } from "./letter-xlsx.js";
@@ -224,17 +225,41 @@ async function richDocumentAssets(zip: JSZip) {
   const relationships = await parse(path);
   const contentTypes = await parse("[Content_Types].xml");
   const numberingPath = "word/numbering.xml";
-  const numbering = await parse(numberingPath);
+  const existingNumbering = zip.file(numberingPath);
+  const numbering = existingNumbering ? await parse(numberingPath)
+    : new DOMParser().parseFromString(`<w:numbering xmlns:w="${wordNamespace}"/>`, "application/xml");
   const lastId = (element: string, attribute: string) => Math.max(0,
     ...wordElements(numbering, element).map((item) => Number(item.getAttributeNS(wordNamespace, attribute))));
   let abstractId = lastId("abstractNum", "abstractNumId");
   let numberId = lastId("num", "numId");
   let numberingDirty = false;
-  let count = 0;
+  const existingRelationships = Array.from(relationships.documentElement.childNodes)
+    .filter((node): node is Element => node.nodeType === 1);
+  const relationshipIds = new Set(existingRelationships.map((element) => element.getAttribute("Id") ?? ""));
+  let count = Math.max(0, ...[...relationshipIds].map((id) => Number(/^rIdActRich(\d+)$/.exec(id)?.[1] ?? 0)));
+  let drawingId = count;
+  const savedAssets = new Map<string, { id: number; key: string; embedded: boolean }>();
+  for (const relationship of existingRelationships) {
+    const key = relationship.getAttribute("Id") ?? "";
+    const id = Number(/^rIdActRich(\d+)$/.exec(key)?.[1]);
+    if (!id) continue;
+    const target = relationship.getAttribute("Target") ?? "";
+    const type = relationship.getAttribute("Type")?.split("/").at(-1);
+    const extension = /^media\/act-rich-\d+\.(png|jpeg|gif)$/.exec(target)?.[1];
+    const media = extension && zip.file("word/" + target);
+    if (type === "image" && media) {
+      savedAssets.set(`image:data:image/${extension};base64,${await media.async("base64")}`, { id, key, embedded: true });
+    } else if (type === "hyperlink") {
+      savedAssets.set(`hyperlink:${target}`, { id, key, embedded: false });
+    }
+  }
   let dirty = false;
 
   return {
     add(type: "image" | "hyperlink", target: string) {
+      const cacheKey = `${type}:${target}`;
+      const saved = savedAssets.get(cacheKey);
+      if (saved) return type === "image" ? { ...saved, id: ++drawingId } : saved;
       const id = ++count;
       const relationship = relationships.createElementNS(packageRelationshipNs, "Relationship");
       const key = "rIdActRich" + id;
@@ -256,7 +281,9 @@ async function richDocumentAssets(zip: JSZip) {
       }
       relationships.documentElement.appendChild(relationship);
       dirty = true;
-      return { id, key, embedded: Boolean(data) };
+      const asset = { id, key, embedded: Boolean(data) };
+      savedAssets.set(cacheKey, asset);
+      return type === "image" ? { ...asset, id: ++drawingId } : asset;
     },
     list(ordered: boolean, depth: number) {
       numberingDirty = true;
@@ -281,7 +308,23 @@ async function richDocumentAssets(zip: JSZip) {
     },
     save() {
       const serializer = new XMLSerializer();
-      if (numberingDirty) zip.file(numberingPath, serializer.serializeToString(numbering));
+      if (numberingDirty) {
+        zip.file(numberingPath, serializer.serializeToString(numbering));
+        if (!existingNumbering) {
+          let id = "rIdActNumbering";
+          while (relationshipIds.has(id)) id += "_";
+          const relationship = relationships.createElementNS(packageRelationshipNs, "Relationship");
+          relationship.setAttribute("Id", id);
+          relationship.setAttribute("Type", relationshipNs + "/numbering");
+          relationship.setAttribute("Target", "numbering.xml");
+          relationships.documentElement.appendChild(relationship);
+          const override = contentTypes.createElementNS(contentTypes.documentElement.namespaceURI, "Override");
+          override.setAttribute("PartName", "/" + numberingPath);
+          override.setAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml");
+          contentTypes.documentElement.appendChild(override);
+          dirty = true;
+        }
+      }
       if (!dirty) return;
       zip.file(path, serializer.serializeToString(relationships));
       zip.file("[Content_Types].xml", serializer.serializeToString(contentTypes));
@@ -296,7 +339,7 @@ function escapeXml(value: string) {
 function renderFormattedParagraph(original: Element, html: string, values: Record<string, string>, assets: Awaited<ReturnType<typeof richDocumentAssets>>) {
   const safe = sanitizeLetterTemplateBody(html, true);
   const source = new DOMParser().parseFromString(
-    '<body>' + safe.replace(montagePlaceholders, (_, name: string) => escapeXml(values[name])).replace(/&nbsp;/g, "&#160;") + '</body>',
+    '<body>' + safe.replace(montagePlaceholders, (token, name: string) => values[name] === undefined ? token : escapeXml(values[name])).replace(/&nbsp;/g, "&#160;") + '</body>',
     "application/xml"
   );
   const document = original.ownerDocument;
@@ -555,37 +598,103 @@ export async function buildEquipmentReturnAct(
 }
 
 export async function equipmentReturnActToHtml(buffer: Buffer) {
-  const { value } = await mammoth.convertToHtml({ buffer });
+  const { value } = await mammoth.convertToHtml({ buffer }, { ignoreEmptyParagraphs: false });
   const zip = await JSZip.loadAsync(buffer);
   const xml = await zip.file("word/document.xml")?.async("string");
   if (!xml) return sanitizeHtml(value);
   const document = new DOMParser().parseFromString(xml, "application/xml");
-  const styled = new Map<string, string>();
+  const styled = new Map<string, { content: string; align: string }>();
   const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   for (const paragraph of wordElements(document, "p")) {
     const runs = wordElements(paragraph, "r");
+    const justification = wordElements(paragraph, "jc")[0]?.getAttributeNS(wordNamespace, "val");
+    const align = justification === "both" ? "justify" : /^(left|center|right)$/.test(justification ?? "") ? justification! : "";
     if (!runs.some((run) => wordElements(run, "rFonts").length || wordElements(run, "u").length ||
       wordElements(run, "color").some((color) => color.getAttributeNS(wordNamespace, "val") !== "000000") ||
-      wordElements(run, "sz").length)) continue;
-    styled.set(wordText(paragraph), runs.map((run) => {
+      ["sz", "shd"].some((property) => wordElements(run, property).length)) && !align) continue;
+    if (["hyperlink", "drawing", "object"].some((tag) => wordElements(paragraph, tag).length)) continue;
+    const content = runs.map((run) => {
       const property = (name: string, attribute = "val") => wordElements(run, name)[0]?.getAttributeNS(wordNamespace, attribute);
       const size = Number(property("sz"));
       const family = property("rFonts", "ascii");
       const color = property("color");
+      const highlight = property("shd", "fill");
+      const decoration = [property("u") && "underline", wordElements(run, "strike").length && "line-through"].filter(Boolean).join(" ");
       const style = [size > 0 && `font-size:${size / 2}pt`, family && `font-family:${family}`,
         color && `color:#${color}`, wordElements(run, "b").length && "font-weight:bold",
-        wordElements(run, "i").length && "font-style:italic", property("u") && "text-decoration:underline"].filter(Boolean).join(";");
+        wordElements(run, "i").length && "font-style:italic", decoration && `text-decoration:${decoration}`,
+        highlight && `background-color:#${highlight}`].filter(Boolean).join(";");
       const text = Array.from(run.childNodes).map((node) => node.nodeName === "w:br" ? "<br>" :
         node.nodeName === "w:t" ? escape(node.textContent ?? "") : "").join("");
-      return style ? `<span style="${escape(style)}">${text}</span>` : text;
-    }).join(""));
+      const formatted = style ? `<span style="${escape(style)}">${text}</span>` : text;
+      const vertical = property("vertAlign");
+      return vertical === "superscript" ? `<sup>${formatted}</sup>` : vertical === "subscript" ? `<sub>${formatted}</sub>` : formatted;
+    }).join("");
+    styled.set(wordText(paragraph), { content, align });
   }
   const preview = value.replace(/<(p|li)>([^]*?)<\/\1>/g, (whole, tag: string, html: string) => {
     const parsed = new DOMParser().parseFromString(`<body>${sanitizeHtml(html, { allowedTags: [] }).replace(/&nbsp;/g, "&#160;")}</body>`, "application/xml");
     const replacement = styled.get(parsed.documentElement.textContent?.trim() ?? "");
-    return replacement === undefined ? whole : `<${tag}>${replacement}</${tag}>`;
+    return replacement === undefined ? whole : `<${tag}${replacement.align ? ` style="text-align:${replacement.align}"` : ""}>${replacement.content}</${tag}>`;
   });
   return sanitizeLetterTemplateBody(preview, true);
+}
+
+export async function validateEquipmentReturnDocx(buffer: Buffer, maxBytes: number) {
+  const archive = await fromBufferPromise(buffer, { autoClose: false });
+  const names = new Set<string>();
+  let expandedBytes = 0;
+  try {
+    if (archive.entryCount > 1000) throw new Error("Слишком много элементов в DOCX.");
+    for await (const entry of archive.eachEntry()) {
+      if (names.has(entry.fileName)) throw new Error("Повторяющийся элемент в DOCX.");
+      names.add(entry.fileName);
+      if (/\/$/.test(entry.fileName)) continue;
+      if (expandedBytes + entry.uncompressedSize > maxBytes) throw new Error("Слишком большой DOCX после распаковки.");
+      const stream = await archive.openReadStreamPromise(entry);
+      for await (const chunk of stream as AsyncIterable<Buffer>) {
+        expandedBytes += chunk.length;
+        if (expandedBytes > maxBytes) throw new Error("Слишком большой DOCX после распаковки.");
+      }
+    }
+  } finally {
+    archive.close();
+  }
+  if (!names.has("word/document.xml") || !names.has("[Content_Types].xml") || !names.has("_rels/.rels")) {
+    throw new Error("Не найдены основные части документа Word.");
+  }
+  const zip = await JSZip.loadAsync(buffer);
+  const manifest = await zip.file("[Content_Types].xml")!.async("string");
+  if (!manifest.includes("application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml") ||
+      /macroEnabled|vbaProject/i.test(manifest)) {
+    throw new Error("Требуется DOCX без макросов.");
+  }
+  const html = await equipmentReturnActToHtml(buffer);
+  if (!html.trim()) throw new Error("Документ Word пуст.");
+  return html;
+}
+
+export async function replaceReturnDocumentBody(buffer: Buffer, html: string) {
+  const safe = sanitizeLetterTemplateBody(html, true);
+  if (!safe.trim()) return null;
+  const zip = await JSZip.loadAsync(buffer);
+  const source = zip.file("word/document.xml");
+  if (!source) throw new Error("В файле отсутствует документ Word.");
+  const document = new DOMParser().parseFromString(await source.async("string"), "application/xml");
+  const body = wordElements(document, "body")[0];
+  if (!body) throw new Error("В файле отсутствует текст документа Word.");
+  const section = wordElements(body, "sectPr").find((element) => element.parentNode === body);
+  for (const child of Array.from(body.childNodes)) {
+    if (child !== section) body.removeChild(child);
+  }
+  const anchor = document.createElementNS(wordNamespace, "w:p");
+  body.insertBefore(anchor, section ?? null);
+  const assets = await richDocumentAssets(zip);
+  renderFormattedParagraph(anchor, safe, {}, assets);
+  if (!wordElements(body, "p").length) return null;
+  assets.save();
+  zip.file("word/document.xml", new XMLSerializer().serializeToString(document));
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
 export async function previewEquipmentReturnEntry(entry: EquipmentReturnEntry, settings: EquipmentReturnBody) {

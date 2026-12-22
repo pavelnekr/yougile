@@ -9,7 +9,7 @@ process.env.JWT_SECRET ??= "test-only-secret-for-rich-text-tests";
 process.env.YOUGILE_API_URL ??= "https://example.test";
 
 const { registerCoordinationRoutes } = await import("../src/modules/coordination/routes.js");
-const { buildEquipmentReturnAct } = await import("../src/modules/coordination/equipment-return.js");
+const { buildEquipmentReturnAct, equipmentReturnActToHtml, replaceReturnDocumentBody, validateEquipmentReturnDocx } = await import("../src/modules/coordination/equipment-return.js");
 const { embedMailImages, loadLetterTemplate, sanitizeLetterTemplateBody } = await import("../src/modules/coordination/service.js");
 
 const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=";
@@ -88,6 +88,48 @@ test("DOCX contains a native table, hyperlink and embedded image", async () => {
   assert.match(links, /Target="https:\/\/example.test\/"/);
   assert.ok(zip.file("word/media/act-rich-2.png"));
   assert.doesNotMatch(xml, unsafe);
+});
+
+test("return document text edits preserve the Word package and validate as an upload", async () => {
+  const buffer = await buildEquipmentReturnAct({ region: "ФО", siteNumber: "001", avrNumber: "2", returnEquipment: [] }, settings);
+  const editorHtml = await equipmentReturnActToHtml(buffer);
+  assert.match(editorHtml, /<table>/);
+  const updated = await replaceReturnDocumentBody(buffer, `<p>Новый первый абзац</p>${editorHtml.replace("Вводная часть", "Уточнённая вводная часть")}`);
+  assert.ok(updated);
+  const preview = await validateEquipmentReturnDocx(updated, 4 * 1024 * 1024);
+  assert.match(preview, /Новый первый абзац[\s\S]*Уточнённая вводная часть/);
+  assert.match(preview, /<table>/);
+  const zip = await JSZip.loadAsync(updated);
+  assert.ok(zip.file("word/media/act-rich-2.png"));
+  const resaved = await replaceReturnDocumentBody(updated, preview);
+  assert.ok(resaved);
+  const savedZip = await JSZip.loadAsync(resaved);
+  const relationships = await savedZip.file("word/_rels/document.xml.rels")!.async("string");
+  const ids = [...relationships.matchAll(/\bId="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  await assert.rejects(validateEquipmentReturnDocx(updated, 128));
+  await assert.rejects(validateEquipmentReturnDocx(Buffer.from("invalid document"), 4 * 1024 * 1024));
+});
+
+test("return document formatting survives DOCX export and is visible in the preview", async () => {
+  const buffer = await buildEquipmentReturnAct({ region: "ФО", siteNumber: "001", avrNumber: "2", returnEquipment: [] }, settings);
+  const updated = await replaceReturnDocumentBody(buffer,
+    '<p style="text-align:right"><span style="font-family:Arial;font-size:18pt;color:#123456;background-color:#fff09a"><b><i><u><s>Вводная</s></u></i></b></span> часть</p>' +
+    '<ul><li>Первая строка</li><li>Вторая строка</li></ul><table><tr><td>Ячейка</td></tr></table>');
+  assert.ok(updated);
+  const zip = await JSZip.loadAsync(updated);
+  const xml = await zip.file("word/document.xml")!.async("string");
+  assert.match(xml, /<w:jc w:val="right"/);
+  assert.match(xml, /<w:rFonts[^>]+w:ascii="Arial"/);
+  assert.match(xml, /<w:sz w:val="36"/);
+  assert.match(xml, /<w:b w:val="1".*<w:i w:val="1".*<w:u w:val="single".*<w:strike w:val="1"/s);
+  assert.match(xml, /<w:shd[^>]+w:fill="fff09a"/);
+  const editor = await equipmentReturnActToHtml(updated);
+  assert.match(editor, /text-align:right/);
+  assert.match(editor, /text-decoration:underline line-through/);
+  assert.match(editor, /font-size:18pt/);
+  assert.match(editor, /<ul>.*Первая строка.*Вторая строка/s);
+  assert.match(editor, /<table>.*Ячейка/s);
 });
 
 test("approval template stores sanitized formatting and prepares inline attachments", async (t) => {

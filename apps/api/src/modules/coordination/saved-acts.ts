@@ -46,3 +46,22 @@ export async function recordActDelivery(prisma: PrismaClient, id: string, kind: 
   const data = kind === "act" ? { actSentAt: sentAt } : { letterSentAt: sentAt };
   return actListItem(await prisma.coordinationAct.update({ where: { id }, data, select: listFields }));
 }
+
+const returnDocumentKey = (id: string) => `coordination:acts:return-docx:${id}`;
+
+export async function loadSavedReturnDocument(prisma: PrismaClient, id: string) {
+  const setting = await prisma.appSetting.findUnique({ where: { key: returnDocumentKey(id) } });
+  if (!setting) return null;
+  if (typeof setting.value !== "string") throw new Error("Некорректная запись акта возврата.");
+  return Buffer.from(decryptCoordinationAct(setting.value, id, "return-docx"), "base64");
+}
+
+export async function saveReturnDocument(prisma: PrismaClient, id: string, document: Buffer) {
+  const key = returnDocumentKey(id);
+  const value = encryptCoordinationAct(document.toString("base64"), id, "return-docx");
+  const [row] = await prisma.$transaction([
+    prisma.coordinationAct.update({ where: { id }, data: { actSentAt: null }, select: listFields }),
+    prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } })
+  ]);
+  return actListItem(row);
+}

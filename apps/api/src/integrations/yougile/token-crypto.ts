@@ -128,11 +128,11 @@ export function coordinationActId(avrNumber: string, siteNumber: string) {
     .digest("hex");
 }
 
-export function encryptCoordinationAct(value: string, id: string, part: "summary" | "workbook") {
+export function encryptCoordinationAct(value: string, id: string, part: "summary" | "workbook" | "return-docx") {
   return encryptWithAad(value, `coordination-act:${id}:${part}:v1`);
 }
 
-export function decryptCoordinationAct(value: string, id: string, part: "summary" | "workbook") {
+export function decryptCoordinationAct(value: string, id: string, part: "summary" | "workbook" | "return-docx") {
   return decryptWithAad(value, `coordination-act:${id}:${part}:v1`, "coordination act");
 }
 
