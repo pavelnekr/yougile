@@ -1,25 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, CalendarDays, Check, Pencil, WandSparkles } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, Download, Pencil, Trash2, WandSparkles } from "lucide-react";
 import { apiFetch } from "./apiClient";
+import ConfirmDialog from "./ConfirmDialog";
+import { compareServices, isWeekend, monthNames, statuses, type CalendarSchedule, type DayStatus, type RosterEntry } from "./productionCalendar";
+import { pathFromSection } from "./router";
 import { PORTAL_VERSION } from "./version";
 
-const statuses = {
-  work: { label: "Работа", mark: "Р" },
-  vacation: { label: "Отпуск", mark: "От" },
-  sick_leave: { label: "Больничный", mark: "Б" },
-  business_trip: { label: "Командировка", mark: "К" },
-  training_or_onboarding: { label: "Обучение или оформление", mark: "О" }
-};
-type Assignment = { service: string; shift: number | null };
-type RosterEntry = Assignment & { id: string; name: string; monthStart: string; position: number; color: string | null };
-type ScheduleDay = Assignment & {
-  engineerId: string;
-  date: string;
-  status: keyof typeof statuses;
-};
-type Schedule = { roster: RosterEntry[]; days: ScheduleDay[] };
-type DayStatus = ScheduleDay["status"];
+type ScheduleDay = CalendarSchedule["days"][number];
 type SelectedDay = { entry: RosterEntry; date: string; expectedStatus: DayStatus | null };
 type GridCell = { row: number; column: number };
 type DragSelection = { start: GridCell; end: GridCell };
@@ -28,33 +16,21 @@ type StatusPicker = {
   trigger: HTMLButtonElement;
 };
 type ShiftDraft = { monthStart: string; service: string; shift: number | null; name: string };
-const monthNames = Array.from({ length: 12 }, (_, index) =>
-  new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2026, index, 1)))
-);
 const dateLabel = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
-const scheduleCollator = new Intl.Collator("ru-RU", { numeric: true });
-const serviceOrder = ["Дежурная служба 1/3 (L1)", "Дежурная смена 1/3 (L2)", "Дневная смена 5/2"];
 
-function compareServices(a: string, b: string) {
-  const indexA = serviceOrder.indexOf(a);
-  const indexB = serviceOrder.indexOf(b);
-  return (indexA < 0 ? serviceOrder.length : indexA) -
-    (indexB < 0 ? serviceOrder.length : indexB) || scheduleCollator.compare(a, b);
-}
-
-function isWeekend(date: Date) {
-  const weekday = date.getUTCDay();
-  return weekday === 0 || weekday === 6;
-}
-
-export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: boolean; onBack: () => void }) {
+export default function ProductionCalendarPage({ canEdit, initialMonth, onBack, onOpenDay, onOpenWorks }: {
+  canEdit: boolean; initialMonth: string | null; onBack: () => void; onOpenDay: (date: string) => void;
+  onOpenWorks: (date: string, position: number) => void;
+}) {
   const currentYear = new Date().getFullYear();
-  const [year, setYear] = useState(currentYear);
+  const initial = /^(19\d{2}|[2-9]\d{3})-(0[1-9]|1[0-2])$/.exec(initialMonth ?? "");
+  const [year, setYear] = useState(() => initial ? Number(initial[1]) : currentYear);
   const [availableYears, setAvailableYears] = useState<number[]>([]);
-  const [schedule, setSchedule] = useState<Schedule>();
+  const [schedule, setSchedule] = useState<CalendarSchedule>();
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [month, setMonth] = useState(() => new Date().getMonth());
+  const [loadedRevision, setLoadedRevision] = useState(-1);
+  const [month, setMonth] = useState(() => initial ? Number(initial[2]) - 1 : new Date().getMonth());
   const [engineerId, setEngineerId] = useState("");
   const [service, setService] = useState("");
   const [shift, setShift] = useState("");
@@ -63,10 +39,13 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
   const [drag, setDrag] = useState<DragSelection | null>(null);
   const activeDrag = useRef<(DragSelection & { pointerId: number }) | null>(null);
   const [shiftDraft, setShiftDraft] = useState<ShiftDraft | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<RosterEntry | null>(null);
   const [addError, setAddError] = useState("");
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState("");
   const [notice, setNotice] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const stickyHeader = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
 
@@ -114,12 +93,13 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
     void (async () => {
       try {
         const response = await apiFetch(`/api/ltp2/production-calendar?year=${year}`, { signal: controller.signal });
-        const body = await response.json() as Schedule & { availableYears?: number[]; error?: string };
+        const body = await response.json() as CalendarSchedule & { availableYears?: number[]; error?: string };
         if (!response.ok) throw new Error(body.error || "Не удалось загрузить график.");
         if (!Array.isArray(body.roster) || !Array.isArray(body.days)) throw new Error("Месячные списки инженеров недоступны.");
         if (!controller.signal.aborted) {
           setSchedule(body);
           setAvailableYears(body.availableYears ?? []);
+          setLoadedRevision(revision);
         }
       } catch (reason) {
         if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Не удалось загрузить график.");
@@ -130,6 +110,9 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
 
   const latestYear = Math.max(currentYear, ...availableYears);
   const filtersDisabled = !schedule || Boolean(error);
+  const exportDisabled = saving || exporting || filtersDisabled || loadedRevision !== revision;
+  const canGenerateYear = canEdit && editing && !error && loadedRevision === revision &&
+    schedule?.roster.length === 0 && schedule.days.length === 0;
   const yearOptions = [...new Set([year, currentYear - 1, currentYear, currentYear + 1, Math.min(latestYear + 1, 9999), ...availableYears])]
     .sort((a, b) => a - b);
 
@@ -137,6 +120,7 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
     setSchedule(undefined);
     setError("");
     setEditError("");
+    setExportError("");
     setNotice("");
     setEngineerId("");
     setService("");
@@ -177,6 +161,17 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
   }, [schedule, monthKey, monthRoster, engineerId, service, shift]);
 
   const pickedCells = useMemo(() => new Set(picker?.days.map(({ entry, date }) => `${entry.position}:${date}`)), [picker]);
+
+  function dayLink(date: Date, sticky = false) {
+    const key = date.toISOString().slice(0, 10);
+    return <a className="production-calendar-day-link" href={`${pathFromSection("График на день")}?date=${key}`}
+      aria-label={`График на ${dateLabel.format(date)}`} tabIndex={sticky ? -1 : undefined}
+      onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (!saving) onOpenDay(key);
+      }}>{date.getUTCDate()}</a>;
+  }
 
   async function saveDays(days: SelectedDay[], status: DayStatus | null) {
     if (!canEdit || saving || days.every(({ expectedStatus }) => expectedStatus === status)) return;
@@ -257,8 +252,35 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
     }
   }
 
-  async function generateYear() {
+  async function removeEngineer(entry: RosterEntry) {
     if (!canEdit || !editing || saving) return;
+    setPendingRemoval(null);
+    setSaving(true);
+    setEditError("");
+    setNotice("");
+    try {
+      const response = await apiFetch("/api/ltp2/production-calendar/roster", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ monthStart: entry.monthStart, position: entry.position, engineerId: entry.id })
+      });
+      if (!response.ok) {
+        if (response.status === 404) setRevision((value) => value + 1);
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error ?? "Не удалось удалить инженера из графика.");
+      }
+      setEngineerId((selected) => selected === entry.id ? "" : selected);
+      setRevision((value) => value + 1);
+      setNotice(`${entry.name} — строка удалена из графика за выбранный месяц.`);
+    } catch (reason) {
+      setEditError(reason instanceof Error ? reason.message : "Не удалось удалить инженера из графика.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function generateYear() {
+    if (!canGenerateYear || saving) return;
     setSaving(true);
     setShiftDraft(null);
     setPicker(null);
@@ -284,6 +306,30 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
     }
   }
 
+  async function downloadSchedule() {
+    if (!schedule || exportDisabled) return;
+    setExporting(true);
+    setExportError("");
+    try {
+      const { buildProductionCalendarWorkbook } = await import("./productionCalendarExport");
+      const bytes = await buildProductionCalendarWorkbook(year, schedule).xlsx.writeBuffer();
+      const file = new Blob([new Uint8Array(bytes)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      const url = URL.createObjectURL(file);
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `Производственный календарь — ${year}.xlsx`;
+        link.click();
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch {
+      setExportError("Не удалось скачать график. Попробуйте ещё раз.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <section className="section-view production-calendar">
       <header className="section-hero">
@@ -294,7 +340,7 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
       <div className="panel production-calendar-panel">
         <div className="production-calendar-filters">
           <label className="field-label production-calendar-year"><span>Год</span>
-            <select value={year} disabled={saving} onChange={(event) => changeYear(Number(event.target.value))}>
+            <select value={year} disabled={saving || exporting} onChange={(event) => changeYear(Number(event.target.value))}>
               {yearOptions.map((option) => <option key={option} value={option}>{option}</option>)}
             </select>
           </label>
@@ -330,10 +376,13 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
             </select>
           </label>
           {(engineerId || service || shift) && <button className="text-button" type="button" onClick={() => { setEngineerId(""); setService(""); setShift(""); }}>Сбросить</button>}
+          <button className="outline-button" type="button" disabled={exportDisabled} onClick={() => void downloadSchedule()}>
+            <Download size={15} aria-hidden="true" /> {exporting ? "Готовим XLSX…" : `Скачать XLSX за ${year} год`}
+          </button>
           {canEdit && <button className="outline-button" type="button" aria-pressed={editing} disabled={saving || filtersDisabled} onClick={() => { setShiftDraft(null); setPicker(null); setEditing(!editing); }}>
             <Pencil size={15} /> {editing ? "Завершить редактирование" : "Редактировать график"}
           </button>}
-          {canEdit && editing && <button className="outline-button" type="button" disabled={saving || filtersDisabled} onClick={() => void generateYear()}>
+          {canGenerateYear && <button className="outline-button" type="button" disabled={saving} onClick={() => void generateYear()}>
             <WandSparkles size={15} /> Сформировать график на {year} год
           </button>}
         </div>
@@ -345,19 +394,19 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
         ) : !schedule ? <p className="production-calendar-message" role="status">Загружаем график…</p> : (
           <>
           {notice && <p className="production-calendar-message" role="status">{notice}</p>}
+          {exportError && <p className="production-calendar-message assignment-error" role="alert">{exportError}</p>}
           {editError && <p className="production-calendar-message assignment-error" role="alert">{editError}</p>}
           <ul className="production-calendar-legend" aria-label="Обозначения">
             {Object.entries(statuses).map(([status, { mark, label }]) => (
               <li key={status}><span className="production-calendar-mark" data-status={status}>{mark}</span>{label}</li>
             ))}
           </ul>
-          {rows.length ? (
-            <div className="production-calendar-grid" style={{ "--calendar-days": dates.length } as CSSProperties}>
+          <div className="production-calendar-grid" style={{ "--calendar-days": dates.length } as CSSProperties}>
             <div className="production-calendar-sticky" aria-hidden="true">
               <div className="production-calendar-sticky-track" ref={stickyHeader}>
                 <div className="production-calendar-sticky-row">
                   <span>Инженер</span>
-                  {dates.map((date) => <span key={date.toISOString()} className={isWeekend(date) ? "is-weekend" : undefined}>{date.getUTCDate()}</span>)}
+                  {dates.map((date) => <span key={date.toISOString()} className={isWeekend(date) ? "is-weekend" : undefined}>{dayLink(date, true)}</span>)}
                 </div>
               </div>
             </div>
@@ -365,7 +414,7 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
               onScroll={(event) => { if (stickyHeader.current) stickyHeader.current.scrollLeft = event.currentTarget.scrollLeft; }}>
               <table aria-label={`График инженеров, ${monthNames[month]} ${year}`}>
                 <thead><tr><th scope="col">Инженер</th>{dates.map((date) => (
-                  <th key={date.toISOString()} scope="col" className={isWeekend(date) ? "is-weekend" : undefined} title={dateLabel.format(date)}>{date.getUTCDate()}</th>
+                  <th key={date.toISOString()} scope="col" className={isWeekend(date) ? "is-weekend" : undefined}>{dayLink(date)}</th>
                 ))}</tr></thead>
                 <tbody>{rows.map(({ entry, days }, index) => {
                   const previous = rows[index - 1]?.entry;
@@ -425,7 +474,16 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
                   )}
                   <tr>
                     <th scope="row" style={entry.color ? { "--calendar-roster-color": entry.color } as CSSProperties : undefined}>
-                      <strong>{entry.name}</strong>
+                      <div className="production-calendar-roster-person">
+                        <strong>{entry.name}</strong>
+                        {canEdit && editing && (
+                          <button type="button" className="icon-button production-calendar-remove-engineer"
+                            aria-label={`Удалить из графика: ${entry.name}`} title="Удалить из графика"
+                            disabled={saving || loadedRevision !== revision} onClick={() => setPendingRemoval(entry)}>
+                            <Trash2 size={14} aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                     </th>
                     {dates.map((date, column) => {
                       const key = date.toISOString().slice(0, 10);
@@ -474,7 +532,16 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
                             }}>
                             {status ? <span className="production-calendar-mark" data-status={status} aria-hidden="true">{statuses[status].mark}</span> : <span aria-hidden="true">+</span>}
                           </button>
-                        ) : status && <span className="production-calendar-mark" data-status={status} aria-hidden="true">{statuses[status].mark}</span>}
+                        ) : status && (
+                          <a className="production-calendar-mark production-calendar-work-link" data-status={status}
+                            href={`${pathFromSection("Работы за день")}?${new URLSearchParams({ date: key, position: String(entry.position) })}`}
+                            aria-label={`Работы за ${dateLabel.format(date)} · ${entry.name} · ${description}`}
+                            onClick={(event) => {
+                              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                              event.preventDefault();
+                              onOpenWorks(key, entry.position);
+                            }}>{statuses[status].mark}</a>
+                        )}
                       </td>;
                     })}
                   </tr>
@@ -483,13 +550,20 @@ export default function ProductionCalendarPage({ canEdit, onBack }: { canEdit: b
                 })}</tbody>
               </table>
             </div>
-            </div>
-          ) : <p className="production-calendar-message">{schedule.roster.length
+          </div>
+          {!rows.length && <p className="production-calendar-message">{schedule.roster.length
             ? "По выбранным фильтрам инженеры не найдены."
             : `График на ${year} год пока пуст.`}</p>}
           </>
         )}
       </div>
+      {pendingRemoval && (
+        <ConfirmDialog title="Удалить инженера из графика?" confirmLabel="Удалить"
+          onConfirm={() => void removeEngineer(pendingRemoval)} onCancel={() => setPendingRemoval(null)}>
+          <p><strong>{pendingRemoval.name}</strong> — {monthNames[month]} {year} года.</p>
+          <p>Удалятся строка и её дневные отметки за этот месяц. Записи за другие месяцы сохранятся.</p>
+        </ConfirmDialog>
+      )}
       {picker && createPortal(
         <div className="production-calendar-status-picker" ref={pickerRef} role="group" aria-label="Отметка дня"
           onBlur={(event) => {

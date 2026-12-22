@@ -66,6 +66,7 @@ import LtpResourcesPage from "./LtpResourcesPage.js";
 import MetabaseDashboardPage from "./MetabaseDashboardPage.js";
 import LtpShiftReportPage from "./LtpShiftReportPage.js";
 import ProductionCalendarPage from "./ProductionCalendarPage.js";
+import ProductionCalendarDayPage from "./ProductionCalendarDayPage.js";
 import Ltp2CalendarPage from "./Ltp2CalendarPage.js";
 import Ltp2VacationSettingsPage from "./Ltp2VacationSettingsPage.js";
 import LtpShiftSummaryPage from "./LtpShiftSummaryPage.js";
@@ -154,6 +155,8 @@ const workspaceBySection: Partial<Record<Section, string>> = {
   "Календарь": "LTP2",
   "Календарь отпусков": "LTP2",
   "Производственный календарь": "LTP2",
+  "График на день": "LTP2",
+  "Работы за день": "LTP2",
   "Настройки календаря": "LTP2",
   "Журнал блокировок 1ЛТП": "LTP",
   "Справочник ресурсов 1ЛТП": "LTP",
@@ -518,6 +521,8 @@ function App() {
     "Сводный отчет по смене": "1ЛТП",
     "Календарь отпусков": "Календарь",
     "Производственный календарь": "Календарь",
+    "График на день": "Календарь",
+    "Работы за день": "Календарь",
     "Настройки календаря": "Календарь",
     "Согласование АВР": "Согласование/Оповещение",
     "Настройки согласования АВР": "Согласование/Оповещение",
@@ -752,7 +757,21 @@ function App() {
               </footer>
             </section>
           ) : activeSection === "Производственный календарь" ? (
-            <ProductionCalendarPage canEdit={isAdmin || sessionUser.role === "MANAGER"} onBack={() => chooseSection("Календарь")} />
+            <ProductionCalendarPage canEdit={isAdmin || sessionUser.role === "MANAGER"}
+              initialMonth={new URLSearchParams(window.location.search).get("month")}
+              onBack={() => chooseSection("Календарь")}
+              onOpenDay={(date) => {
+                navigate("Производственный календарь", { replace: true, search: new URLSearchParams({ month: date.slice(0, 7) }) });
+                navigate("График на день", { search: new URLSearchParams({ date }) });
+              }}
+              onOpenWorks={(date, position) => {
+                navigate("Производственный календарь", { replace: true, search: new URLSearchParams({ month: date.slice(0, 7) }) });
+                navigate("Работы за день", { search: new URLSearchParams({ date, position: String(position) }) });
+              }} />
+          ) : activeSection === "График на день" || activeSection === "Работы за день" ? (
+            <ProductionCalendarDayPage key={`${activeSection}${window.location.search}`} date={new URLSearchParams(window.location.search).get("date")}
+              position={activeSection === "Работы за день" ? new URLSearchParams(window.location.search).get("position") : undefined}
+              onBack={(month) => navigate("Производственный календарь", { search: new URLSearchParams(month ? { month } : {}) })} />
           ) : activeSection === "Календарь отпусков" ? (
             <Ltp2CalendarPage userId={sessionUser.id} canEdit={sessionUser.role !== "VIEWER"} canEditTeam={sessionUser.role === "MANAGER"} onBack={() => chooseSection("Календарь")} />
           ) : activeSection === "Настройки календаря" ? (
@@ -2414,7 +2433,7 @@ export function AssignmentPage({
   );
 }
 
-function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "Календарь" | "Календарь отпусков" | "Производственный календарь" | "Настройки календаря" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Актирование АВР" | "Акт возврата оборудования" | "Формирование письма АВР" | "Настройки актирования АВР" | "Настройки согласования" | "Настройки согласования АВР" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
+function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "Календарь" | "Календарь отпусков" | "Производственный календарь" | "График на день" | "Работы за день" | "Настройки календаря" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Актирование АВР" | "Акт возврата оборудования" | "Формирование письма АВР" | "Настройки актирования АВР" | "Настройки согласования" | "Настройки согласования АВР" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
   const content = {
     "Снять инженеров": {
       icon: UsersRound,

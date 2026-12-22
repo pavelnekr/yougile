@@ -17,6 +17,8 @@ export type Section =
   | "Календарь"
   | "Календарь отпусков"
   | "Производственный календарь"
+  | "График на день"
+  | "Работы за день"
   | "Настройки календаря"
   | "Журнал блокировок 1ЛТП"
   | "Справочник ресурсов 1ЛТП"
@@ -58,6 +60,8 @@ export const sectionSlugs: Record<Section, string> = {
   "Календарь": "2ltp",
   "Календарь отпусков": "2ltp/calendar",
   "Производственный календарь": "2ltp/production-calendar",
+  "График на день": "2ltp/production-calendar/day",
+  "Работы за день": "2ltp/production-calendar/works",
   "Настройки календаря": "2ltp/settings",
   "Журнал блокировок 1ЛТП": "1ltp/blocks-log",
   "Справочник ресурсов 1ЛТП": "1ltp/resources",
@@ -108,7 +112,7 @@ export function sectionFromPath(pathname: string): Section | null {
   return slugToSection.get(slug) ?? null;
 }
 
-export type Navigate = (section: Section, options?: { replace?: boolean }) => void;
+export type Navigate = (section: Section, options?: { replace?: boolean; search?: URLSearchParams }) => void;
 
 /**
  * Раздел портала живёт в URL, а не в состоянии компонента.
@@ -135,9 +139,11 @@ export function useSectionUrl(): [Section, Navigate] {
 
   const navigate = useCallback<Navigate>((next, options) => {
     const path = pathFromSection(next);
-    if (window.location.pathname !== path) {
+    const query = options?.search?.toString();
+    const search = query ? `?${query}` : "";
+    if (window.location.pathname !== path || (options?.search && window.location.search !== search)) {
       const method = options?.replace ? "replaceState" : "pushState";
-      window.history[method](null, "", path);
+      window.history[method](null, "", path + search);
     }
     setSection(next);
   }, []);

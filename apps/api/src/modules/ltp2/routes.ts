@@ -42,6 +42,10 @@ const productionRosterAdd = z.object({
   shift: z.number().int().min(1).max(4).nullable(),
   name: z.string().trim().min(3).max(120)
 }).strict();
+const productionRosterRemove = productionRosterAdd.pick({ monthStart: true }).extend({
+  position: z.number().int().positive().max(2147483647),
+  engineerId: z.string().min(1).max(250)
+});
 
 function dateOnly(value: string) {
   return new Date(`${value}T00:00:00.000Z`);
@@ -100,6 +104,32 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
     } catch {
       request.log.error("Production calendar database query failed");
       return reply.code(503).send({ error: "Не удалось загрузить производственный календарь." });
+    }
+  });
+
+  app.get("/api/ltp2/production-calendar/day", { preHandler: readAccess }, async (request, reply) => {
+    const parsed = z.object({ date: calendarDate, position: z.coerce.number().int().positive().max(2147483647).optional() }).safeParse(request.query);
+    if (!parsed.success) return reply.code(400).send({ error: "Укажите корректную дату графика." });
+    const { date, position = null } = parsed.data;
+    reply.header("Cache-Control", "no-store");
+    try {
+      const { db, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
+      if (!db) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
+      const rows = await db.$queryRaw`
+        SELECT r.roster_position AS position, r.engineer_key AS id, r.display_name AS name,
+               r.service, r.shift_number AS shift, d.status
+        FROM ${schema}.monthly_roster r
+        LEFT JOIN ${schema}.engineer_days d ON d.engineer_key = r.engineer_key
+          AND d.schedule_date = ${date}::date AND d.service = r.service
+          AND d.shift_number IS NOT DISTINCT FROM r.shift_number
+        WHERE r.month_start = ${`${date.slice(0, 7)}-01`}::date
+          AND (${position}::integer IS NULL OR r.roster_position = ${position}::integer)
+        ORDER BY r.roster_position
+      `;
+      return { rows };
+    } catch {
+      request.log.error("Production calendar day query failed");
+      return reply.code(503).send({ error: "Не удалось загрузить график на день." });
     }
   });
 
@@ -187,6 +217,30 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
     } catch {
       request.log.error("Production calendar roster insert failed");
       return reply.code(503).send({ error: "Не удалось добавить инженера." });
+    }
+  });
+
+  app.delete("/api/ltp2/production-calendar/roster", { preHandler: productionEditAccess }, async (request, reply) => {
+    annotateLog(request, { details: { section: "production-calendar" } });
+    const parsed = productionRosterRemove.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Выберите инженера в графике за нужный месяц." });
+    const { monthStart, position, engineerId } = parsed.data;
+    try {
+      const { db, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
+      if (!db) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
+      const [result] = await db.$queryRaw<{ outcome: string }[]>`
+        SELECT ${schema}.remove_shift_engineer(${monthStart}::date, ${position}::integer, ${engineerId}::text) AS outcome
+      `;
+      if (result?.outcome !== "removed") return reply.code(404).send({ error: "Строка инженера изменилась или была удалена. График будет обновлён." });
+      annotateLog(request, { message: "Инженер удалён из месячного графика", details: { section: "production-calendar", monthStart, position } });
+      return reply.code(204).send();
+    } catch (reason) {
+      const code = reason instanceof Prisma.PrismaClientKnownRequestError ? reason.meta?.code : undefined;
+      if (code === "42883" || code === "42501") {
+        return reply.code(503).send({ error: "Установите обновлённый production-calendar-edit.sql и выдайте роли подключения EXECUTE на remove_shift_engineer(date,integer,text)." });
+      }
+      request.log.error("Production calendar roster removal failed");
+      return reply.code(503).send({ error: "Не удалось удалить инженера из графика." });
     }
   });
 

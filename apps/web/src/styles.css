@@ -2759,6 +2759,8 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .production-calendar-mark[data-status="sick_leave"] { background: #ffe0df; color: #8e3039; }
 .production-calendar-mark[data-status="business_trip"] { background: #eee3fb; color: #583685; }
 .production-calendar-mark[data-status="training_or_onboarding"] { background: #f8ecd4; color: #6b4a17; }
+.production-calendar-work-link { text-decoration: none; }
+.production-calendar-work-link:is(:hover, :focus-visible) { outline: 2px solid var(--blue); outline-offset: 1px; }
 .production-calendar-grid { --calendar-name-width: 190px; --calendar-header-height: 34px; --calendar-width: max(100%, calc(var(--calendar-name-width) + var(--calendar-days) * 30px)); border-top: 1px solid #e1e8f1; }
 .production-calendar-sticky { position: sticky; top: 0; z-index: 4; height: var(--calendar-header-height); margin-bottom: calc(-1 * var(--calendar-header-height)); pointer-events: none; }
 .production-calendar-sticky-track { overflow: hidden; }
@@ -2766,6 +2768,11 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .production-calendar-sticky-row > span { display: grid; place-items: center; border-right: 1px solid #dce4ef; border-bottom: 1px solid #dce4ef; background: #edf2fa; color: #344660; font: 600 12px Consolas, "Courier New", monospace; }
 .production-calendar-sticky-row > span:first-child { position: sticky; left: 0; z-index: 1; justify-items: start; padding-inline: 10px; border-right-color: #c5d2e5; font-family: inherit; font-weight: 700; }
 .production-calendar-sticky-row > span.is-weekend { background: #dfe4ee; }
+.production-calendar-day-link { display: grid; width: 100%; height: 100%; min-height: var(--calendar-header-height); place-items: center; color: inherit; text-decoration: none; }
+.production-calendar-sticky-row .production-calendar-day-link { pointer-events: auto; }
+.production-calendar-day-link:hover { color: var(--blue); text-decoration: underline; }
+.production-calendar-sticky:has(+ .production-calendar-scroll thead a:focus-visible) { visibility: hidden; }
+.production-calendar-day-link:focus-visible { outline-offset: -3px; }
 .production-calendar-scroll { overflow-x: auto; }
 .production-calendar-scroll table { width: var(--calendar-width); table-layout: fixed; border-spacing: 0; font-size: 12px; line-height: 1.35; }
 .production-calendar-scroll th, .production-calendar-scroll td { border-right: 1px solid #dce4ef; border-bottom: 1px solid #dce4ef; }
@@ -2785,12 +2792,29 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .production-calendar-scroll tbody th:first-child { position: sticky; left: 0; padding: 5px 10px; overflow-wrap: anywhere; }
 .production-calendar-scroll tbody th { z-index: 1; background: var(--calendar-roster-color, white); }
 .production-calendar-scroll tbody th strong { font-weight: 600; }
+.production-calendar-roster-person { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+.production-calendar-roster-person .production-calendar-remove-engineer { width: 25px; height: 25px; min-height: 0; flex-shrink: 0; }
+.production-calendar-remove-engineer:hover { color: #ad323a; }
+[data-theme="dark"] .production-calendar-remove-engineer:hover { color: #ffada9; }
 .production-calendar-day { min-width: 30px; padding: 2px 3px; text-align: center; }
 .production-calendar-day.is-period-selected { border-radius: 4px; box-shadow: inset 0 0 0 2px #5573c6; }
 .production-calendar-scroll.is-editing { user-select: none; }
 .production-calendar-scroll td.is-weekend { background: #eef0f5; }
 @media (max-width: 560px) { .production-calendar-grid { --calendar-name-width: 157px; } }
 .production-calendar-message { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px; }
+.production-calendar-hour-grid { --calendar-width: max(100%, calc(var(--calendar-name-width) + 24 * 47px + 42px)); }
+.production-calendar-day-page .production-calendar-filters select { font-size: 9.5px; }
+.production-calendar-hour-grid .production-calendar-scroll table { font-size: 11px; }
+.production-calendar-hour-grid thead th { height: 29px; background: #edf2fa; font-weight: 600; }
+.production-calendar-hour-grid thead th:first-child { position: sticky; left: 0; z-index: 2; padding-inline: 10px; }
+.production-calendar-hour-grid thead th:last-child { width: 89px; }
+.production-calendar-hour-label { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); justify-items: center; padding-inline: 2px; font-variant-numeric: tabular-nums; }
+.production-calendar-hour-grid tbody th:first-child { padding: 3px 10px; }
+.production-calendar-hour-person { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; line-height: 1.25; }
+.production-calendar-hour-assignment { display: block; margin-top: 1px; color: var(--muted); font-size: 9px; font-weight: 400; }
+.production-calendar-hour-person .production-calendar-mark { width: 18px; height: 16px; font-size: 9px; }
+.production-calendar-hour-note { margin: 0; padding: 0 12px 10px; color: var(--muted); font-size: 10px; }
+[data-theme="dark"] .production-calendar-hour-grid thead th { background: #253249; color: var(--ink); }
 .production-calendar-cell-edit { display: inline-grid; width: 24px; min-height: 22px; place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #53657c; font: inherit; cursor: pointer; }
 .production-calendar-cell-edit:is(:hover, :focus-within) { outline: 2px solid #536dd2; }
 .production-calendar-cell-edit[aria-expanded="true"] { outline: 2px solid #536dd2; }

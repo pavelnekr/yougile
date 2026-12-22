@@ -106,6 +106,38 @@ $function$;
 
 REVOKE ALL ON FUNCTION production_calendar.add_shift_engineer(date, text, integer, text) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION production_calendar.remove_shift_engineer(
+  target_month date, target_position integer, target_engineer text
+) RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  roster production_calendar.monthly_roster%ROWTYPE;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('production_calendar.add_shift_engineer'));
+  DELETE FROM production_calendar.monthly_roster r
+  WHERE r.month_start = target_month AND r.roster_position = target_position AND r.engineer_key = target_engineer
+  RETURNING r.* INTO roster;
+  IF NOT FOUND THEN RETURN 'missing'; END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM production_calendar.monthly_roster r
+    WHERE r.month_start = target_month AND r.engineer_key = roster.engineer_key
+      AND r.service = roster.service AND r.shift_number IS NOT DISTINCT FROM roster.shift_number
+  ) THEN
+    DELETE FROM production_calendar.engineer_days d
+    WHERE d.engineer_key = roster.engineer_key AND d.service = roster.service
+      AND d.shift_number IS NOT DISTINCT FROM roster.shift_number
+      AND d.schedule_date >= target_month AND d.schedule_date < (target_month + interval '1 month')::date;
+  END IF;
+  RETURN 'removed';
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION production_calendar.remove_shift_engineer(date, integer, text) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION production_calendar.generate_calendar_year(target_year integer)
 RETURNS TABLE (outcome text, months_added integer, days_added integer, problem text)
 LANGUAGE plpgsql
@@ -219,4 +251,5 @@ COMMIT;
 -- Выполните отдельно, подставив роль подключения из проверки в портале.
 -- GRANT EXECUTE ON FUNCTION production_calendar.set_day_status(date, integer, text, text, text) TO "роль_подключения";
 -- GRANT EXECUTE ON FUNCTION production_calendar.add_shift_engineer(date, text, integer, text) TO "роль_подключения";
+-- GRANT EXECUTE ON FUNCTION production_calendar.remove_shift_engineer(date, integer, text) TO "роль_подключения";
 -- GRANT EXECUTE ON FUNCTION production_calendar.generate_calendar_year(integer) TO "роль_подключения";

@@ -23,7 +23,8 @@ const requiredColumns = {
   monthly_roster: ["month_start", "roster_position", "engineer_key", "display_name", "service", "shift_number", "roster_color"]
 };
 
-const editFunctions = ["set_day_status(date,integer,text,text,text)", "add_shift_engineer(date,text,integer,text)", "generate_calendar_year(integer)"];
+const editFunctions = ["set_day_status(date,integer,text,text,text)", "add_shift_engineer(date,text,integer,text)",
+  "remove_shift_engineer(date,integer,text)", "generate_calendar_year(integer)"];
 
 export async function checkProductionCalendar(db: Pick<PrismaClient, "$queryRaw">, schema: string) {
   const [namespace] = await db.$queryRaw<{ role: string; exists: boolean; usage: boolean | null }[]>`
