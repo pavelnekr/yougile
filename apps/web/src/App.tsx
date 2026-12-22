@@ -543,10 +543,15 @@ function App() {
   // Заголовок вкладки повторяет раздел: в закладках и истории браузера видно,
   // какая страница портала открыта, а не всегда «Портал операций».
   useEffect(() => {
+    if (!sessionUser) {
+      document.title = "Портал операций — DAPS";
+      return;
+    }
+
     document.title = activeSection === "Управление работами в YouGile"
       ? "Портал операций — YouGile"
       : `${activeSection} — Портал операций`;
-  }, [activeSection]);
+  }, [activeSection, sessionUser]);
 
   if (!sessionChecked) {
     return (

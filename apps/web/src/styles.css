@@ -38,92 +38,101 @@ body { height: 100vh; height: 100dvh; min-width: 360px; min-height: 0; margin: 0
 @media (min-width: 761px) {
   body { zoom: 1.25; height: 80vh; height: 80dvh; }
 }
-/* CSS zoom увеличивает и высоту страницы. У авторизации высота уже задана
-   размером окна, поэтому компенсируем масштаб на уровне body. */
-@media (min-width: 811px) {
-  body:has(.login-page) { zoom: 1; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
-  .login-page { zoom: 1.25; width: 80vw; height: 80vh; height: 80dvh; }
-}
+/* The sign-in layout uses viewport pixels independently of the portal shell. */
+body:has(.login-page) { zoom: 1; height: 100vh; height: 100dvh; min-width: 0; }
 button, a { font: inherit; }
 button { color: inherit; }
 
-.login-page { display: grid; height: 100vh; height: 100dvh; min-height: 0; grid-template-columns: minmax(380px, .95fr) minmax(430px, 1.05fr); grid-template-rows: minmax(0, 1fr); overflow: hidden; background: #fff; }
-.login-brand-panel { position: relative; display: flex; min-height: 0; flex-direction: column; overflow: hidden; padding: 37px clamp(32px, 6vw, 88px) 25px; color: #fff; background: radial-gradient(ellipse at 16% 86%, #344a9d 0, transparent 38%), linear-gradient(145deg, #1b2851 0%, #26396f 57%, #314985 100%); }
-.login-brand { position: relative; z-index: 1; display: inline-flex; width: fit-content; align-items: center; gap: 11px; color: #fff; text-decoration: none; }
-.login-brand .brand-copy strong, .login-mobile-brand .brand-copy strong { font: 800 19px "Avenir Next", "Trebuchet MS", sans-serif; letter-spacing: 1.1px; }
-.login-brand .brand-copy small, .login-mobile-brand .brand-copy small { margin-top: 5px; font-size: 8px; font-weight: 700; letter-spacing: 1.4px; }
-.login-brand .brand-copy small { color: #bdc8eb; }
-.login-brand .brand-mark span { background: #fff; }
-.login-brand .brand-mark span:nth-child(2) { background: #b7c6ff; }
-.login-brand .brand-mark span:nth-child(3) { background: #819ce9; }
-.login-brand .brand-mark span:nth-child(4) { background: #d5ddfb; }
-.login-brand-content { position: absolute; z-index: 1; top: 50%; left: 50%; width: min(440px, 100%); margin: 0; padding: 52px 0 64px; transform: translate(-50%, calc(-50% - 100px)); text-align: center; }
-.login-overline { display: inline-flex; align-items: center; gap: 7px; color: #becbf2; font-size: 9px; font-weight: 700; letter-spacing: 1.2px; }
-.login-overline svg { color: #aebfff; }
-.login-brand-content h1 { margin: 24px 0 14px; font-size: clamp(34px, 4vw, 50px); font-weight: 650; letter-spacing: -1.8px; line-height: 1.12; }
-.login-brand-content > p { max-width: 365px; margin: 0; color: #c2cbe1; font-size: 13px; line-height: 1.75; }
-.login-security-note { display: flex; align-items: center; justify-content: center; gap: 11px; margin-top: 38px; padding: 13px 14px; border: 1px solid #ffffff20; border-radius: 9px; background: #ffffff0b; text-align: left; }
-.login-security-note > svg { flex: 0 0 auto; color: #a9c6ff; }
-.login-security-note > span { display: grid; gap: 4px; }
-.login-security-note strong { color: #edf1ff; font-size: 10px; font-weight: 600; }
-.login-security-note small { color: #b8c3e0; font-size: 9px; }
-.login-brand-footer { position: relative; z-index: 1; margin-top: auto; color: #aebbdc; font-size: 8px; font-weight: 650; letter-spacing: 1px; }
-.login-brand-footer span { padding: 0 5px; color: #7f94ce; }
-.login-decoration { position: absolute; border: 1px solid #ffffff0b; border-radius: 50%; pointer-events: none; }
-.login-decoration-one { right: -245px; bottom: -360px; width: 650px; height: 650px; }
-.login-decoration-two { right: -180px; bottom: -295px; width: 520px; height: 520px; }
-.login-form-panel { position: relative; display: grid; min-height: 0; place-items: center; overflow-y: auto; padding: 40px 30px; background: #fff; }
-.login-form-wrap { position: absolute; top: 50%; left: 50%; width: min(380px, 100%); transform: translate(-50%, calc(-50% - 100px)); }
-.login-mobile-brand { display: none; align-items: center; gap: 10px; margin-bottom: 34px; color: #28365e; }
-.login-mobile-brand .brand-copy small { color: #9099aa; }
-.login-heading { margin-bottom: 28px; }
-.login-lock-icon { display: grid; width: 39px; height: 39px; margin-bottom: 24px; place-items: center; border: 1px solid #e8ecf5; border-radius: 11px; color: #526cce; background: #f5f7ff; }
-.login-form-eyebrow { color: #8792a5; font-size: 8px; font-weight: 700; letter-spacing: 1.15px; }
-.login-heading h2 { margin: 8px 0 6px; color: #26324a; font: 700 25px "Segoe UI", sans-serif; letter-spacing: -.65px; }
-.login-heading p { margin: 0; color: #8892a3; font-size: 10px; line-height: 1.6; }
-.login-form { display: grid; gap: 17px; }
-.login-field { display: grid; gap: 7px; color: #536076; font-size: 9px; font-weight: 600; }
-.login-field > input, .login-password-wrap input { width: 100%; height: 41px; padding: 0 11px; border: 1px solid #e2e7ef; border-radius: 7px; outline: 0; color: #455168; background: #fff; font: 10px "Segoe UI", sans-serif; }
-.login-field > input::placeholder, .login-password-wrap input::placeholder { color: #a3abba; }
-.login-field > input:focus, .login-password-wrap:focus-within { border-color: #aab8ef; box-shadow: 0 0 0 3px #eef1ff; }
-.login-password-wrap { position: relative; display: flex; align-items: center; border: 1px solid #e2e7ef; border-radius: 7px; }
-.login-password-wrap:focus-within { border-color: #aab8ef; box-shadow: 0 0 0 3px #eef1ff; }
-.login-password-wrap input { border: 0; box-shadow: none; }
-.login-password-wrap input:focus { box-shadow: none; }
-.login-password-toggle { display: grid; width: 38px; height: 39px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 0 7px 7px 0; color: #8b95a7; background: transparent; cursor: pointer; }
-.login-form-options { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: -2px; }
-.login-remember { display: inline-flex; align-items: center; gap: 7px; color: #778296; font-size: 9px; cursor: pointer; }
-.login-remember input { width: 14px; height: 14px; margin: 0; accent-color: #536dd1; }
-.login-reset-unavailable { color: #a2a9b5; font-size: 8px; }
-.login-submit { display: flex; height: 42px; align-items: center; justify-content: center; gap: 9px; margin-top: 3px; border: 0; border-radius: 7px; color: #fff; background: linear-gradient(100deg, #4d68d0, #526fdb); box-shadow: 0 4px 10px #4965d026; font-size: 10px; font-weight: 650; cursor: pointer; transition: filter var(--dur-ui) ease, transform var(--dur-press) var(--ease-out); }
-.login-submit:disabled { opacity: .65; cursor: default; transform: none; filter: none; }
-.login-notice { margin: -4px 0 0; padding: 10px 11px; border: 1px solid #f0e4c9; border-radius: 7px; color: #927542; background: #fffaf0; font-size: 9px; line-height: 1.5; }
-.login-notice-error { border-color: #f2d2d2; color: #b04a4a; background: #fdf4f4; }
-/* Экран, пока API проверяет действующую сессию при загрузке страницы. */
+.login-page {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  height: 100%;
+  grid-template-rows: auto 1fr auto;
+  justify-items: center;
+  overflow: auto;
+  padding: 22px clamp(18px, 6.25vw, 96px) 24px;
+  color: #161b24;
+  background: #c8eaf7 url("./assets/login-sky.jpg?inline") center bottom / cover no-repeat;
+}
+.login-page::before {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 99%, transparent 0 27rem, #ffffff80 27.04rem 27.11rem, transparent 27.15rem 34rem, #ffffffa6 34.04rem 34.12rem, transparent 34.16rem),
+    linear-gradient(180deg, #ffffff10, #f8fbff50 56%, #ffffff69);
+  content: "";
+  pointer-events: none;
+}
+.login-page::after { height: 34px; content: ""; }
+.login-brand { display: inline-flex; align-items: center; justify-self: start; gap: 9px; font-size: 20px; letter-spacing: -.5px; }
+.login-brand-icon { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 10px; background: linear-gradient(#343d4a, #171b26); }
+.login-brand .brand-mark { scale: .75; }
+.login-brand .brand-mark span { background: #f6faff; }
+.login-brand .brand-mark span:nth-child(2) { background: #bdeaff; }
+.login-brand .brand-mark span:nth-child(3) { background: #a7c2fa; }
+.login-brand .brand-mark span:nth-child(4) { background: #dbe4fb; }
+
+.login-form-wrap {
+  align-self: center;
+  width: min(100%, 424px);
+  margin-block: 24px;
+  padding: clamp(24px, 5vw, 38px);
+  border: 1px solid #728bab42;
+  border-radius: 30px;
+  background: linear-gradient(180deg, #d2f6ffab, #faffffeb 40%, #fffffff0);
+  box-shadow: 0 15px 32px -21px #53679285, 0 6px 12px -9px #6c87cd8c, inset 0 1px #ffffffb3;
+  backdrop-filter: blur(16px);
+}
+.login-heading { margin-bottom: 25px; text-align: center; }
+.login-lock-icon { display: grid; width: 60px; height: 60px; margin: 0 auto 23px; place-items: center; border: 1px solid #fff; border-radius: 20px; color: #233241; background: linear-gradient(145deg, #fbfeff, #e6f6fc); box-shadow: 0 7px 14px -7px #2d78948c; }
+.login-heading h1 { margin: 0 0 6px; font-size: 25px; font-weight: 700; letter-spacing: -.65px; line-height: 1.2; }
+.login-heading p { margin: 0; color: #505e70; font-size: 14px; line-height: 1.5; }
+.login-form { display: grid; gap: 10px; }
+.login-field { display: grid; gap: 5px; color: #344257; font-size: 13px; font-weight: 600; }
+.login-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.login-input { display: flex; min-width: 0; align-items: center; padding-left: 12px; border: 1px solid transparent; border-radius: 11px; color: #5c697d; background: #e9eef4; }
+.login-input > svg { flex: none; }
+.login-field > input, .login-input input { width: 100%; min-width: 0; height: 42px; padding: 0 11px; border: 1px solid transparent; border-radius: 11px; outline: none; color: #161b24; background: #e9eef4; font: 400 16px "Segoe UI", Arial, sans-serif; }
+.login-input input { border: 0; background: transparent; }
+.login-field input::placeholder { color: #5c697d; }
+.login-field > input:focus, .login-input:focus-within { border-color: #6382b6; box-shadow: 0 0 0 2px #b9d5f396; }
+.login-password-toggle { display: grid; width: 42px; height: 42px; flex: none; place-items: center; border: 0; border-radius: 10px; color: #5c697d; background: transparent; cursor: pointer; }
+.login-form-options { display: flex; align-items: center; min-height: 28px; }
+.login-remember { display: inline-flex; align-items: center; gap: 8px; color: #445165; font-size: 13px; cursor: pointer; }
+.login-remember input { width: 15px; height: 15px; margin: 0; accent-color: #293751; }
+.login-submit {
+  min-height: 43px;
+  margin-top: 2px;
+  border: 1px solid #191d29;
+  border-radius: 11px;
+  color: #fff;
+  background: linear-gradient(#383e4e, #1a1d29);
+  box-shadow: inset 0 1px #ffffff45;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter var(--dur-ui) var(--ease-out), transform var(--dur-press) var(--ease-out);
+}
+.login-submit:disabled, .login-mode-switch:disabled { opacity: .65; cursor: default; }
+.login-notice { margin: 0; padding: 9px 11px; border: 1px solid #e4d3a8; border-radius: 8px; color: #70541e; background: #fffaf0; font-size: 13px; line-height: 1.45; }
+.login-notice-error { border-color: #efc9c9; color: #9c3434; background: #fff3f3; }
+.login-mode-switch { width: 100%; min-height: 44px; margin-top: 20px; padding: 12px 8px; border: 1px solid #829bb53d; border-radius: 11px; color: #45536a; background: #ffffff70; font-size: 13px; cursor: pointer; }
+.login-mode-switch strong { margin-left: 3px; color: #253f72; font-weight: 650; }
+.login-page button:focus-visible, .login-remember input:focus-visible { outline: 2px solid #4269a1; outline-offset: 2px; }
+
+@media (max-width: 480px) {
+  .login-page { background-position: 22% bottom; }
+  .login-form-wrap { border-radius: 24px; }
+}
+
 .session-check { display: grid; min-height: 100vh; min-height: 100dvh; place-content: center; justify-items: center; gap: 13px; color: var(--muted); background: #f5f7fb; }
 .session-check p { margin: 0; font-size: 11px; }
 .session-check-spinner { width: 26px; height: 26px; border: 2px solid #dbe2f0; border-top-color: var(--blue); border-radius: 50%; animation: session-check-spin .8s linear infinite; }
 @keyframes session-check-spin { to { transform: rotate(360deg); } }
-.login-preview { display: grid; justify-items: center; gap: 9px; margin-top: 23px; padding-top: 17px; border-top: 1px solid #edf0f4; }
-.login-preview > span { color: #9aa2b0; font-size: 8px; }
-.login-preview button { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; color: #536bc7; background: none; font-size: 9px; font-weight: 600; cursor: pointer; }
-.login-form-footer { margin: 23px 0 0; color: #a4abb7; font-size: 8px; line-height: 1.5; text-align: center; }
 /* Переключатель «Войти / Зарегистрироваться» под формой. */
-.login-mode-switch { display: flex; width: 100%; align-items: center; justify-content: center; gap: 5px; margin-top: 19px; padding: 0; border: 0; color: #8b95a7; background: none; font: 9px "Segoe UI", sans-serif; cursor: pointer; }
-.login-mode-switch strong { color: #536bc7; font-weight: 650; }
-.login-mode-switch:disabled { opacity: .6; cursor: default; }
-.login-field-hint { color: #9aa3b2; font-size: 8px; font-weight: 400; line-height: 1.4; }
 
-@media (min-width: 811px) and (max-height: 760px) {
-  .login-form-panel { padding-block: 8px; }
-  .login-form-wrap { transform: translate(-50%, calc(-50% - 115px)); }
-  .login-lock-icon { margin-bottom: 14px; }
-  .login-heading { margin-bottom: 14px; }
-  .login-form { gap: 13px; }
-  .login-brand-content { padding-block: 8px; transform: translate(-50%, calc(-50% - 120px)); }
-  .login-brand-content h1 { margin-top: 16px; }
-  .login-security-note { margin-top: 14px; }
-}
 
 .app-shell { display: flex; width: 100%; height: 100%; min-height: 0; }
 .sidebar { position: fixed; z-index: 5; inset: 0 auto 0 0; display: flex; flex-direction: column; width: 252px; padding: 24px 15px 13px; padding-top: calc(24px + env(safe-area-inset-top, 0px)); padding-bottom: calc(13px + env(safe-area-inset-bottom, 0px)); padding-left: calc(15px + env(safe-area-inset-left, 0px)); background: #fff; border-right: 1px solid #edf0f5; }
@@ -1942,15 +1951,6 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
    не помещается и страница получает горизонтальную прокрутку — так было
    в окне шириной 761…809px, в частности в портретном iPad 768px. */
 @media (max-width: 810px) {
-  .login-page { height: auto; min-height: 100vh; min-height: 100dvh; grid-template-columns: 1fr; grid-template-rows: auto; overflow: visible; }
-  .login-brand-panel { display: none; }
-  .login-form-panel { position: static; display: grid; min-height: 100vh; min-height: 100dvh; align-items: start; overflow: visible; padding: 36px 22px; background: #f8f9fc; }
-  .login-form-wrap { position: static; transform: none; }
-  .login-brand-content { transform: none; }
-  .login-form-wrap { width: min(410px, 100%); margin: auto; padding: 23px; border: 1px solid #edf0f4; border-radius: 12px; background: #fff; box-shadow: 0 10px 35px #24365c0a; }
-  .login-mobile-brand { display: flex; }
-  .login-lock-icon { margin-bottom: 18px; }
-  .login-heading h2 { font-size: 23px; }
   .xlsx-upload-panel { margin-top: 18px; padding: 24px 17px; }
   .import-file-heading { align-items: flex-start; }
   .import-file-heading .text-button { margin-left: auto; }
@@ -2570,7 +2570,6 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   .login-password-toggle:hover { color: #536bc7; }
   .fixture-toggle button:not(.fixture-toggle-active):hover { color: #2b3549; }
   .login-submit:hover:not(:disabled) { filter: brightness(1.04); transform: translateY(-1px); }
-  .login-preview button:hover { color: #354fae; }
   .nav-link:not(.nav-link-active):hover { background: #f7f8fc; color: #3f5ac2; }
   .icon-button:hover { background: #f3f5fa; }
   .outline-button:hover { border-color: #bdc9f2; color: #405fce; }
@@ -2602,7 +2601,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
    Список закрыт только элементами без собственного `transition`, поэтому общих
    правил для transition здесь быть не должно — они сбросят остальные переходы. */
 .icon-button, .nav-link, .outline-button, .text-button, .profile, .login-password-toggle,
-.login-preview button, .removal-source-switch button,
+.removal-source-switch button,
 .history-period button, .sites-pagination button, .history-pagination button,
 .portal-config-tab, .coordination-mode-switch button, .coordination-table-toolbar button {
   transition: background-color var(--dur-ui) ease, border-color var(--dur-ui) ease, color var(--dur-ui) ease, transform var(--dur-press) var(--ease-out);
@@ -2622,7 +2621,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
    `.nav-link-active:before`, и синяя полоса при нажатии уехала бы вправо. */
 .btn-primary:active:not(:disabled), .outline-button:active, .text-button:active:not(:disabled),
 .icon-button:active, .login-submit:active:not(:disabled),
-.login-password-toggle:active, .login-preview button:active, .action-card:active,
+.login-password-toggle:active, .action-card:active,
 .stat-card-button:active, .template-option:active, .profile:active, .xlsx-dropzone:active,
 .removal-source-switch button:not(.removal-source-active):active,
 .portal-config-tab:not(.portal-config-tab-active):active,
@@ -2644,7 +2643,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
      конечное состояние остаётся. */
   .sidebar, .operation-progress span, .overview-active-track i { transition-property: opacity; }
   .action-card, .stat-card-button, .btn-primary, .outline-button, .text-button, .icon-button,
-  .nav-link, .login-submit, .login-password-toggle, .login-preview button, .template-option,
+  .nav-link, .login-submit, .login-password-toggle, .template-option,
   .profile, .xlsx-dropzone, .removal-source-switch button, .removal-history-item,
   .history-period button, .sites-pagination button, .history-pagination button,
   .portal-config-tab, .overview-active-card, .dialog-box, .avr-column-chip,
