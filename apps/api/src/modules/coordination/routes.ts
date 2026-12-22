@@ -10,8 +10,8 @@ import { actDefaultsSchema, actLetterVariablesSchema, coordinationCcRecipientsSc
 import { loadActDefaults, loadActRecipient, saveActDefaults } from "./act-defaults.js";
 import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggestedCc, loadCcDirectory, mergeCcRecipients, saveCcDirectory } from "./cc-recipients.js";
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
-import { buildLetter } from "./letter.js";
-import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows } from "./letter-xlsx.js";
+import { buildLetter, type LetterTemplate } from "./letter.js";
+import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, type ActWorkbookEntry } from "./letter-xlsx.js";
 import { listSavedActs, loadSavedAct, recordActDelivery, saveActs } from "./saved-acts.js";
 import { buildEquipmentReturnAct, previewEquipmentReturnEntry, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, saveEquipmentReturnSettings } from "./equipment-return.js";
 import {
@@ -342,6 +342,45 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
     const equipmentReturnSendPath = `${equipmentReturnPath}/send`;
     const equipmentReturnPaths = [equipmentReturnPath, equipmentReturnPreviewPath, equipmentReturnSendPath];
     const docxType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    function prepareActLetter(entry: ActWorkbookEntry, template: LetterTemplate, actRows = readActLetterRows(entry)) {
+      if (!template.subject.trim() || !template.body.trim()) {
+        return { status: 409, error: "Сохраните шаблон письма в настройках сценария." } as const;
+      }
+      if (!actRows.rowCount) {
+        return { status: 422, error: "В выбранной сводке нет строк, требующих замены оборудования." } as const;
+      }
+      if ([template.subject, template.body].some((value) => value.includes("{{coverage}}"))) {
+        if (!actRows.coverage) {
+          return { status: 422, error: "Проверьте значения «Гарантия» и «ПГСО» в строках с заменой оборудования." } as const;
+        }
+        const variables = template.variables;
+        if ((actRows.coverage !== "warranty" && (!variables?.pgsoContractNumber || !variables.pgsoDate)) ||
+            (actRows.coverage !== "pgso" && !variables?.warrantyDate)) {
+          return { status: 409, error: "Заполните номер договора и нужную дату в переменных шаблона письма актирования." } as const;
+        }
+      }
+      const letter = buildLetter({
+        site: entry.siteNumber,
+        avrNumber: entry.avrNumber,
+        equipment: actRows.equipment.map((name, index) => ({ number: String(index + 1), name })),
+        steps: []
+      }, entry, template, templateFallback, actRows);
+      return { letter } as const;
+    }
+
+    function sendReturnMail(entry: ActWorkbookEntry, document: Buffer, actRecipient: NonNullable<Awaited<ReturnType<typeof loadActRecipient>>>, smtp: SmtpSettings) {
+      const subject = `Актирование АВР ${entry.avrNumber}, УС ${entry.siteNumber} возврат`;
+      const { body, attachments } = embedMailImages(actRecipient.mailTemplateFormat === "html" ? actRecipient.mailTemplate || equipmentReturnMailBody : equipmentReturnMailBody);
+      const letter = actRecipient.mailTemplate && actRecipient.mailTemplateFormat === "text"
+        ? { subject, text: actRecipient.mailTemplate }
+        : { subject, body };
+      return sendLetter(letter, [actRecipient.email], [], smtp, [...attachments, {
+        filename: `Акт возврата ${entry.siteNumber}-${entry.avrNumber}.docx`,
+        content: document,
+        contentType: docxType
+      }]);
+    }
     const preview = async (request: FastifyRequest, reply: FastifyReply) => {
       const path = request.routeOptions.url;
       const usesUpload = !isActs || path === workbookPath || path === savedActsPath;
@@ -459,7 +498,6 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           }
           if (!mail) return reply.type(docxType).send(document);
 
-          const subject = `Актирование АВР ${entry.avrNumber}, УС ${entry.siteNumber} возврат`;
           const details = { actId, recipientCount: 1 };
           try {
             const smtp = await loadSmtpSettings(prisma, (message) => app.log.warn({ module: "coordination" }, message));
@@ -473,15 +511,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                 actRecipient: { name: actRecipient.name, email: actRecipient.email }
               });
             }
-            const { body, attachments } = embedMailImages(actRecipient.mailTemplateFormat === "html" ? actRecipient.mailTemplate || equipmentReturnMailBody : equipmentReturnMailBody);
-            const letter = actRecipient.mailTemplate && actRecipient.mailTemplateFormat === "text"
-              ? { subject, text: actRecipient.mailTemplate }
-              : { subject, body };
-            const result = await sendLetter(letter, [actRecipient.email], [], smtp, [...attachments, {
-              filename: `Акт возврата ${entry.siteNumber}-${entry.avrNumber}.docx`,
-              content: document,
-              contentType: docxType
-            }]);
+            const result = await sendReturnMail(entry, document, actRecipient, smtp);
             const delivery = await saveDeliveryStatus(app, prisma, actId, "act");
             annotateLog(request, { message: "Акт возврата отправлен.", details });
             return { sent: true, recipient: actRecipient.email, messageId: result.messageId, ...delivery };
@@ -498,28 +528,9 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         }
         const letterFields = entry ?? approvalFields.data;
         if (!letterFields) return reply.code(400).send({ error: "Проверьте данные формы." });
-        const actRows = entry && readActLetterRows(entry);
-        if (actRows && !actRows.rowCount) {
-          return reply.code(422).send({ error: "В выбранной сводке нет строк, требующих замены оборудования." });
-        }
-        if (actRows && [template.subject, template.body].some((value) => value.includes("{{coverage}}"))) {
-          if (!actRows.coverage) {
-            return reply.code(422).send({ error: "Проверьте значения «Гарантия» и «ПГСО» в строках с заменой оборудования." });
-          }
-          const variables = template.variables;
-          if ((actRows.coverage !== "warranty" && (!variables?.pgsoContractNumber || !variables.pgsoDate)) ||
-              (actRows.coverage !== "pgso" && !variables?.warrantyDate)) {
-            return reply.code(409).send({ error: "Заполните номер договора и нужную дату в переменных шаблона письма актирования." });
-          }
-        }
-        const letter = entry
-          ? buildLetter({
-              site: entry.siteNumber,
-              avrNumber: entry.avrNumber,
-              equipment: (actRows?.equipment ?? []).map((name, index) => ({ number: String(index + 1), name })),
-              steps: []
-            }, entry, template, templateFallback, actRows)
-          : await buildLetterFromDocx(buffer!, approvalFields.data!, template, templateFallback);
+        const prepared = entry && prepareActLetter(entry, template);
+        if (prepared?.error) return reply.code(prepared.status).send({ error: prepared.error });
+        const letter = prepared?.letter ?? await buildLetterFromDocx(buffer!, approvalFields.data!, template, templateFallback);
         const siteNumber = extractSiteNumber(letter.extracted.site);
         if (!siteNumber) {
           app.log.warn({ actor: request.sessionUser?.login, reason: "SITE_NUMBER_MISSING" }, "Could not determine coordination email recipients");
@@ -583,6 +594,113 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       app.post(equipmentReturnPath, previewAccess, preview);
       app.post(equipmentReturnPreviewPath, previewAccess, preview);
       app.post(equipmentReturnSendPath, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, preview);
+
+      let batchSending = false;
+      app.post(`${prefix}/send-selected`, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, async (request, reply) => {
+        const parsed = z.object({
+          actIds: z.array(savedActIdSchema).min(1),
+          recipient: equipmentReturnSendSchema.shape.recipient
+        }).safeParse(request.body);
+        if (!parsed.success) return reply.code(400).send({ error: "Выберите сохранённые АВР и проверьте получателя." });
+        if (batchSending) return reply.code(409).send({ error: "Массовая отправка уже выполняется." });
+
+        batchSending = true;
+        try {
+          const [recipient, smtp, template, returnSettings] = await Promise.all([
+            loadActRecipient(prisma),
+            loadSmtpSettings(prisma, (message) => app.log.warn({ module: "coordination" }, message)),
+            loadLetterTemplate(prisma, templateKey, templateFallback),
+            loadEquipmentReturnSettings(prisma)
+          ]);
+          if (!recipient || recipient.email !== parsed.data.recipient) {
+            return reply.code(409).send({
+              error: "Активный получатель изменился. Проверьте адрес и подтвердите отправку ещё раз.",
+              actRecipient: recipient && { name: recipient.name, email: recipient.email }
+            });
+          }
+          if (!isSmtpConfigured(smtp)) return reply.code(409).send({ error: "Настройте SMTP для отправки писем." });
+
+          const results = [];
+          let skipped = 0;
+          for (const id of new Set(parsed.data.actIds)) {
+            const result = { id, sent: 0, errors: [] as string[], warnings: [] as string[], act: undefined as Awaited<ReturnType<typeof recordActDelivery>> | undefined };
+            results.push(result);
+            let saved: Awaited<ReturnType<typeof loadSavedAct>>;
+            try {
+              saved = await loadSavedAct(prisma, id);
+            } catch {
+              app.log.error({ actId: id }, "Could not load saved act for batch delivery");
+              result.errors.push("Не удалось прочитать сохранённый АВР.");
+              continue;
+            }
+            if (!saved) {
+              result.errors.push("Сохранённый АВР не найден.");
+              continue;
+            }
+
+            const { entry, actSentAt, letterSentAt } = saved;
+            const rows = readActLetterRows(entry);
+            for (const kind of ["act", "letter"] as const) {
+              if (kind === "act" ? actSentAt || !entry.returnEquipment.length : letterSentAt || !rows.rowCount) {
+                skipped++;
+                continue;
+              }
+              const label = kind === "act" ? "Акт возврата" : "Письмо АВР";
+              try {
+                if (kind === "act") {
+                  if (!entry.region) {
+                    result.errors.push(`${label} — заполните столбец «ФО» в книге Excel.`);
+                    continue;
+                  }
+                  let document: Buffer;
+                  try {
+                    document = await buildEquipmentReturnAct(entry, returnSettings);
+                  } catch {
+                    app.log.error({ actId: id }, "Could not build selected equipment return act");
+                    result.errors.push("Не удалось сформировать акт возврата оборудования.");
+                    continue;
+                  }
+                  await sendReturnMail(entry, document, recipient, smtp);
+                } else {
+                  const prepared = prepareActLetter(entry, template, rows);
+                  if (prepared.error) {
+                    result.errors.push(`${label} — ${prepared.error}`);
+                    continue;
+                  }
+                  const letter = sendActLetterSchema.safeParse({
+                    ...prepared.letter, actId: id, siteNumber: extractSiteNumber(entry.siteNumber), recipients: [recipient.email]
+                  });
+                  const body = letter.success ? sanitizeLetterTemplateBody(letter.data.body, true).trim() : "";
+                  if (!letter.success || !body) {
+                    result.errors.push(`${label} — ${letter.error?.issues[0]?.message ?? "Текст письма пуст."}`);
+                    continue;
+                  }
+                  const inline = embedMailImages(body);
+                  await sendLetter({ subject: letter.data.subject, body: inline.body }, [recipient.email], [], smtp, inline.attachments);
+                }
+              } catch (error) {
+                app.log.error({ actId: id, kind }, "Could not deliver selected coordination mail");
+                result.errors.push(`${label} — ${describeSendError(error)}`);
+                continue;
+              }
+              result.sent++;
+              const delivery = await saveDeliveryStatus(app, prisma, id, kind);
+              if (delivery.act) result.act = delivery.act;
+              if (delivery.statusWarning) result.warnings.push(`${label} — ${delivery.statusWarning}`);
+            }
+          }
+          const sent = results.reduce((total, result) => total + result.sent, 0);
+          const failed = results.filter((result) => result.errors.length || result.warnings.length).length;
+          annotateLog(request, {
+            message: "Массовая отправка писем актирования АВР завершена.",
+            level: failed ? "WARN" : "INFO",
+            details: { actCount: results.length, sent, failed }
+          });
+          return { results, sent, skipped };
+        } finally {
+          batchSending = false;
+        }
+      });
       app.get(`${prefix}/equipment-return-template`, { preHandler: readAccess }, async () => loadEquipmentReturnSettings(prisma));
       app.post(`${prefix}/equipment-return-template/preview`, { ...previewAccess, bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
         const parsed = equipmentReturnSettingsSchema.safeParse(request.body);

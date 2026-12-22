@@ -35,10 +35,10 @@ export async function saveActs(prisma: PrismaClient, entries: ActWorkbookEntry[]
 }
 
 export async function loadSavedAct(prisma: PrismaClient, id: string) {
-  const row = await prisma.coordinationAct.findUnique({ where: { id }, select: { workbookCiphertext: true } });
+  const row = await prisma.coordinationAct.findUnique({ where: { id }, select: { workbookCiphertext: true, actSentAt: true, letterSentAt: true } });
   if (!row) return null;
   const { entry, fileName } = JSON.parse(decryptCoordinationAct(row.workbookCiphertext, id, "workbook")) as SavedWorkbook;
-  return { fileName, entry: { ...entry, equipment: new Set(entry.equipment) } };
+  return { fileName, actSentAt: row.actSentAt, letterSentAt: row.letterSentAt, entry: { ...entry, equipment: new Set(entry.equipment) } };
 }
 
 export async function recordActDelivery(prisma: PrismaClient, id: string, kind: "act" | "letter") {
