@@ -17,6 +17,19 @@ export async function getProductionCalendar(prisma: PrismaClient, legacyDb: Pris
   return { db, schema: Prisma.raw(quoteDapsSchema(saved ?? defaultProductionCalendarSchema)) };
 }
 
+export async function loadFederalCalendar(db: PrismaClient, schema: Prisma.Sql, year: number) {
+  try {
+    return await db.$queryRaw<{ date: string; kind: "holiday" | "day_off" | "working_weekend"; label: string }[]>`
+      SELECT to_char(day, 'YYYY-MM-DD') AS date, kind, label
+      FROM ${schema}.federal_calendar_exceptions(${year}::integer)
+    `;
+  } catch (error) {
+    const code = error instanceof Prisma.PrismaClientKnownRequestError ? error.meta?.code : undefined;
+    if (code === "42883" || code === "42501") return null;
+    throw error;
+  }
+}
+
 const requiredColumns = {
   engineers: ["engineer_key", "full_name", "service", "shift_number"],
   engineer_days: ["engineer_key", "schedule_date", "service", "shift_number", "status", "roster_position", "roster_color"],
@@ -24,7 +37,7 @@ const requiredColumns = {
 };
 
 const editFunctions = ["set_day_status(date,integer,text,text,text)", "add_shift_engineer(date,text,integer,text)",
-  "remove_shift_engineer(date,integer,text)", "generate_calendar_year(integer)"];
+  "remove_shift_engineer(date,integer,text)", "generate_calendar_year(integer)", "federal_calendar_exceptions(integer)"];
 
 export async function checkProductionCalendar(db: Pick<PrismaClient, "$queryRaw">, schema: string) {
   const [namespace] = await db.$queryRaw<{ role: string; exists: boolean; usage: boolean | null }[]>`

@@ -9,13 +9,31 @@ export const statuses = {
 export type DayStatus = keyof typeof statuses;
 type Assignment = { service: string; shift: number | null };
 export type RosterEntry = Assignment & { id: string; name: string; monthStart: string; position: number; color: string | null };
-export type CalendarSchedule = { roster: RosterEntry[]; days: (Assignment & { engineerId: string; date: string; status: DayStatus })[] };
+export const federalCalendarLabels = {
+  holiday: "Праздник",
+  day_off: "Перенесённый выходной",
+  working_weekend: "Рабочий день по переносу"
+};
+
+type CalendarException = { date: string; kind: keyof typeof federalCalendarLabels; label: string };
+export type CalendarSchedule = {
+  roster: RosterEntry[];
+  days: (Assignment & { engineerId: string; date: string; status: DayStatus })[];
+  calendarDays?: CalendarException[] | null;
+};
 
 const monthLabel = new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" });
 export const monthNames = Array.from({ length: 12 }, (_, month) => monthLabel.format(Date.UTC(2000, month, 1)));
 
-export function isWeekend(date: Date) {
-  return date.getUTCDay() === 0 || date.getUTCDay() === 6;
+export function calendarDateDetails(date: Date, exceptions: ReadonlyMap<string, CalendarException>): {
+  key: string;
+  kind: CalendarException["kind"] | "weekend" | "weekday";
+  label: string | undefined;
+} {
+  const key = date.toISOString().slice(0, 10);
+  const exception = exceptions.get(key);
+  const ordinaryKind = date.getUTCDay() === 0 || date.getUTCDay() === 6 ? "weekend" : "weekday";
+  return { key, kind: exception?.kind ?? ordinaryKind, label: exception?.label };
 }
 
 const scheduleCollator = new Intl.Collator("ru-RU", { numeric: true });

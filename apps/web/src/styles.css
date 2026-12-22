@@ -2767,7 +2767,6 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .production-calendar-sticky-row { display: grid; grid-template-columns: var(--calendar-name-width) repeat(var(--calendar-days), minmax(0, 1fr)); width: var(--calendar-width); height: var(--calendar-header-height); }
 .production-calendar-sticky-row > span { display: grid; place-items: center; border-right: 1px solid #dce4ef; border-bottom: 1px solid #dce4ef; background: #edf2fa; color: #344660; font: 600 12px Consolas, "Courier New", monospace; }
 .production-calendar-sticky-row > span:first-child { position: sticky; left: 0; z-index: 1; justify-items: start; padding-inline: 10px; border-right-color: #c5d2e5; font-family: inherit; font-weight: 700; }
-.production-calendar-sticky-row > span.is-weekend { background: #dfe4ee; }
 .production-calendar-day-link { display: grid; width: 100%; height: 100%; min-height: var(--calendar-header-height); place-items: center; color: inherit; text-decoration: none; }
 .production-calendar-sticky-row .production-calendar-day-link { pointer-events: auto; }
 .production-calendar-day-link:hover { color: var(--blue); text-decoration: underline; }
@@ -2799,7 +2798,37 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .production-calendar-day { min-width: 30px; padding: 2px 3px; text-align: center; }
 .production-calendar-day.is-period-selected { border-radius: 4px; box-shadow: inset 0 0 0 2px #5573c6; }
 .production-calendar-scroll.is-editing { user-select: none; }
-.production-calendar-scroll td.is-weekend { background: #eef0f5; }
+.production-calendar-grid [data-day-kind="weekend"] {
+  --calendar-date-header: #dfe4ee;
+  --calendar-date-cell: #eef0f5;
+}
+.production-calendar-grid [data-day-kind="holiday"], .production-calendar-date-swatch[data-day-kind="holiday"] {
+  --calendar-date-header: #f8dce3;
+  --calendar-date-cell: #fff0f3;
+  --calendar-date-ink: #8a2442;
+}
+.production-calendar-grid [data-day-kind="day_off"], .production-calendar-date-swatch[data-day-kind="day_off"] {
+  --calendar-date-header: #f8e8c8;
+  --calendar-date-cell: #fff7e6;
+  --calendar-date-ink: #744a13;
+}
+.production-calendar-grid [data-day-kind="working_weekend"], .production-calendar-date-swatch[data-day-kind="working_weekend"] {
+  --calendar-date-header: #d7ebe6;
+  --calendar-date-cell: #eaf7f3;
+  --calendar-date-ink: #1c6357;
+}
+.production-calendar-grid :is(.production-calendar-sticky-row > span, thead th)[data-day-kind]:not([data-day-kind="weekday"]) {
+  background: var(--calendar-date-header);
+  color: var(--calendar-date-ink, inherit);
+}
+.production-calendar-grid td[data-day-kind]:not([data-day-kind="weekday"]) { background: var(--calendar-date-cell); }
+.production-calendar-date-swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--calendar-date-ink);
+  border-radius: 3px;
+  background: var(--calendar-date-header);
+}
 @media (max-width: 560px) { .production-calendar-grid { --calendar-name-width: 157px; } }
 .production-calendar-message { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px; }
 .production-calendar-hour-grid { --calendar-width: max(100%, calc(var(--calendar-name-width) + 24 * 47px + 42px)); }
@@ -3348,8 +3377,26 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   color: var(--ink);
   background: var(--dark-raised);
 }
-[data-theme="dark"] .production-calendar-sticky-row > span.is-weekend { background: #253249; color: #bfcee6; }
-[data-theme="dark"] .production-calendar-scroll td.is-weekend { background: #192436; }
+[data-theme="dark"] .production-calendar-grid [data-day-kind="weekend"] {
+  --calendar-date-header: #253249;
+  --calendar-date-cell: #192436;
+  --calendar-date-ink: #bfcee6;
+}
+[data-theme="dark"] :is(.production-calendar-grid [data-day-kind="holiday"], .production-calendar-date-swatch[data-day-kind="holiday"]) {
+  --calendar-date-header: #582f40;
+  --calendar-date-cell: #342534;
+  --calendar-date-ink: #ffcad7;
+}
+[data-theme="dark"] :is(.production-calendar-grid [data-day-kind="day_off"], .production-calendar-date-swatch[data-day-kind="day_off"]) {
+  --calendar-date-header: #50402a;
+  --calendar-date-cell: #322e2b;
+  --calendar-date-ink: #ffe0a3;
+}
+[data-theme="dark"] :is(.production-calendar-grid [data-day-kind="working_weekend"], .production-calendar-date-swatch[data-day-kind="working_weekend"]) {
+  --calendar-date-header: #244c46;
+  --calendar-date-cell: #213638;
+  --calendar-date-ink: #b5efe0;
+}
 [data-theme="dark"] .production-calendar-scroll tbody th {
   color: var(--ink);
   background: color-mix(in srgb, var(--calendar-roster-color, var(--dark-surface)) 16%, var(--dark-surface));

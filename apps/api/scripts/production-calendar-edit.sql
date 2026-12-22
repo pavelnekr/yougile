@@ -138,6 +138,47 @@ $function$;
 
 REVOKE ALL ON FUNCTION production_calendar.remove_shift_engineer(date, integer, text) FROM PUBLIC;
 
+-- Статья 112 ТК РФ и постановления Правительства РФ № 1466 (2026) и № 1187 (2027).
+CREATE OR REPLACE FUNCTION production_calendar.federal_calendar_exceptions(target_year integer)
+RETURNS TABLE (day date, kind text, label text)
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog
+AS $function$
+  SELECT make_date(target_year, h.month_number, h.day_number), 'holiday', h.label
+  FROM (VALUES
+    (1, 1, 'Новогодние каникулы'), (1, 2, 'Новогодние каникулы'),
+    (1, 3, 'Новогодние каникулы'), (1, 4, 'Новогодние каникулы'),
+    (1, 5, 'Новогодние каникулы'), (1, 6, 'Новогодние каникулы'),
+    (1, 7, 'Рождество Христово'), (1, 8, 'Новогодние каникулы'),
+    (2, 23, 'День защитника Отечества'),
+    (3, 8, 'Международный женский день'),
+    (5, 1, 'Праздник Весны и Труда'), (5, 9, 'День Победы'),
+    (6, 12, 'День России'), (11, 4, 'День народного единства')
+  ) AS h(month_number, day_number, label)
+  WHERE target_year IN (2026, 2027)
+  UNION ALL
+  SELECT e.day, e.kind, e.label
+  FROM (VALUES
+    (DATE '2026-01-09', 'day_off', 'Выходной перенесён с 3 января'),
+    (DATE '2026-03-09', 'day_off', 'Выходной перенесён с 8 марта'),
+    (DATE '2026-05-11', 'day_off', 'Выходной перенесён с 9 мая'),
+    (DATE '2026-12-31', 'day_off', 'Выходной перенесён с 4 января'),
+    (DATE '2027-02-20', 'working_weekend', 'Рабочая суббота · выходной перенесён на 22 февраля'),
+    (DATE '2027-02-22', 'day_off', 'Выходной перенесён с 20 февраля'),
+    (DATE '2027-05-03', 'day_off', 'Выходной перенесён с 1 мая'),
+    (DATE '2027-05-10', 'day_off', 'Выходной перенесён с 9 мая'),
+    (DATE '2027-06-14', 'day_off', 'Выходной перенесён с 12 июня'),
+    (DATE '2027-11-05', 'day_off', 'Выходной перенесён со 2 января'),
+    (DATE '2027-12-31', 'day_off', 'Выходной перенесён с 3 января')
+  ) AS e(day, kind, label)
+  WHERE extract(year FROM e.day) = target_year
+  ORDER BY 1;
+$function$;
+
+-- Функция читает только общедоступные даты и не обращается к таблицам.
+GRANT EXECUTE ON FUNCTION production_calendar.federal_calendar_exceptions(integer) TO PUBLIC;
+
 CREATE OR REPLACE FUNCTION production_calendar.generate_calendar_year(target_year integer)
 RETURNS TABLE (outcome text, months_added integer, days_added integer, problem text)
 LANGUAGE plpgsql
@@ -151,6 +192,7 @@ DECLARE
   missing_months date[];
   unsupported_service text;
   missing_anchors text;
+  has_five_day_schedule boolean;
   inserted_months integer;
   inserted_days integer;
 BEGIN
@@ -191,8 +233,9 @@ BEGIN
            SELECT 1 FROM production_calendar.engineer_days d
            WHERE d.service = a.service AND d.shift_number = a.shift_number
              AND d.schedule_date < first_day AND d.status = 'work'
-         ))
-  INTO unsupported_service, missing_anchors
+         )),
+         bool_or(a.shift_number IS NULL)
+  INTO unsupported_service, missing_anchors, has_five_day_schedule
   FROM assignments a;
   IF unsupported_service IS NOT NULL THEN
     RETURN QUERY SELECT 'unsupported_service'::text, 0, 0, unsupported_service;
@@ -200,6 +243,12 @@ BEGIN
   END IF;
   IF missing_anchors IS NOT NULL THEN
     RETURN QUERY SELECT 'missing_anchor'::text, 0, 0, missing_anchors;
+    RETURN;
+  END IF;
+  IF has_five_day_schedule AND NOT EXISTS (
+    SELECT 1 FROM production_calendar.federal_calendar_exceptions(target_year)
+  ) THEN
+    RETURN QUERY SELECT 'missing_official_calendar'::text, 0, 0, NULL::text;
     RETURN;
   END IF;
 
@@ -233,8 +282,9 @@ BEGIN
     r.month_start::timestamp + interval '1 month' - interval '1 day',
     interval '1 day'
   ) AS day(date)
+  LEFT JOIN production_calendar.federal_calendar_exceptions(target_year) e ON e.day = day.date::date
   WHERE r.month_start BETWEEN first_day AND last_day
-    AND CASE WHEN r.shift_number IS NULL THEN extract(isodow FROM day.date) <= 5
+    AND CASE WHEN r.shift_number IS NULL THEN COALESCE(e.kind = 'working_weekend', extract(isodow FROM day.date) <= 5)
              ELSE (day.date::date - a.anchor) % 4 = 0
         END
   ON CONFLICT (engineer_key, schedule_date) DO NOTHING;

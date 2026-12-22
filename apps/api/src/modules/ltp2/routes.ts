@@ -6,7 +6,7 @@ import { annotateLog } from "../logs/service.js";
 import { countVacationDays, defaultVacationAllowance, vacationUsage } from "./allowance.js";
 import { config } from "../../config.js";
 import { normalizeEngineerName } from "../../lib/engineer-name.js";
-import { getProductionCalendar } from "./production-database.js";
+import { getProductionCalendar, loadFederalCalendar } from "./production-database.js";
 
 const calendarDate = z.string().date().refine((value) => value >= "1900-01-01", "Укажите дату начиная с 1900 года.");
 const vacationSchema = z.object({ startDate: calendarDate, endDate: calendarDate }).strict()
@@ -84,7 +84,7 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
     try {
       const { db: calendarDb, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
       if (!calendarDb) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
-      const [engineers, days, roster, availableYears] = await Promise.all([
+      const [engineers, days, roster, availableYears, calendarDays] = await Promise.all([
         calendarDb.$queryRaw`SELECT engineer_key AS id, full_name AS name, service, shift_number AS shift
           FROM ${schema}.engineers ORDER BY full_name, engineer_key`,
         calendarDb.$queryRaw`SELECT engineer_key AS "engineerId", schedule_date::text AS date, service, shift_number AS shift, status,
@@ -98,9 +98,10 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
           WHERE month_start BETWEEN ${firstDay}::date AND ${lastDay}::date
           ORDER BY month_start, roster_position`,
         calendarDb.$queryRaw<{ year: number }[]>`SELECT DISTINCT EXTRACT(YEAR FROM month_start)::integer AS year
-          FROM ${schema}.monthly_roster ORDER BY year`
+          FROM ${schema}.monthly_roster ORDER BY year`,
+        loadFederalCalendar(calendarDb, schema, year)
       ]);
-      return { engineers, days, roster, availableYears: availableYears.map((entry) => entry.year) };
+      return { engineers, days, roster, calendarDays, availableYears: availableYears.map((entry) => entry.year) };
     } catch {
       request.log.error("Production calendar database query failed");
       return reply.code(503).send({ error: "Не удалось загрузить производственный календарь." });
@@ -141,6 +142,9 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
     try {
       const { db, schema } = await getProductionCalendar(prisma, legacyCalendarDb);
       if (!db) return reply.code(503).send({ error: "Подключение к базе производственного календаря не настроено." });
+      if (await loadFederalCalendar(db, schema, year) === null) {
+        return reply.code(503).send({ error: "В базе календаря установите обновлённый production-calendar-edit.sql с федеральным календарём." });
+      }
       const [result] = await db.$queryRaw<{ outcome: string; monthsAdded: number; daysAdded: number; problem: string | null }[]>`
         SELECT outcome, months_added AS "monthsAdded", days_added AS "daysAdded", problem
         FROM ${schema}.generate_calendar_year(${year}::integer)
@@ -153,6 +157,9 @@ export async function registerLtp2Routes(app: FastifyInstance, prisma: PrismaCli
       }
       if (result?.outcome === "unsupported_service") {
         return reply.code(422).send({ error: `Для службы «${result.problem}» не задано правило автоматического формирования графика.` });
+      }
+      if (result?.outcome === "missing_official_calendar") {
+        return reply.code(422).send({ error: `За ${year} год в портале нет данных о федеральных праздниках и переносах. Сформировать график 5/2 можно после обновления календаря.` });
       }
       if (result?.outcome !== "saved") return reply.code(422).send({ error: "Не удалось сформировать график на выбранный год." });
       annotateLog(request, { details: { section: "production-calendar", year, monthsAdded: result.monthsAdded, daysAdded: result.daysAdded } });

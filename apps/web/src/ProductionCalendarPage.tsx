@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, CalendarDays, Check, Download, Pencil, Trash2, WandSparkles } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import ConfirmDialog from "./ConfirmDialog";
-import { compareServices, isWeekend, monthNames, statuses, type CalendarSchedule, type DayStatus, type RosterEntry } from "./productionCalendar";
+import { calendarDateDetails, compareServices, federalCalendarLabels, monthNames, statuses, type CalendarSchedule, type DayStatus, type RosterEntry } from "./productionCalendar";
 import { pathFromSection } from "./router";
 import { PORTAL_VERSION } from "./version";
 
@@ -140,9 +140,11 @@ export default function ProductionCalendarPage({ canEdit, initialMonth, onBack, 
       (a.shift ?? 0) - (b.shift ?? 0) || a.position - b.position), [schedule, monthStart]);
   const services = useMemo(() => [...new Set((schedule?.roster ?? []).map((entry) => entry.service))].sort(compareServices), [schedule]);
   const monthEngineers = useMemo(() => [...new Map(monthRoster.map(({ id, name }) => [id, { id, name }])).values()], [monthRoster]);
-  const dates = Array.from({ length: new Date(Date.UTC(year, month + 1, 0)).getUTCDate() }, (_, index) =>
-    new Date(Date.UTC(year, month, index + 1))
-  );
+  const exceptions = useMemo(() => new Map(schedule?.calendarDays?.map((day) => [day.date, day])), [schedule?.calendarDays]);
+  const dates = Array.from({ length: new Date(Date.UTC(year, month + 1, 0)).getUTCDate() }, (_, index) => {
+    const date = new Date(Date.UTC(year, month, index + 1));
+    return { date, ...calendarDateDetails(date, exceptions) };
+  });
   const rows = useMemo(() => {
     const monthDays = new Map<string, ScheduleDay[]>();
     for (const day of schedule?.days ?? []) {
@@ -162,10 +164,10 @@ export default function ProductionCalendarPage({ canEdit, initialMonth, onBack, 
 
   const pickedCells = useMemo(() => new Set(picker?.days.map(({ entry, date }) => `${entry.position}:${date}`)), [picker]);
 
-  function dayLink(date: Date, sticky = false) {
-    const key = date.toISOString().slice(0, 10);
+  function dayLink({ date, key, label }: typeof dates[number], sticky = false) {
+    const description = [dateLabel.format(date), label].filter(Boolean).join(" · ");
     return <a className="production-calendar-day-link" href={`${pathFromSection("График на день")}?date=${key}`}
-      aria-label={`График на ${dateLabel.format(date)}`} tabIndex={sticky ? -1 : undefined}
+      title={label} aria-label={`График на ${description}`} tabIndex={sticky ? -1 : undefined}
       onClick={(event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
@@ -219,10 +221,9 @@ export default function ProductionCalendarPage({ canEdit, initialMonth, onBack, 
     const firstColumn = Math.min(start.column, end.column);
     const lastColumn = Math.max(start.column, end.column);
     const selected = rows.slice(Math.min(start.row, end.row), Math.max(start.row, end.row) + 1);
-    const days = selected.flatMap(({ entry, days: marks }) => dates.slice(firstColumn, lastColumn + 1).map((day) => {
-      const date = day.toISOString().slice(0, 10);
-      return { entry, date, expectedStatus: marks.get(date) ?? null };
-    }));
+    const days = selected.flatMap(({ entry, days: marks }) => dates.slice(firstColumn, lastColumn + 1).map(({ key }) => ({
+      entry, date: key, expectedStatus: marks.get(key) ?? null
+    })));
     setPicker({ days, trigger });
   }
 
@@ -400,21 +401,25 @@ export default function ProductionCalendarPage({ canEdit, initialMonth, onBack, 
             {Object.entries(statuses).map(([status, { mark, label }]) => (
               <li key={status}><span className="production-calendar-mark" data-status={status}>{mark}</span>{label}</li>
             ))}
+            {exceptions.size > 0 && Object.entries(federalCalendarLabels).map(([kind, label]) => (
+              <li key={kind}><span className="production-calendar-date-swatch" data-day-kind={kind} aria-hidden="true" />{label}</li>
+            ))}
           </ul>
+          {exceptions.size === 0 && <p className="production-calendar-message">Данные о федеральных праздниках и переносах за {year} год недоступны.</p>}
           <div className="production-calendar-grid" style={{ "--calendar-days": dates.length } as CSSProperties}>
             <div className="production-calendar-sticky" aria-hidden="true">
               <div className="production-calendar-sticky-track" ref={stickyHeader}>
                 <div className="production-calendar-sticky-row">
                   <span>Инженер</span>
-                  {dates.map((date) => <span key={date.toISOString()} className={isWeekend(date) ? "is-weekend" : undefined}>{dayLink(date, true)}</span>)}
+                  {dates.map((day) => <span key={day.key} data-day-kind={day.kind}>{dayLink(day, true)}</span>)}
                 </div>
               </div>
             </div>
             <div className={editing ? "production-calendar-scroll is-editing" : "production-calendar-scroll"} role="region" aria-label="График инженеров" tabIndex={0}
               onScroll={(event) => { if (stickyHeader.current) stickyHeader.current.scrollLeft = event.currentTarget.scrollLeft; }}>
               <table aria-label={`График инженеров, ${monthNames[month]} ${year}`}>
-                <thead><tr><th scope="col">Инженер</th>{dates.map((date) => (
-                  <th key={date.toISOString()} scope="col" className={isWeekend(date) ? "is-weekend" : undefined}>{dayLink(date)}</th>
+                <thead><tr><th scope="col">Инженер</th>{dates.map((day) => (
+                  <th key={day.key} scope="col" data-day-kind={day.kind}>{dayLink(day)}</th>
                 ))}</tr></thead>
                 <tbody>{rows.map(({ entry, days }, index) => {
                   const previous = rows[index - 1]?.entry;
@@ -485,14 +490,14 @@ export default function ProductionCalendarPage({ canEdit, initialMonth, onBack, 
                         )}
                       </div>
                     </th>
-                    {dates.map((date, column) => {
-                      const key = date.toISOString().slice(0, 10);
+                    {dates.map(({ date, key, kind, label }, column) => {
                       const status = days.get(key);
                       const description = status ? statuses[status].label : "Нет отметки";
                       const selected = pickedCells.has(`${entry.position}:${key}`) || (drag &&
                         index >= Math.min(drag.start.row, drag.end.row) && index <= Math.max(drag.start.row, drag.end.row) &&
                         column >= Math.min(drag.start.column, drag.end.column) && column <= Math.max(drag.start.column, drag.end.column));
-                      return <td key={key} className={`production-calendar-day${isWeekend(date) ? " is-weekend" : ""}${selected ? " is-period-selected" : ""}`} title={`${dateLabel.format(date)} · ${description}`} aria-label={description}>
+                      return <td key={key} className={`production-calendar-day${selected ? " is-period-selected" : ""}`}
+                        data-day-kind={kind} title={[dateLabel.format(date), label, description].filter(Boolean).join(" · ")} aria-label={description}>
                         {canEdit && editing ? (
                           <button className="production-calendar-cell-edit" type="button" disabled={saving}
                             data-calendar-row={index} data-calendar-column={column}
