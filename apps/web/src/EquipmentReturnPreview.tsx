@@ -18,8 +18,31 @@ const alignmentTools = [
 const fonts = ["Arial", "Calibri", "Georgia", "Segoe UI", "Times New Roman", "Verdana", "Courier New"];
 const sizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 48, 72];
 
-export default function EquipmentReturnPreview({ html, editing, kind = "act" }: { html: string; editing?: DocumentEditing; kind?: "act" | "letter" }) {
+export default function EquipmentReturnPreview({ html, editing, kind = "act", fitContent = false }: {
+  html: string; editing?: DocumentEditing; kind?: "act" | "letter"; fitContent?: boolean;
+}) {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const heightObserver = useRef<ResizeObserver | null>(null);
+  useEffect(() => () => heightObserver.current?.disconnect(), []);
+
+  const fitFrameHeight = () => {
+    heightObserver.current?.disconnect();
+    const frame = frameRef.current;
+    const doc = frame?.contentDocument;
+    if (!frame || !doc?.body) return;
+    const resize = () => {
+      const bodyStyle = doc.defaultView?.getComputedStyle(doc.body);
+      const frameStyle = window.getComputedStyle(frame);
+      const height = doc.body.getBoundingClientRect().height +
+        Number.parseFloat(bodyStyle?.marginTop ?? "0") + Number.parseFloat(bodyStyle?.marginBottom ?? "0") +
+        Number.parseFloat(frameStyle.borderTopWidth) + Number.parseFloat(frameStyle.borderBottomWidth);
+      frame.style.height = `${Math.ceil(height)}px`;
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(doc.body);
+    heightObserver.current = observer;
+  };
   const editingRef = useRef(editing);
   editingRef.current = editing;
   const selectionRef = useRef<Range | null>(null);
@@ -145,9 +168,9 @@ export default function EquipmentReturnPreview({ html, editing, kind = "act" }: 
             onChange={(event) => format("hiliteColor", event.target.value)} /></label>
         </div>
       )}
-      <iframe ref={frameRef} onLoad={editing ? enableEditing : undefined} className="equipment-return-preview-frame"
+      <iframe ref={frameRef} onLoad={fitContent ? fitFrameHeight : editing ? enableEditing : undefined} className="equipment-return-preview-frame"
       title={kind === "letter" ? "Редактор письма АВР" : editing ? "Редактор акта возврата оборудования" : "Предпросмотр акта возврата оборудования"}
-      sandbox={editing ? "allow-same-origin" : ""} srcDoc={`<!doctype html>
+      sandbox={editing || fitContent ? "allow-same-origin" : ""} srcDoc={`<!doctype html>
       <html lang="ru"><head>
       <meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -157,6 +180,12 @@ export default function EquipmentReturnPreview({ html, editing, kind = "act" }: 
         td, th { border: 1px solid #bac3cf; padding: 5px; vertical-align: top; }
         td p, th p { margin: 0; }
         img { max-width: 100%; height: auto; }
+        ${fitContent ? `
+          html { overflow: hidden; }
+          body { display: flow-root; }
+          body > p:first-child { margin-bottom: 0; }
+          body > p:first-child + p { margin-top: 0; }
+        ` : ""}
         ${editing ? `
           html { background: #edf0f5; }
           body { box-sizing: border-box; background: #fff; padding: 32px clamp(18px, 5vw, 52px); min-height: calc(100vh - 40px); border: 1px solid #dce2eb; }

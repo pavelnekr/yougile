@@ -1,15 +1,26 @@
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
-import { ArrowLeft, CheckCircle2, ChevronRight, ContactRound, Eye, FileText, LoaderCircle, Mail, Save, SlidersHorizontal, X } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ChevronRight, ContactRound, Eye, FileText, LoaderCircle, Mail, Pencil, Save, SlidersHorizontal, X } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import OperatorContactsSettings from "./OperatorContactsSettings.js";
 import CoordinationCcDirectory from "./CoordinationCcDirectory.js";
 import CoordinationActDefaults from "./CoordinationActDefaults";
 import EquipmentReturnPreview from "./EquipmentReturnPreview";
+import Modal from "./Modal";
 import ActMailTemplateEditor, { actMailTemplateHtml } from "./ActMailTemplateEditor";
 import { sanitizeEditorHtml } from "./sanitizeEditorHtml";
 import { PORTAL_VERSION } from "./version";
 
-type ActVariables = { warranty: string; pgso: string; pgsoContractNumber?: string; pgsoDate?: string; warrantyDate?: string };
+type LetterSigner = { name: string; powerNumber: string; powerDate?: string; powerYear?: string };
+type ActVariables = {
+  warranty: string; pgso: string; pgsoContractNumber?: string; pgsoDate?: string; warrantyDate?: string;
+  signers?: [LetterSigner, LetterSigner]; activeSigner?: 0 | 1;
+};
+const emptySigner: LetterSigner = { name: "", powerNumber: "", powerDate: "" };
+const signerFields = [
+  ["signerName", "ФИО подписанта", "name"],
+  ["signerPowerNumber", "Номер доверенности", "powerNumber"],
+  ["signerPowerDate", "Дата доверенности", "powerDate"]
+] as const;
 type Coverage = "warranty" | "pgso" | "mixed";
 const contractFields = [
   ["pgsoContractNumber", "Номер договора ПГСО", "text"],
@@ -63,6 +74,14 @@ function renderExample(source: string, html = false, variables?: ActVariables, c
       const value = variables[key];
       return html ? actMailTemplateHtml(value, "text") : value.replace(/\r?\n/g, " ");
     }
+    const signerField = variables && signerFields.find(([field]) => field === (key === "signerPowerYear" ? "signerPowerDate" : key));
+    if (signerField) {
+      const signer = variables?.signers?.[variables.activeSigner ?? 0];
+      const raw = signer?.[signerField[2]];
+      const value = (signerField[2] === "powerDate" ? raw?.split("-").reverse().join(".") ||
+        (key === "signerPowerYear" ? signer?.powerYear : "") : raw) || token;
+      return html ? actMailTemplateHtml(value, "text") : value;
+    }
     const example = templateFields.find(([field]) => field === key)?.[2];
     return example === undefined ? token : html ? example : example.replace(/<[^>]+>/g, " ");
   });
@@ -75,7 +94,7 @@ function parseAddresses(value: string) {
 function TemplateFieldPicker({ disabled, label, onInsert, isActs = false, body = false }: {
   disabled: boolean; label: string; onInsert: (token: string) => void; isActs?: boolean; body?: boolean;
 }) {
-  const fields = isActs ? [...templateFields, ["coverage", "Гарантия / ПГСО (из XLSM)"]] : templateFields;
+  const fields = isActs ? [...templateFields, ["coverage", "Гарантия / ПГСО (из XLSM)"], ...signerFields] : templateFields;
   return (
     <select className="coordination-field-picker" aria-label={label} disabled={disabled} value="" onChange={(event) => {
       if (event.target.value) onInsert(`{{${event.target.value}}}`);
@@ -116,7 +135,8 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
             <div className="portal-config-tab-group" role="group" aria-label={groupTitle} key={group}>
               {!scenario && <div className="portal-config-tab-group-label" aria-hidden="true">{groupTitle}</div>}
               {settingsItems.filter(({ id }) =>
-                (id !== "cc" || canManageCcDirectory) && (group === "acts" || (id !== "equipment-return" && id !== "defaults"))
+                (id !== "cc" || canManageCcDirectory) &&
+                (group === "acts" ? id !== "operators" : id !== "equipment-return" && id !== "defaults")
               ).map(({ id: item, title, icon: Icon }) => {
                 const selected = active.group === group && active.item === item;
                 return (
@@ -134,7 +154,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
         </nav>
         <div className="portal-config-section" id="coordination-settings-content">
           <LetterTemplateSettings key={active.group} apiPrefix={apiPrefix} isActs={active.group === "acts"} hidden={active.item !== "template"} />
-          {active.item === "operators" && <div className="operator-contacts-panel coordination-directory-panel"><OperatorContactsSettings key={active.group} apiPrefix={apiPrefix} /></div>}
+          {active.group === "approval" && active.item === "operators" && <div className="operator-contacts-panel coordination-directory-panel"><OperatorContactsSettings key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "cc" && canManageCcDirectory && <div className="operator-contacts-panel coordination-directory-panel"><CoordinationCcDirectory key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "equipment-return" && <EquipmentReturnSettings apiPrefix={apiPrefix} />}
           {active.item === "defaults" && <CoordinationActDefaults canEdit={canEditDefaults} />}
@@ -326,7 +346,7 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
           <button type="button" className="outline-button" disabled={previewLoading || !canSave}
             onClick={() => setPreviewDraft({ ...draft, paragraphs, formattedParagraphs })}>{previewLoading ? "Подготовка…" : "Обновить предпросмотр"}</button>
           {previewError && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{previewError}</div>}
-          {previewHtml && <EquipmentReturnPreview html={previewHtml} />}
+          {previewHtml && <EquipmentReturnPreview html={previewHtml} fitContent />}
         </section>
       </div>}
       {error && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</div>}
@@ -348,6 +368,7 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
   const [notice, setNotice] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewCoverage, setPreviewCoverage] = useState<Coverage>("warranty");
+  const [signerDraft, setSignerDraft] = useState<LetterSigner | null>(null);
   const [editorRevision, setEditorRevision] = useState(0);
   const subjectRef = useRef<HTMLInputElement>(null);
 
@@ -374,7 +395,13 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
   const recipients = [...ccRecipients, ...parseAddresses(addressInput)];
   const ccChanged = JSON.stringify(recipients) !== JSON.stringify(savedCcRecipients);
   const variables = isActs ? template.variables ?? emptyVariables : undefined;
-  const variablesChanged = variables && [...variableFields, ...contractFields].some(([key]) => (variables[key] ?? "") !== (savedTemplate.variables?.[key] ?? ""));
+  const activeSigner = variables?.activeSigner ?? 0;
+  const signers = variables?.signers ?? [emptySigner, emptySigner];
+  const variablesChanged = variables && (
+    [...variableFields, ...contractFields].some(([key]) => (variables[key] ?? "") !== (savedTemplate.variables?.[key] ?? "")) ||
+    activeSigner !== (savedTemplate.variables?.activeSigner ?? 0) ||
+    JSON.stringify(signers) !== JSON.stringify(savedTemplate.variables?.signers ?? [emptySigner, emptySigner])
+  );
   const templateChanged = Boolean(variablesChanged) || template.subject !== savedTemplate.subject || template.body !== savedTemplate.body;
   const templateDisabled = saving;
 
@@ -516,11 +543,26 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
                     <h3 id="act-letter-variables">Переменные письма</h3>
                     <p className="coordination-settings-hint">Вставьте «Гарантия / ПГСО (из XLSM)» в шаблон, чтобы текст выбирался по загруженному файлу.</p>
                     {contractFields.map(([key, label, type]) => (
-                      <label key={key} className="field-label">{label}
-                        <input type={type} maxLength={type === "text" ? 150 : undefined} disabled={saving} value={variables[key] ?? ""}
+                      <label key={key} className="coordination-variable-field">{label}
+                        <input className="coordination-subject-input" type={type} maxLength={type === "text" ? 150 : undefined} disabled={saving} value={variables[key] ?? ""}
                           onChange={(event) => setTemplate({ ...template, variables: { ...variables, [key]: event.target.value } })} />
                       </label>
                     ))}
+                    <div className="coordination-letter-signer">
+                      <label className="coordination-variable-field">Подписант
+                        <select className="coordination-subject-input" disabled={saving} value={activeSigner} onChange={(event) => {
+                          const activeSigner = event.target.value === "1" ? 1 : 0;
+                          setTemplate((current) => ({ ...current, variables: { ...variables, activeSigner } }));
+                        }}>
+                          {signers.map((signer, index) => <option key={index} value={index}>{signer.name || `Подписант ${index + 1}`}</option>)}
+                        </select>
+                      </label>
+                      <button type="button" className="outline-button" disabled={saving}
+                        onClick={() => setSignerDraft({ ...signers[activeSigner] })}>
+                        <Pencil size={15} aria-hidden="true" /> Редактировать
+                      </button>
+                    </div>
+                    <p className="coordination-settings-hint">Добавьте данные подписанта в шаблон через «Вставить переменную».</p>
                   </section>
                 )}
                 {error && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</div>}
@@ -535,6 +577,32 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
                   </button>
                 </div>
               </form>
+              {signerDraft && variables && (
+                <Modal labelledBy="coordination-letter-signer-title" onDismiss={() => setSignerDraft(null)}>
+                  <div className="dialog-heading"><h2 id="coordination-letter-signer-title">Подписант {activeSigner + 1}</h2></div>
+                  <form className="coordination-letter-signer-form" onSubmit={(event) => {
+                    event.preventDefault();
+                    const nextSigners: [LetterSigner, LetterSigner] = [signers[0], signers[1]];
+                    nextSigners[activeSigner] = {
+                      ...signerDraft, name: signerDraft.name.trim(), powerNumber: signerDraft.powerNumber.trim()
+                    };
+                    setTemplate((current) => ({ ...current, variables: { ...variables, signers: nextSigners } }));
+                    setSignerDraft(null);
+                  }}>
+                    {signerFields.map(([, label, key]) => (
+                      <label key={key} className="coordination-variable-field">{label}
+                        <input className="coordination-subject-input" type={key === "powerDate" ? "date" : "text"} value={signerDraft[key] ?? ""}
+                          maxLength={key === "powerDate" ? undefined : 150}
+                          onChange={(event) => setSignerDraft({ ...signerDraft, [key]: event.target.value })} />
+                      </label>
+                    ))}
+                    <div className="dialog-actions">
+                      <button type="button" className="text-button" onClick={() => setSignerDraft(null)}>Отмена</button>
+                      <button type="submit" className="btn-primary">Применить</button>
+                    </div>
+                  </form>
+                </Modal>
+              )}
 
               <section id="coordination-letter-preview" className={`coordination-letter-preview${previewOpen ? " coordination-letter-preview-open" : ""}`} aria-labelledby="coordination-preview-heading">
                 <h2 id="coordination-preview-heading">Предпросмотр письма</h2>

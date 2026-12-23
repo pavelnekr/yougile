@@ -64,21 +64,23 @@ const letterSendFields = z.object({
 
 export const savedActIdSchema = z.string().regex(/^[a-f0-9]{64}$/, "Выберите сохранённый АВР.");
 export const actLetterDraftSchema = letterSendFields.pick({ subject: true, body: true });
-
-export const sendActLetterSchema = letterSendFields.extend({
-  actId: savedActIdSchema,
-  recipients: z.tuple([emailSchema]),
-  cc: z.tuple([]).default([])
+export const actLetterAddressDraftSchema = z.object({
+  to: z.string().max(3000),
+  cc: z.string().max(3000)
 });
 
-export const sendLetterSchema = letterSendFields.extend({
-  directoryImportedAt: z.string().datetime("Обновите предпросмотр перед отправкой.")
-}).superRefine((value, context) => {
+function validateSeparateRecipientLists(value: { recipients: string[]; cc: string[] }, context: z.RefinementCtx) {
   const to = new Set(value.recipients.map((item) => item.toLowerCase()));
   if (value.cc.some((item) => to.has(item.toLowerCase()))) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["cc"], message: "Один адрес не может одновременно находиться в полях «Кому» и «Копия»." });
   }
-});
+}
+
+export const sendActLetterSchema = letterSendFields.extend({ actId: savedActIdSchema })
+  .superRefine(validateSeparateRecipientLists);
+export const sendLetterSchema = letterSendFields.extend({
+  directoryImportedAt: z.string().datetime("Обновите предпросмотр перед отправкой.")
+}).superRefine(validateSeparateRecipientLists);
 
 export const mailRecipientsSchema = z.object({
   recipients: z.array(emailSchema)
@@ -95,12 +97,21 @@ export const coordinationCcRecipientsSchema = z.object({
     .refine((items) => new Set(items.map((item) => item.toLowerCase())).size === items.length, "Адреса в копии не должны повторяться.")
 });
 
+const actLetterSignerSchema = z.object({
+  name: z.string().trim().max(150),
+  powerNumber: z.string().trim().max(150),
+  powerDate: z.string().date("Укажите корректную дату доверенности.").or(z.literal("")).optional(),
+  powerYear: z.string().trim().regex(/^\d{4}$/).or(z.literal("")).optional()
+});
+
 export const actLetterVariablesSchema = z.object({
   warranty: z.string().trim().max(2000),
   pgso: z.string().trim().max(2000),
   pgsoContractNumber: z.string().trim().max(150).optional(),
   pgsoDate: z.string().date().or(z.literal("")).optional(),
-  warrantyDate: z.string().date().or(z.literal("")).optional()
+  warrantyDate: z.string().date().or(z.literal("")).optional(),
+  signers: z.tuple([actLetterSignerSchema, actLetterSignerSchema]).optional(),
+  activeSigner: z.union([z.literal(0), z.literal(1)]).optional()
 });
 
 export const letterTemplateSchema = z.object({

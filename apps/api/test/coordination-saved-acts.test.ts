@@ -94,7 +94,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   await registerCoordinationRoutes(server, prisma);
 
   let rejectSend = true;
-  const mails: { to: string; subject: string; html?: string; attachments?: { filename: string; content: Buffer }[] }[] = [];
+  const mails: { to: string; cc?: string; subject: string; html?: string; attachments?: { filename: string; content: Buffer }[] }[] = [];
   t.mock.method(nodemailer, "createTransport", () => ({
     async sendMail(mail: typeof mails[number]) {
       if (rejectSend) throw new Error("Test SMTP rejected the message");
@@ -185,7 +185,15 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.match(uploadAct.json().html, /Edited return item/);
   const persistedDocx = settings.get(`coordination:acts:return-docx:${id}`);
   assert.match(String(persistedDocx), /^v1:/);
-  const batch = await server.inject({ method: "POST", url: `${prefix}/send-selected`, payload: { actIds: [id], recipient } });
+  const batchPlan = async () => {
+    const plan = await server.inject({ method: "POST", url: `${prefix}/send-selected/preview`, payload: { actIds: [id] } });
+    assert.equal(plan.statusCode, 200, plan.body);
+    return plan.json();
+  };
+  const batchSend = (revision: string) => server.inject({
+    method: "POST", url: `${prefix}/send-selected`, payload: { actIds: [id], revision }
+  });
+  const batch = await batchSend((await batchPlan()).revision);
   assert.equal(batch.statusCode, 200, batch.body);
   assert.equal(batch.json().sent, 1);
   assert.deepEqual(mails[2]?.attachments?.[0].content, overridden.rawPayload);
@@ -221,7 +229,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.equal(reopened.statusCode, 200, reopened.body);
   assert.equal(reopened.json().subject, draft.subject);
   assert.equal(reopened.json().body, "<p><strong>Edited text</strong></p>");
-  const sendDraft = await server.inject({ method: "POST", url: `${prefix}/send-selected`, payload: { actIds: [id], recipient } });
+  const sendDraft = await batchSend((await batchPlan()).revision);
   assert.equal(sendDraft.statusCode, 200, sendDraft.body);
   assert.equal(sendDraft.json().sent, 1);
   assert.equal(mails[4]?.subject, draft.subject);
@@ -229,6 +237,37 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   const duplicateSave = await server.inject({ method: "PUT", url: draftPath, payload: draft });
   assert.equal(duplicateSave.statusCode, 200, duplicateSave.body);
   assert.ok(duplicateSave.json().act.letterSentAt);
+
+  const addresses = { to: "custom@example.test", cc: "copy@example.test" };
+  const addressSave = await server.inject({
+    method: "PUT", url: `${prefix}/saved/${id}/letter-addresses`, payload: addresses
+  });
+  assert.equal(addressSave.statusCode, 204, addressSave.body);
+  assert.doesNotMatch(String(settings.get(`coordination:acts:letter-addresses:${id}`)), /custom|copy/);
+  const restored = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id }, headers: secondOperator });
+  assert.deepEqual(restored.json().addressDraft, addresses);
+  const customDelivery = await server.inject({
+    method: "POST", url: `${prefix}/send`,
+    payload: { actId: id, subject, body, siteNumber, recipients: [addresses.to], cc: [addresses.cc] }
+  });
+  assert.equal(customDelivery.statusCode, 200, customDelivery.body);
+  assert.equal(mails.at(-1)?.to, addresses.to);
+  assert.equal(mails.at(-1)?.cc, addresses.cc);
+
+  const queuedDraft = await server.inject({ method: "PUT", url: draftPath, payload: { ...draft, subject: "Next subject" } });
+  assert.equal(queuedDraft.statusCode, 200, queuedDraft.body);
+  const plan = await batchPlan();
+  assert.deepEqual(plan.rows, [{ id, letter: { recipients: [addresses.to], cc: [addresses.cc] } }]);
+  const changed = { ...addresses, cc: "updated-copy@example.test" };
+  assert.equal((await server.inject({
+    method: "PUT", url: `${prefix}/saved/${id}/letter-addresses`, payload: changed
+  })).statusCode, 204);
+  assert.equal((await batchSend(plan.revision)).statusCode, 409);
+  const customBatch = await batchSend((await batchPlan()).revision);
+  assert.equal(customBatch.statusCode, 200, customBatch.body);
+  assert.equal(customBatch.json().sent, 1);
+  assert.equal(mails.at(-1)?.to, changed.to);
+  assert.equal(mails.at(-1)?.cc, changed.cc);
 
   missingTable = true;
   const unavailable = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });

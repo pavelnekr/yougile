@@ -7,14 +7,14 @@ import { YougileTokenEncryptionKeyError } from "../../integrations/yougile/token
 import { operatorContactsViewRateLimit, previewRateLimit, rateLimitPerUser, sendLetterRateLimit } from "../auth/rate-limit.js";
 import { requireRole, requireWorkspaceAccess } from "../auth/service.js";
 import { annotateLog, recordLog } from "../logs/service.js";
-import { actDefaultsSchema, actLetterDraftSchema, actLetterVariablesSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, savedActIdSchema, sendActLetterSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
+import { actDefaultsSchema, actLetterAddressDraftSchema, actLetterDraftSchema, actLetterVariablesSchema, coordinationCcRecipientsSchema, equipmentReturnSendSchema, letterTemplateSchema, mailRecipientsSchema, previewFieldsSchema, savedActIdSchema, sendActLetterSchema, sendLetterSchema, smtpSettingsSchema } from "./schema.js";
 import { loadActDefaults, loadActRecipient, saveActDefaults } from "./act-defaults.js";
 import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggestedCc, loadCcDirectory, mergeCcRecipients, saveCcDirectory } from "./cc-recipients.js";
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
-import { buildLetter, type LetterTemplate } from "./letter.js";
+import { actLetterSignerValues, buildLetter, type LetterTemplate } from "./letter.js";
 import { letterFileList, loadLetterFiles, loadLetterFileAttachments, saveLetterFiles, type LetterFile } from "./letter-files.js";
 import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, type ActWorkbookEntry } from "./letter-xlsx.js";
-import { listSavedActs, loadActLetterDraft, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActLetterDraft, saveActs, saveReturnDocument } from "./saved-acts.js";
+import { listSavedActs, loadActLetterAddressDraft, loadActLetterDraft, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActLetterAddressDraft, saveActLetterDraft, saveActs, saveReturnDocument } from "./saved-acts.js";
 import { buildEquipmentReturnAct, equipmentReturnActToHtml, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, replaceReturnDocumentBody, saveEquipmentReturnSettings, validateEquipmentReturnDocx } from "./equipment-return.js";
 import {
   buildLetterFromDocx,
@@ -352,6 +352,11 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       if (!actRows.rowCount) {
         return { status: 422, error: "В выбранной сводке нет строк, требующих замены оборудования." } as const;
       }
+      const signerValues = actLetterSignerValues(template.variables);
+      if (Object.entries(signerValues).some(([key, value]) =>
+        !value && [template.subject, template.body].some((text) => text.includes(`{{${key}}}`)))) {
+        return { status: 409, error: "Заполните данные выбранного подписанта в переменных шаблона письма актирования." } as const;
+      }
       if ([template.subject, template.body].some((value) => value.includes("{{coverage}}"))) {
         if (!actRows.coverage) {
           return { status: 422, error: "Проверьте значения «Гарантия» и «ПГСО» в строках с заменой оборудования." } as const;
@@ -528,15 +533,18 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
             return reply.code(502).send({ error: message });
           }
         }
+        const actAddresses = actId ? await loadActLetterAddressDraft(prisma, actId) : undefined;
+        const defaultActRecipient = actId && !actAddresses ? await loadActRecipient(prisma) : null;
+        const actAddressFields = {
+          recipients: defaultActRecipient ? [defaultActRecipient.email] : [], ccRecipients: [], addressDraft: actAddresses
+        };
         if (entry && actId) {
           const draft = await loadActLetterDraft(prisma, actId);
           if (draft) {
-            const recipient = await loadActRecipient(prisma);
-            if (!recipient) return reply.code(409).send({ error: "Выберите активного получателя в настройках актирования." });
             const siteNumber = extractSiteNumber(entry.siteNumber);
             if (!siteNumber) return reply.code(422).send({ error: "Проверьте номер площадки в сохранённом АВР." });
             return {
-              ...draft, fileName: filename, siteNumber, recipients: [recipient.email], ccRecipients: [], warnings: [],
+              ...draft, fileName: filename, siteNumber, ...actAddressFields, warnings: [],
               extracted: { avrNumber: entry.avrNumber, site: entry.siteNumber, equipmentCount: readActLetterRows(entry).equipment.length, stepsCount: 0 }
             };
           }
@@ -556,9 +564,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           return reply.code(422).send({ error: "В DOCX не найден корректный номер площадки. Проверьте поле «ID» в заявке." });
         }
         if (isActs) {
-          const recipient = await loadActRecipient(prisma);
-          if (!recipient) return reply.code(409).send({ error: "Выберите активного получателя в настройках актирования." });
-          return { ...letter, fileName: filename, siteNumber, recipients: [recipient.email], ccRecipients: [] };
+          return { ...letter, fileName: filename, siteNumber, ...actAddressFields };
         }
         try {
           const directory = await resolveOperatorRecipients(prisma, siteNumber, contactsKey);
@@ -592,6 +598,21 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
     let batchSending = false;
     const activeActActions = new Set<string>();
     if (isActs) {
+      app.put(`${prefix}/saved/:id/letter-addresses`, { preHandler: writeAccess, bodyLimit: 32 * 1024 }, async (request, reply) => {
+        const params = z.object({ id: savedActIdSchema }).safeParse(request.params);
+        const draft = actLetterAddressDraftSchema.safeParse(request.body);
+        if (!params.success || !draft.success) return reply.code(400).send({ error: "Проверьте поля «Кому» и «Копия»." });
+        const { id } = params.data;
+        try {
+          if (!await prisma.coordinationAct.findUnique({ where: { id }, select: { id: true } })) {
+            return reply.code(404).send({ error: "Сохранённый АВР не найден." });
+          }
+          await saveActLetterAddressDraft(prisma, id, draft.data);
+          return reply.code(204).send();
+        } catch (error) {
+          return savedActFailure(app, prisma, reply, error, "Не удалось сохранить адресатов письма.");
+        }
+      });
       app.get(`${prefix}/defaults`, { preHandler: readAccess }, async () => ({
         ...await loadActDefaults(prisma),
         defaultMailHtml: equipmentReturnMailBody
@@ -792,10 +813,40 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       app.post(letterFilesPath, writeDocumentAccess, manageLetterFiles);
       app.delete(`${letterFilesPath}/:fileId`, writeDocumentAccess, manageLetterFiles);
 
+      const batchSelectionSchema = z.object({ actIds: z.array(savedActIdSchema).min(1) });
+      const splitAddresses = (value: string) => value.split(/[;,\r\n]+/).map((address) => address.trim()).filter(Boolean);
+      async function resolveBatchAddresses(ids: string[], defaultAddress?: string) {
+        const rows = [];
+        for (const id of new Set(ids)) {
+          const saved = await loadSavedAct(prisma, id);
+          const returnTo = saved && !saved.actSentAt && saved.entry.returnEquipment.length ? defaultAddress ?? null : undefined;
+          let letter: { recipients: string[]; cc: string[] } | undefined;
+          if (saved && !saved.letterSentAt &&
+              (readActLetterRows(saved.entry).rowCount || await loadActLetterDraft(prisma, id))) {
+            const draft = await loadActLetterAddressDraft(prisma, id);
+            letter = draft
+              ? { recipients: splitAddresses(draft.to), cc: splitAddresses(draft.cc) }
+              : { recipients: defaultAddress ? [defaultAddress] : [], cc: [] };
+          }
+          rows.push({ id, returnTo, letter });
+        }
+        return { rows, revision: createHash("sha256").update(JSON.stringify(rows)).digest("hex") };
+      }
+
+      app.post(`${prefix}/send-selected/preview`, { preHandler: writeAccess }, async (request, reply) => {
+        const parsed = batchSelectionSchema.safeParse(request.body);
+        if (!parsed.success) return reply.code(400).send({ error: "Выберите сохранённые АВР." });
+        try {
+          const recipient = await loadActRecipient(prisma);
+          return await resolveBatchAddresses(parsed.data.actIds, recipient?.email);
+        } catch (error) {
+          return savedActFailure(app, prisma, reply, error, "Не удалось загрузить адресатов выбранных АВР.");
+        }
+      });
+
       app.post(`${prefix}/send-selected`, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)] }, async (request, reply) => {
-        const parsed = z.object({
-          actIds: z.array(savedActIdSchema).min(1),
-          recipient: equipmentReturnSendSchema.shape.recipient
+        const parsed = batchSelectionSchema.extend({
+          revision: z.string().regex(/^[a-f0-9]{64}$/)
         }).safeParse(request.body);
         if (!parsed.success) return reply.code(400).send({ error: "Выберите сохранённые АВР и проверьте получателя." });
         if (batchSending || activeActActions.size) {
@@ -810,17 +861,15 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
             loadLetterTemplate(prisma, templateKey, templateFallback),
             loadEquipmentReturnSettings(prisma)
           ]);
-          if (!recipient || recipient.email !== parsed.data.recipient) {
-            return reply.code(409).send({
-              error: "Активный получатель изменился. Проверьте адрес и подтвердите отправку ещё раз.",
-              actRecipient: recipient && { name: recipient.name, email: recipient.email }
-            });
-          }
           if (!isSmtpConfigured(smtp)) return reply.code(409).send({ error: "Настройте SMTP для отправки писем." });
+          const { rows: addressRows, revision } = await resolveBatchAddresses(parsed.data.actIds, recipient?.email);
+          if (revision !== parsed.data.revision) {
+            return reply.code(409).send({ error: "Адресаты или статусы АВР изменились. Проверьте список и подтвердите отправку заново." });
+          }
 
           const results = [];
           let skipped = 0;
-          for (const id of new Set(parsed.data.actIds)) {
+          for (const { id, letter: addresses } of addressRows) {
             const result = { id, sent: 0, errors: [] as string[], warnings: [] as string[], act: undefined as Awaited<ReturnType<typeof recordActDelivery>> | undefined };
             results.push(result);
             let saved: Awaited<ReturnType<typeof loadSavedAct>>;
@@ -846,6 +895,10 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
               const label = kind === "act" ? "Акт возврата" : "Письмо АВР";
               try {
                 if (kind === "act") {
+                  if (!recipient) {
+                    result.errors.push(`${label} — выберите активного получателя в настройках актирования.`);
+                    continue;
+                  }
                   let document: Buffer;
                   try {
                     const savedDocument = await loadSavedReturnDocument(prisma, id);
@@ -862,7 +915,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                   await sendReturnMail(entry, document, recipient, smtp);
                 } else {
                   const draft = await loadActLetterDraft(prisma, id);
-                  if (!draft && !rows.rowCount) {
+                  if (!addresses) {
                     skipped++;
                     continue;
                   }
@@ -872,7 +925,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                     continue;
                   }
                   const letter = sendActLetterSchema.safeParse({
-                    ...prepared.letter, actId: id, siteNumber: extractSiteNumber(entry.siteNumber), recipients: [recipient.email]
+                    ...prepared.letter, actId: id, siteNumber: extractSiteNumber(entry.siteNumber), ...addresses
                   });
                   const body = letter.success ? sanitizeLetterTemplateBody(letter.data.body, true).trim() : "";
                   if (!letter.success || !body) {
@@ -881,7 +934,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                   }
                   const inline = embedMailImages(body);
                   const files = await loadLetterFileAttachments(prisma, id);
-                  await sendLetter({ subject: letter.data.subject, body: inline.body }, [recipient.email], [], smtp, [...files, ...inline.attachments]);
+                  await sendLetter({ subject: letter.data.subject, body: inline.body }, letter.data.recipients, letter.data.cc, smtp, [...files, ...inline.attachments]);
                 }
               } catch (error) {
                 app.log.error({ actId: id, kind }, "Could not deliver selected coordination mail");
@@ -991,16 +1044,8 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         if (!saved || extractSiteNumber(saved.entry.siteNumber) !== parsed.data.siteNumber) {
           return reply.code(409).send({ error: "Сохранённый АВР не найден для этой площадки. Откройте предпросмотр заново." });
         }
-        const recipient = await loadActRecipient(prisma);
-        if (!recipient) return reply.code(409).send({ error: "Выберите активного получателя в настройках актирования." });
-        if (recipient.email !== parsed.data.recipients[0]) {
-          return reply.code(409).send({
-            error: "Активный получатель изменился. Проверьте новый адрес и подтвердите отправку ещё раз.",
-            actRecipient: recipient.email
-          });
-        }
-        recipients = [recipient.email];
-        cc = [];
+        recipients = parsed.data.recipients;
+        cc = parsed.data.cc;
       }
       const smtpSettings = await loadSmtpSettings(prisma, (message) => app.log.warn({ module: "coordination" }, message));
       const actor = request.sessionUser;

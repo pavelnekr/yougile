@@ -44,6 +44,24 @@ test("uses editable act variables in the subject and safely escapes them in the 
   assert.equal(result.body, "<p>Гарантия &amp; сервис</p><p>&lt;ПГСО&gt;<br>Договор</p>");
 });
 
+test("substitutes the selected signer's name and authority details", () => {
+  const result = buildLetter({
+    avrNumber: "856", site: "4034", equipment: [], steps: []
+  }, { region: "", contractor: "", workDate: "" }, {
+    subject: "Подписант {{signerName}}",
+    body: "<p>{{signerName}}, № {{signerPowerNumber}} от {{signerPowerDate}} г.</p>",
+    variables: {
+      warranty: "", pgso: "", activeSigner: 1,
+      signers: [
+        { name: "Первый подписант", powerNumber: "123", powerDate: "2025-03-15" },
+        { name: "Второй подписант", powerNumber: "A&2", powerDate: "2026-05-04" }
+      ]
+    }
+  });
+  assert.equal(result.subject, "Подписант Второй подписант");
+  assert.equal(result.body, "<p>Второй подписант, № A&amp;2 от 04.05.2026 г.</p>");
+});
+
 test("builds all three act letter variants from workbook rows requiring replacement", async () => {
   const { default: ExcelJS } = await import("exceljs");
   const { parseActWorkbook, readActLetterRows, readActSummaryRows } = await import("../src/modules/coordination/letter-xlsx.js");

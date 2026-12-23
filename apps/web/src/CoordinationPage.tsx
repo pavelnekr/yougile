@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -60,7 +60,8 @@ type BatchDelivery = {
   warnings: string[];
 };
 type BatchResult = { sent: number; skipped: number; results: BatchDelivery[] };
-type BatchSelection = { actIds: string[]; recipient: string };
+type BatchAddressRow = { id: string; returnTo?: string | null; letter?: { recipients: string[]; cc: string[] } };
+type BatchSelection = { actIds: string[]; revision: string; rows: BatchAddressRow[] };
 type CoordinationWorkStep = "summary" | "preview" | "equipment-return-act" | "equipment-return-act/preview" | "equipment-return-act/send";
 type ActWorkSummary = ActWorkbookOption & {
   region: string;
@@ -75,6 +76,7 @@ type LetterPreview = {
   directoryImportedAt?: string;
   recipients: string[];
   ccRecipients: string[];
+  addressDraft?: { to: string; cc: string } | null;
   extracted: {
     avrNumber: string | null;
     site: string | null;
@@ -139,6 +141,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [savedActs, setSavedActs] = useState<SavedAct[]>([]);
   const [selectedActIds, setSelectedActIds] = useState<Set<string>>(() => new Set());
   const [batchSending, setBatchSending] = useState(false);
+  const [loadingBatchAddresses, setLoadingBatchAddresses] = useState(false);
   const [batchConfirmation, setBatchConfirmation] = useState<BatchSelection | null>(null);
   const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
   const [savedActQuery, setSavedActQuery] = useState("");
@@ -219,6 +222,42 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const returnUploadInput = useRef<HTMLInputElement>(null);
   const [recipientInput, setRecipientInput] = useState("");
   const [ccInput, setCcInput] = useState("");
+  const [savedAddresses, setSavedAddresses] = useState("");
+  const savedAddressesRef = useRef("");
+  const [addressSaveError, setAddressSaveError] = useState("");
+  const addressSaveQueue = useRef<Promise<void>>(Promise.resolve());
+  const currentAddresses = JSON.stringify({ to: recipientInput, cc: ccInput });
+  const canPersistAddresses = Boolean(isActs && canSendAct && preview && documentAct);
+  const addressDraftChanged = canPersistAddresses && currentAddresses !== savedAddresses;
+  const persistAddresses = useCallback(() => {
+    if (!documentAct || !canPersistAddresses) return Promise.resolve();
+    const actId = documentAct.id;
+    const operation = addressSaveQueue.current.catch(() => {}).then(async () => {
+      if (savedAddressesRef.current === currentAddresses) return;
+      const response = await apiFetch(`${apiPrefix}/saved/${actId}/letter-addresses`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: currentAddresses
+      });
+      if (!response.ok) {
+        const data = await response.json() as { error?: string };
+        throw new Error(data.error ?? "Не удалось сохранить адресатов письма.");
+      }
+      savedAddressesRef.current = currentAddresses;
+      setSavedAddresses(currentAddresses);
+      setAddressSaveError("");
+    });
+    addressSaveQueue.current = operation;
+    return operation;
+  }, [apiPrefix, documentAct, canPersistAddresses, currentAddresses]);
+
+  const saveAddressesInBackground = useCallback(() => {
+    void persistAddresses().catch((reason) => setAddressSaveError(errorMessage(reason)));
+  }, [persistAddresses]);
+
+  useEffect(() => {
+    if (!addressDraftChanged) return;
+    const timer = window.setTimeout(saveAddressesInBackground, 500);
+    return () => window.clearTimeout(timer);
+  }, [addressDraftChanged, saveAddressesInBackground]);
   const [bodyMode, setBodyMode] = useState<"rendered" | "source" | "editor">("rendered");
   const [letterEditorHtml, setLetterEditorHtml] = useState("");
   const [savedLetterContent, setSavedLetterContent] = useState<{ subject: string; body: string } | null>(null);
@@ -232,7 +271,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const [pendingStep, setPendingStep] = useState<CoordinationWorkStep | null>(null);
   const [sending, setSending] = useState(false);
-  const busy = pendingStep !== null || (isActs && (sending || savingActs || batchSending || savingAttachmentDraft || savingLetterContent || returnDocumentAction !== null));
+  const busy = pendingStep !== null || (isActs && (sending || savingActs || batchSending || loadingBatchAddresses || savingAttachmentDraft || savingLetterContent || returnDocumentAction !== null));
   const [error, setError] = useState("");
 
   const previewStepRef = useRef<HTMLDivElement>(null);
@@ -311,6 +350,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const clearDocument = () => {
     setSavedLetterContent(null);
     setLetterContentNotice("");
+    setAddressSaveError("");
     setPreview(null);
     setSent(null);
     setLetterAttachments([]);
@@ -430,7 +470,26 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     }
   };
 
-  const sendSelected = async (selection: BatchSelection) => {
+  const previewSelectedAddresses = async () => {
+    if (busy || !canSendAct || !smtpReady || !selectedActs.length) return;
+    const actIds = selectedActs.map((act) => act.id);
+    setLoadingBatchAddresses(true);
+    setError("");
+    try {
+      const response = await apiFetch(`${apiPrefix}/send-selected/preview`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actIds })
+      });
+      const data = await response.json() as Partial<BatchSelection> & { error?: string };
+      if (!response.ok || !data.revision || !data.rows) throw new Error(data.error ?? "Не удалось загрузить адресатов.");
+      setBatchConfirmation({ actIds, revision: data.revision, rows: data.rows });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setLoadingBatchAddresses(false);
+    }
+  };
+
+  const sendSelected = async ({ actIds, revision }: BatchSelection) => {
     if (!canSendAct || busy || !smtpReady) return;
     setBatchSending(true);
     setBatchResult(null);
@@ -439,13 +498,9 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       const response = await apiFetch(`${apiPrefix}/send-selected`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(selection)
+        body: JSON.stringify({ actIds, revision })
       });
-      const data = await response.json() as Partial<BatchResult> & { error?: string; actRecipient?: ActRecipient | null };
-      if (data.actRecipient !== undefined) {
-        const actRecipient = data.actRecipient;
-        setConfig((current) => current && { ...current, actRecipient });
-      }
+      const data = await response.json() as Partial<BatchResult> & { error?: string };
       if (!response.ok || !data.results || data.sent === undefined || data.skipped === undefined) {
         throw new Error(data.error ?? "Не удалось получить результат отправки. Проверьте статусы АВР перед повтором.");
       }
@@ -526,9 +581,15 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       }
       setPreview(data);
       setSavedLetterContent({ subject: data.subject, body: data.body });
-      setRecipientInput(data.recipients.join("; "));
       const toAddresses = new Set(data.recipients.map((address) => address.toLowerCase()));
-      setCcInput((data.ccRecipients ?? []).filter((address) => !toAddresses.has(address.toLowerCase())).join("; "));
+      const addresses = data.addressDraft ?? {
+        to: data.recipients.join("; "),
+        cc: (data.ccRecipients ?? []).filter((address) => !toAddresses.has(address.toLowerCase())).join("; ")
+      };
+      setRecipientInput(addresses.to);
+      setCcInput(addresses.cc);
+      savedAddressesRef.current = JSON.stringify(addresses);
+      setSavedAddresses(savedAddressesRef.current);
       setBodyMode("rendered");
       setBodyRevision((value) => value + 1);
     } catch (reason) {
@@ -595,6 +656,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setSending(true);
     setError("");
     try {
+      await persistAddresses();
       if (letterContentChanged) await persistLetterContent(preview);
       const letter = JSON.stringify({
         subject: preview.subject,
@@ -608,8 +670,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       const response = await apiFetch(`${apiPrefix}/send`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: letter
       });
-      const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string; actRecipient?: string } & ActDelivery;
-      if (isActs && response.status === 409 && data.actRecipient) setRecipientInput(data.actRecipient);
+      const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string } & ActDelivery;
       if (!response.ok || !data.sent) throw new Error(data.error ?? "Не удалось отправить письмо.");
       setSent({ recipients: data.recipients ?? [], cc: data.cc ?? [], subject: preview.subject });
       setPreview(null);
@@ -814,8 +875,14 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     positionToolbar();
   };
 
-  const closeActDialog = () => {
+  const closeActDialog = async () => {
     if (busy) return;
+    try {
+      await persistAddresses();
+    } catch (reason) {
+      setAddressSaveError(errorMessage(reason));
+      return;
+    }
     setError("");
     setOpenActScenario(null);
     setDocumentAct(null);
@@ -987,20 +1054,15 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                     Сбросить фильтры
                   </button>
                   {canSendAct && (
-                    <button type="button" className="btn-primary coordination-act-send-button" onClick={() => {
-                      if (config?.actRecipient) setBatchConfirmation({
-                        actIds: selectedActs.map((act) => act.id),
-                        recipient: config.actRecipient.email
-                      });
-                    }}
-                      disabled={busy || loadingSavedActs || !selectedActs.length || !smtpReady || !config?.actRecipient}>
-                      <Send size={15} aria-hidden="true" /> {batchSending ? "Отправляем письма…" : "Отправить письма"}
+                    <button type="button" className="btn-primary coordination-act-send-button" onClick={() => void previewSelectedAddresses()}
+                      disabled={busy || loadingSavedActs || !selectedActs.length || !smtpReady}>
+                      <Send size={15} aria-hidden="true" /> {batchSending ? "Отправляем письма…" : loadingBatchAddresses ? "Загружаем адресатов…" : "Отправить письма"}
                     </button>
                   )}
                 </div>
                 {canSendAct && selectedActs.length > 0 && (
                   <p className="coordination-act-selection-info" role="status">
-                    Выбрано АВР: {selectedActs.length}. {config?.actRecipient ? `Получатель — ${config.actRecipient.email}.` : "Выберите активного получателя в настройках актирования."}
+                    Выбрано АВР: {selectedActs.length}.
                     {!smtpReady && " Для отправки требуется настроить SMTP."}
                   </p>
                 )}
@@ -1129,7 +1191,20 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
             void sendSelected(batchConfirmation);
           }}>
           <p>Выбрано АВР: <strong>{batchConfirmation.actIds.length}</strong></p>
-          <p>Адрес получателя: <strong className="coordination-confirm-recipient">{batchConfirmation.recipient}</strong></p>
+          <ul className="coordination-confirm-recipients">
+            {batchConfirmation.rows.map(({ id, returnTo, letter }) => {
+              const act = savedActs.find((item) => item.id === id);
+              return (
+                <li key={id}>
+                  <strong>{act ? `АВР №${act.avrNumber}, площадка ${act.siteNumber}` : "АВР"}</strong>
+                  {returnTo !== undefined && <div>Акт возврата → {returnTo ?? "Получатель не указан"}</div>}
+                  {letter && <div>Письмо АВР → {letter.recipients.join("; ") || "Получатели не указаны"}</div>}
+                  {letter && letter.cc.length > 0 && <div>Копия письма → {letter.cc.join("; ")}</div>}
+                  {returnTo === undefined && !letter && <div>Нет писем к отправке</div>}
+                </li>
+              );
+            })}
+          </ul>
         </ConfirmDialog>
       )}
       <CoordinationDocumentSurface scenario={actScenario}
@@ -1295,19 +1370,22 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 </div>
               )}
 
-              <div className="coordination-address-fields">
+              <div className={`coordination-address-fields${isActs ? " coordination-act-address-fields" : ""}`}>
                 <label className="field-label" htmlFor="coordination-recipients">
                   <span>Кому</span>
-                  <textarea id="coordination-recipients" value={recipientInput} rows={isActs ? 1 : 2} maxLength={3000} disabled={sending} readOnly={isActs} placeholder="Адреса через точку с запятой или с новой строки" onChange={(event) => setRecipientInput(event.target.value)} />
+                  <textarea id="coordination-recipients" value={recipientInput} rows={isActs ? 1 : 2} maxLength={3000} disabled={sending} readOnly={isActs && !canSendAct} placeholder="Адреса через точку с запятой или с новой строки" onBlur={saveAddressesInBackground} onChange={(event) => setRecipientInput(event.target.value)} />
                 </label>
-                {!isActs && <label className="field-label" htmlFor="coordination-cc">
+                <label className="field-label" htmlFor="coordination-cc">
                   <span>Копия</span>
-                  <textarea id="coordination-cc" value={ccInput} rows={2} maxLength={3000} disabled={sending} placeholder="Необязательно: адреса через точку с запятой или с новой строки" onChange={(event) => setCcInput(event.target.value)} />
-                </label>}
+                  <textarea id="coordination-cc" value={ccInput} rows={isActs ? 1 : 2} maxLength={3000} disabled={sending} readOnly={isActs && !canSendAct} placeholder="Необязательно: адреса через точку с запятой или с новой строки" onBlur={saveAddressesInBackground} onChange={(event) => setCcInput(event.target.value)} />
+                </label>
                 <p className="coordination-address-hint"><Mail size={13} /> {isActs
-                  ? "Получатель выбран в разделе «Настройки по умолчанию»."
+                  ? "Адреса сохраняются автоматически для этого АВР."
                   : "В «Кому» подставлены адреса площадки, а в «Копию» — адреса из настроек, региона и подрядчика. Проверьте получателей перед отправкой."}{!smtpReady && " SMTP не настроен — отправка недоступна."}</p>
               </div>
+              {isActs && addressSaveError && <p role="alert" className="coordination-form-hint">{addressSaveError}
+                {" "}<button type="button" className="text-button" onClick={saveAddressesInBackground}>Повторить сохранение</button>
+              </p>}
 
               <label className="field-label coordination-subject-field" htmlFor="coordination-subject">
                 <span>Тема письма</span>

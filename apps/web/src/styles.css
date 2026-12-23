@@ -760,6 +760,14 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-address-fields textarea { width: 100%; min-height: 58px; padding: 9px 10px; border: 1px solid #e5e9f0; border-radius: 7px; outline: 0; color: #475367; background: #fff; font: inherit; font-size: 10px; line-height: 1.5; resize: vertical; }
 .coordination-address-fields textarea:focus { border-color: #aab8ef; box-shadow: 0 0 0 3px #eef1ff; }
 .coordination-address-fields textarea:disabled { color: #8992a2; background: #f6f7f9; }
+.coordination-act-address-fields textarea {
+  min-height: 32px;
+  padding-block: 7px;
+  font-weight: 400;
+}
+@supports (field-sizing: content) {
+  .coordination-act-address-fields textarea { field-sizing: content; overflow: hidden; resize: none; }
+}
 .coordination-address-hint { display: flex; align-items: flex-start; gap: 6px; margin: -4px 0 0; color: #7d8799; font-size: 9px; line-height: 1.5; font-weight: 400; }
 .coordination-address-hint svg { flex: 0 0 auto; margin-top: 1px; }
 .assignment-preview-button, .assignment-confirm-button { width: 100%; }
@@ -1276,7 +1284,8 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-act-filter-controls :is(input, select, .outline-button, .btn-primary) { min-height: 34px; }
 .coordination-act-filter-controls .outline-button { padding-inline: 10px; }
 .coordination-act-send-button { margin-inline-start: auto; }
-.coordination-confirm-recipient { overflow-wrap: anywhere; }
+.coordination-confirm-recipients { max-height: 40vh; overflow: auto; overflow-wrap: anywhere; padding-inline-start: 16px; }
+.coordination-confirm-recipients li + li { margin-top: 6px; }
 .coordination-act-selection-info, .coordination-act-batch-result p { margin: 0; }
 .coordination-act-selection-info, .coordination-act-batch-result { font-size: 11px; overflow-wrap: anywhere; }
 .coordination-act-batch-result {
@@ -1546,7 +1555,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-body-source { width: 100%; min-height: 340px; padding: 12px; border: 1px solid #e4e8f0; border-radius: 8px; color: #394457; background: #fbfcfe; font: 10px/1.6 Consolas, "Courier New", monospace; resize: vertical; }
 .coordination-body-source:focus { border-color: #aab8ef; box-shadow: 0 0 0 3px #eef1ff; outline: none; }
 .coordination-preview-actions { display: flex; align-items: center; gap: 10px; }
-.equipment-return-editor { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 18px; margin-top: 8px; }
+.equipment-return-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 8px; }
 .equipment-return-settings form p { color: var(--coordination-muted); font-size: 11px; line-height: 1.5; }
 .equipment-return-settings form textarea { font: inherit; line-height: 1.5; }
 .equipment-return-settings form > .btn-primary { margin-top: 12px; }
@@ -3003,22 +3012,23 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   font-size: 12px;
   line-height: 1.3;
 }
+.coordination-letter-signer { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.coordination-letter-signer .coordination-variable-field { flex: 1 1 180px; min-width: 0; }
+.coordination-letter-signer .outline-button { min-height: 37px; }
+.coordination-letter-signer-form { display: grid; gap: 10px; }
 
 .coordination-letter-variables .coordination-settings-hint {
   margin: 0;
 }
 
-.coordination-letter-variables input {
-  display: block;
-  width: 100%;
-  min-height: 30px;
-  margin: 3px 0 0;
-  padding: 5px 7px;
-  border: 1px solid var(--coordination-line);
-  border-radius: 7px;
-  font-size: 12px;
-  line-height: 1.5;
+.coordination-settings-page .coordination-variable-field {
+  display: grid;
+  gap: 4px;
+  color: var(--coordination-ink);
+  font-size: 10px;
+  font-weight: 650;
 }
+.coordination-variable-field .coordination-subject-input { min-height: 37px; font-weight: 400; }
 
 /* Portal theme. Document previews retain their own paper and ink colors. */
 .app-shell[data-theme="dark"] {
@@ -3542,7 +3552,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   --coordination-muted: var(--muted);
   --coordination-line: var(--line);
 }
-[data-theme="dark"] .coordination-settings-page :is(.coordination-address-field, .coordination-editor-box) {
+[data-theme="dark"] .coordination-settings-page :is(.coordination-address-field, .coordination-editor-box, .coordination-subject-input) {
   color: var(--ink);
   background: var(--dark-base);
   border-color: var(--line);

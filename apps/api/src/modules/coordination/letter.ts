@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { actLetterVariablesSchema } from "./schema.js";
 
 /**
  * Разбор DOCX (через HTML из mammoth) и сборка письма.
@@ -30,7 +32,18 @@ export type BuiltLetter = {
   warnings: string[];
 };
 
-export type LetterTemplate = { subject: string; body: string; variables?: { warranty: string; pgso: string; pgsoContractNumber?: string; pgsoDate?: string; warrantyDate?: string } };
+export type LetterTemplate = { subject: string; body: string; variables?: z.infer<typeof actLetterVariablesSchema> };
+
+export function actLetterSignerValues(variables: LetterTemplate["variables"]) {
+  const signer = variables?.signers?.[variables.activeSigner ?? 0];
+  const powerDate = signer?.powerDate?.split("-").reverse().join(".") ?? "";
+  return {
+    signerName: signer?.name ?? "",
+    signerPowerNumber: signer?.powerNumber ?? "",
+    signerPowerDate: powerDate,
+    signerPowerYear: powerDate || signer?.powerYear || ""
+  };
+}
 
 export const defaultLetterTemplate: LetterTemplate = {
   subject: "Согласование АВР №{{avrNumber}} на УС ID{{site}}, {{region}}",
@@ -269,9 +282,11 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
     coverageText = describe(false);
     coverageHtml = describe(true);
   }
+  const signerValues = actLetterSignerValues(variables);
   const subject = render(template.subject, variables ? {
     ...templateValues,
     coverage: coverageText,
+    ...Object.fromEntries(Object.entries(signerValues).map(([key, value]) => [key, value.replace(/[\r\n]+/g, " ")])),
     warranty: variables.warranty.replace(/\r?\n/g, " "),
     pgso: variables.pgso.replace(/\r?\n/g, " ")
   } : templateValues);
@@ -279,6 +294,7 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
   const body = render(template.body, variables ? {
     ...bodyValues,
     coverage: coverageHtml,
+    ...Object.fromEntries(Object.entries(signerValues).map(([key, value]) => [key, escapeHtml(value)])),
     warranty: escapeHtml(variables.warranty).replace(/\r?\n/g, "<br>"),
     pgso: escapeHtml(variables.pgso).replace(/\r?\n/g, "<br>")
   } : bodyValues);
