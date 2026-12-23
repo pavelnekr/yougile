@@ -50,6 +50,14 @@ function replacementNotNeeded(row: string[]): boolean {
   return normalizeHeader(row[replacementIndex] ?? "") === "замена не потребовалась";
 }
 
+export function actReplacementStatus(rows: string[][]) {
+  const withoutReplacement = rows.filter((row) =>
+    normalizeHeader(row[replacementIndex] ?? "").includes("замена не потребовалась")
+  ).length;
+  if (withoutReplacement === 0) return "full";
+  return withoutReplacement === rows.length ? "none" : "partial";
+}
+
 function deduplicateEquipmentRows(rows: string[][], summary = false): string[][] {
   const entries = rows.map((row) => ({ row, cells: equipmentCells(row) }));
   const replaced = new Set(entries

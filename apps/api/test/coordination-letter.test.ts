@@ -64,7 +64,7 @@ test("substitutes the selected signer's name and authority details", () => {
 
 test("builds all three act letter variants from workbook rows requiring replacement", async () => {
   const { default: ExcelJS } = await import("exceljs");
-  const { parseActWorkbook, readActLetterRows, readActSummaryRows } = await import("../src/modules/coordination/letter-xlsx.js");
+  const { actReplacementStatus, parseActWorkbook, readActLetterRows, readActSummaryRows } = await import("../src/modules/coordination/letter-xlsx.js");
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("АВР");
   sheet.addRows([
@@ -83,6 +83,9 @@ test("builds all three act letter variants from workbook rows requiring replacem
     ["5", "55", "105", "", "Пятое"]
   ]);
   const entries = await parseActWorkbook(Buffer.from(await workbook.xlsx.writeBuffer()));
+  assert.equal(actReplacementStatus(entries[0].workRows), "partial");
+  assert.equal(actReplacementStatus(entries[2].workRows), "full");
+  assert.equal(actReplacementStatus(entries[3].workRows), "none");
   const template = {
     subject: "{{avrNumber}}",
     body: "<p>{{coverage}}</p>",

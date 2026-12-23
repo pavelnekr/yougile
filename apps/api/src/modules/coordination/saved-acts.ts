@@ -1,9 +1,13 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { coordinationActId, decryptCoordinationAct, encryptCoordinationAct } from "../../integrations/yougile/token-crypto.js";
-import type { ActWorkbookEntry } from "./letter-xlsx.js";
+import { actReplacementStatus, type ActWorkbookEntry } from "./letter-xlsx.js";
+import { letterFilesKey } from "./letter-files.js";
 
 const listFields = { id: true, summaryCiphertext: true, actSentAt: true, letterSentAt: true } as const;
-type ActSummary = { avrNumber: string; siteNumber: string; returnEquipmentCount: number };
+type ActSummary = {
+  avrNumber: string; siteNumber: string; returnEquipmentCount: number;
+  replacementStatus?: ReturnType<typeof actReplacementStatus>;
+};
 type SavedWorkbook = { fileName: string; entry: Omit<ActWorkbookEntry, "equipment"> & { equipment: string[] } };
 
 function actListItem(row: { id: string; summaryCiphertext: string; actSentAt: Date | null; letterSentAt: Date | null }) {
@@ -11,16 +15,35 @@ function actListItem(row: { id: string; summaryCiphertext: string; actSentAt: Da
   return { ...summary, id: row.id, actSentAt: row.actSentAt, letterSentAt: row.letterSentAt };
 }
 
+async function addLegacyReplacementStatuses(prisma: PrismaClient, items: ReturnType<typeof actListItem>[]) {
+  const legacy = items.filter((item) => !item.replacementStatus);
+  if (!legacy.length) return items;
+  const rows = await prisma.coordinationAct.findMany({
+    where: { id: { in: legacy.map(({ id }) => id) } },
+    select: { id: true, workbookCiphertext: true }
+  });
+  const statusById = new Map(rows.map(({ id, workbookCiphertext }) => {
+    const { entry } = JSON.parse(decryptCoordinationAct(workbookCiphertext, id, "workbook")) as SavedWorkbook;
+    return [id, actReplacementStatus(entry.workRows)] as const;
+  }));
+  return items.map((item) => ({ ...item, replacementStatus: item.replacementStatus ?? statusById.get(item.id) }));
+}
+
+async function actListItemWithStatus(prisma: PrismaClient, row: Parameters<typeof actListItem>[0]) {
+  const [item] = await addLegacyReplacementStatuses(prisma, [actListItem(row)]);
+  return item;
+}
+
 export async function listSavedActs(prisma: PrismaClient) {
   const rows = await prisma.coordinationAct.findMany({ select: listFields, orderBy: [{ createdAt: "desc" }, { id: "asc" }] });
-  return rows.map(actListItem);
+  return addLegacyReplacementStatuses(prisma, rows.map(actListItem));
 }
 
 export async function saveActs(prisma: PrismaClient, entries: ActWorkbookEntry[], fileName: string) {
   const records = new Map(entries.map((entry) => {
     const { avrNumber, siteNumber, returnEquipment, equipment } = entry;
     const id = coordinationActId(avrNumber, siteNumber);
-    const summary: ActSummary = { avrNumber, siteNumber, returnEquipmentCount: returnEquipment.length };
+    const summary: ActSummary = { avrNumber, siteNumber, returnEquipmentCount: returnEquipment.length, replacementStatus: actReplacementStatus(entry.workRows) };
     const workbook: SavedWorkbook = { fileName, entry: { ...entry, equipment: [...equipment] } };
     return [id, {
       summaryCiphertext: encryptCoordinationAct(JSON.stringify(summary), id, "summary"),
@@ -44,7 +67,7 @@ export async function loadSavedAct(prisma: PrismaClient, id: string) {
 export async function recordActDelivery(prisma: PrismaClient, id: string, kind: "act" | "letter") {
   const sentAt = new Date();
   const data = kind === "act" ? { actSentAt: sentAt } : { letterSentAt: sentAt };
-  return actListItem(await prisma.coordinationAct.update({ where: { id }, data, select: listFields }));
+  return actListItemWithStatus(prisma, await prisma.coordinationAct.update({ where: { id }, data, select: listFields }));
 }
 
 const returnDocumentKey = (id: string) => `coordination:acts:return-docx:${id}`;
@@ -63,14 +86,27 @@ export async function saveReturnDocument(prisma: PrismaClient, id: string, docum
     prisma.coordinationAct.update({ where: { id }, data: { actSentAt: null }, select: listFields }),
     prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } })
   ]);
-  return actListItem(row);
+  return actListItemWithStatus(prisma, row);
 }
 
 const letterDraftKey = (id: string) => `coordination:acts:letter-draft:${id}`;
 const letterAddressesKey = (id: string) => `coordination:acts:letter-addresses:${id}`;
 const letterAddressDefaultsKey = (id: string) => `coordination:acts:letter-address-defaults:${id}`;
+const letterBodyDefaultKey = (id: string) => `coordination:acts:letter-body-default:${id}`;
 type ActLetterDraft = { subject: string; body: string };
 type ActLetterAddressDraft = { to: string; cc: string };
+
+export async function deleteSavedActs(prisma: PrismaClient, ids: string[]) {
+  const keys = ids.flatMap((id) => [
+    returnDocumentKey(id), letterDraftKey(id), letterAddressesKey(id),
+    letterAddressDefaultsKey(id), letterBodyDefaultKey(id), letterFilesKey(id)
+  ]);
+  const [removed] = await prisma.$transaction([
+    prisma.coordinationAct.deleteMany({ where: { id: { in: ids } } }),
+    prisma.appSetting.deleteMany({ where: { key: { in: keys } } })
+  ]);
+  return removed.count;
+}
 
 export async function loadActLetterAddressDraft(prisma: PrismaClient, id: string): Promise<ActLetterAddressDraft | null> {
   const setting = await prisma.appSetting.findUnique({ where: { key: letterAddressesKey(id) } });
@@ -117,11 +153,34 @@ export async function loadActLetterDraft(prisma: PrismaClient, id: string): Prom
   return JSON.parse(decryptCoordinationAct(setting.value, id, "letter-draft")) as ActLetterDraft;
 }
 
+export async function loadActLetterBodyDefault(prisma: PrismaClient, id: string): Promise<string | null> {
+  const setting = await prisma.appSetting.findUnique({ where: { key: letterBodyDefaultKey(id) } });
+  if (!setting) return null;
+  if (typeof setting.value !== "string") throw new Error("Invalid saved original act letter");
+  return decryptCoordinationAct(setting.value, id, "letter-body-default");
+}
+
+export async function initializeActLetterBodyDefault(prisma: PrismaClient, id: string, body: string): Promise<string> {
+  const key = letterBodyDefaultKey(id);
+  const value = encryptCoordinationAct(body, id, "letter-body-default");
+  try {
+    const setting = await prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: {} });
+    if (typeof setting.value !== "string") throw new Error("Invalid saved original act letter");
+    return decryptCoordinationAct(setting.value, id, "letter-body-default");
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const saved = await loadActLetterBodyDefault(prisma, id);
+      if (saved !== null) return saved;
+    }
+    throw error;
+  }
+}
+
 export async function saveActLetterDraft(prisma: PrismaClient, id: string, draft: ActLetterDraft) {
   const previous = await loadActLetterDraft(prisma, id);
   if (previous?.subject === draft.subject && previous.body === draft.body) {
     const row = await prisma.coordinationAct.findUniqueOrThrow({ where: { id }, select: listFields });
-    return actListItem(row);
+    return actListItemWithStatus(prisma, row);
   }
   const key = letterDraftKey(id);
   const value = encryptCoordinationAct(JSON.stringify(draft), id, "letter-draft");
@@ -129,5 +188,5 @@ export async function saveActLetterDraft(prisma: PrismaClient, id: string, draft
     prisma.coordinationAct.update({ where: { id }, data: { letterSentAt: null }, select: listFields }),
     prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } })
   ]);
-  return actListItem(row);
+  return actListItemWithStatus(prisma, row);
 }

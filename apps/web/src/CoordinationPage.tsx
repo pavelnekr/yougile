@@ -14,13 +14,14 @@ import {
   RotateCcw,
   Send,
   Settings,
+  Trash2,
   Upload,
   X
 } from "lucide-react";
 import { useStepScroll } from "./useStepScroll";
 import { apiFetch } from "./apiClient";
 import ConfirmDialog from "./ConfirmDialog";
-import { readAttachmentDraft, writeAttachmentDraft } from "./letterAttachmentDraft";
+import { clearAttachmentDrafts, readAttachmentDraft, writeAttachmentDraft } from "./letterAttachmentDraft";
 import { CoordinationActDialog, type CoordinationActScenario } from "./CoordinationActScenarios";
 import EquipmentReturnPreview from "./EquipmentReturnPreview";
 import { sanitizeEditorHtml } from "./sanitizeEditorHtml";
@@ -36,7 +37,15 @@ const regionOptions = ["ЦФО", "СЗФО", "СФО", "ЮФО", "ЮСКФО", "
 type ActRecipient = { name: string; email: string };
 type CoordinationConfig = { smtpConfigured: boolean; actRecipient?: ActRecipient | null };
 type ActWorkbookOption = { siteNumber: string; avrNumber: string };
-type SavedAct = ActWorkbookOption & { id: string; returnEquipmentCount: number; actSentAt: string | null; letterSentAt: string | null };
+const replacementStatusLabels = {
+  partial: "Частичная замена",
+  full: "Полная замена",
+  none: "Замена не выполнялась"
+};
+type SavedAct = ActWorkbookOption & {
+  id: string; returnEquipmentCount: number; actSentAt: string | null; letterSentAt: string | null;
+  replacementStatus?: keyof typeof replacementStatusLabels;
+};
 const actStatusLabels = {
   pending: "В работе",
   act: "Акт возврата отправлен",
@@ -79,6 +88,7 @@ type LetterPreview = {
   ccRecipients: string[];
   addressDraft?: { to: string; cc: string } | null;
   addressDefaults?: { to: string; cc: string };
+  bodyDefault?: string | null;
   extracted: {
     avrNumber: string | null;
     site: string | null;
@@ -145,6 +155,9 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [batchSending, setBatchSending] = useState(false);
   const [loadingBatchAddresses, setLoadingBatchAddresses] = useState(false);
   const [batchConfirmation, setBatchConfirmation] = useState<BatchSelection | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState<SavedAct[] | null>(null);
+  const [deletingActs, setDeletingActs] = useState(false);
+  const [deletedActCount, setDeletedActCount] = useState<number | null>(null);
   const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
   const [savedActQuery, setSavedActQuery] = useState("");
   const [savedActStatusFilter, setSavedActStatusFilter] = useState("all");
@@ -273,7 +286,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const [pendingStep, setPendingStep] = useState<CoordinationWorkStep | null>(null);
   const [sending, setSending] = useState(false);
-  const busy = pendingStep !== null || (isActs && (sending || savingActs || batchSending || loadingBatchAddresses || savingAttachmentDraft || savingLetterContent || returnDocumentAction !== null));
+  const busy = pendingStep !== null || (isActs && (sending || savingActs || deletingActs || batchSending || loadingBatchAddresses || savingAttachmentDraft || savingLetterContent || returnDocumentAction !== null));
   const [error, setError] = useState("");
 
   const previewStepRef = useRef<HTMLDivElement>(null);
@@ -472,6 +485,35 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     }
   };
 
+  const deleteSelectedActs = async (acts: SavedAct[]) => {
+    if (busy || !canSendAct || !acts.length) return;
+    setDeletingActs(true);
+    setDeletedActCount(null);
+    setError("");
+    const ids = new Set(acts.map((act) => act.id));
+    try {
+      const response = await apiFetch(`${apiPrefix}/saved`, {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actIds: [...ids] })
+      });
+      const data = await response.json() as { count?: number; error?: string };
+      if (!response.ok || data.count === undefined) throw new Error(data.error ?? "Не удалось удалить выбранные АВР.");
+      setSavedActs((current) => current.filter((act) => !ids.has(act.id)));
+      setSelectedActIds((current) => new Set([...current].filter((id) => !ids.has(id))));
+      setActSummary(null);
+      setBatchResult(null);
+      setDeletedActCount(data.count);
+      if (attachmentDraftOwner) {
+        await clearAttachmentDrafts([...ids].map((id) => JSON.stringify([attachmentDraftOwner, id]))).catch(() => {});
+      }
+    } catch (reason) {
+      setError(errorMessage(reason));
+      setSavedActsReload((value) => value + 1);
+    } finally {
+      setDeletingActs(false);
+    }
+  };
+
   const previewSelectedAddresses = async () => {
     if (busy || !canSendAct || !smtpReady || !selectedActs.length) return;
     const actIds = selectedActs.map((act) => act.id);
@@ -640,12 +682,21 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setLetterContentNotice("Тема и текст сохранены для массовой отправки.");
   };
 
-  const saveLetterContent = async () => {
-    if (!preview || busy || !letterContentChanged) return;
+  const saveLetterContent = async (restoreBody = false) => {
+    if (!preview || busy || (!restoreBody && !letterContentChanged)) return;
+    const body = restoreBody ? preview.bodyDefault : preview.body;
+    if (!body) return;
+    const subject = restoreBody ? savedLetterContent?.subject ?? preview.subject : preview.subject;
     setSavingLetterContent(true);
     setError("");
     try {
-      await persistLetterContent(preview);
+      await persistLetterContent({ subject, body });
+      if (restoreBody) {
+        setPreview((current) => current && { ...current, body });
+        setLetterEditorHtml(sanitizeEditorHtml(body));
+        setBodyRevision((value) => value + 1);
+        setLetterContentNotice("Исходный текст восстановлен и сохранён.");
+      }
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -1030,6 +1081,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               <button type="button" className="text-button" disabled={busy} onClick={() => setSavedActsReload((value) => value + 1)}>Повторить</button>
             </div>
           )}
+          {isActs && deletedActCount !== null && <p className="coordination-form-hint" role="status">Удалено АВР: {deletedActCount}.</p>}
           {isActs && !loadingSavedActs && !savedActsError && !savedActs.length && <p>Сохранённых АВР пока нет.</p>}
           {isActs && savedActs.length > 0 && (
             <section className="panel coordination-saved-acts" aria-labelledby="coordination-saved-acts-title">
@@ -1051,15 +1103,24 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                       {Object.entries(actStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
-                  <button type="button" className="outline-button" disabled={!savedActQuery && savedActStatusFilter === "all"}
+                  <button type="button" className="icon-button coordination-address-reset" disabled={!savedActQuery && savedActStatusFilter === "all"}
+                    aria-label="Сбросить фильтры" title="Сбросить фильтры"
                     onClick={() => { setSavedActQuery(""); setSavedActStatusFilter("all"); }}>
-                    Сбросить фильтры
+                    <RotateCcw size={14} aria-hidden="true" />
                   </button>
                   {canSendAct && (
-                    <button type="button" className="btn-primary coordination-act-send-button" onClick={() => void previewSelectedAddresses()}
-                      disabled={busy || loadingSavedActs || !selectedActs.length || !smtpReady}>
-                      <Send size={15} aria-hidden="true" /> {batchSending ? "Отправляем письма…" : loadingBatchAddresses ? "Загружаем адресатов…" : "Отправить письма"}
-                    </button>
+                    <div className="coordination-act-batch-actions">
+                      {selectedActs.length > 0 && (
+                        <button type="button" className="outline-button coordination-act-delete-button"
+                          disabled={busy || loadingSavedActs} onClick={() => setDeleteConfirmation(selectedActs)}>
+                          <Trash2 size={15} aria-hidden="true" /> {deletingActs ? "Удаляем АВР…" : "Удалить АВР"}
+                        </button>
+                      )}
+                      <button type="button" className="btn-primary" onClick={() => void previewSelectedAddresses()}
+                        disabled={busy || loadingSavedActs || !selectedActs.length || !smtpReady}>
+                        <Send size={15} aria-hidden="true" /> {batchSending ? "Отправляем письма…" : loadingBatchAddresses ? "Загружаем адресатов…" : "Отправить письма"}
+                      </button>
+                    </div>
                   )}
                 </div>
                 {canSendAct && selectedActs.length > 0 && (
@@ -1146,15 +1207,20 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                                   onClick={() => summary ? setActSummary(null) : void loadWorkStep("summary", option)}>
                                   <Eye size={14} aria-hidden="true" /> Сводка
                                 </button>
+                                {option.replacementStatus && (
+                                  <span className="coordination-act-status" data-replacement={option.replacementStatus}>
+                                    {replacementStatusLabels[option.replacementStatus]}
+                                  </span>
+                                )}
                               </div>
                             </div>
                             <div className="coordination-act-row-actions" role="group" aria-label={`Документы для АВР №${number}, площадка ${option.siteNumber}`}>
                               {option.returnEquipmentCount > 0 && <button type="button" className="outline-button" disabled={busy}
                                 aria-haspopup="dialog"
                                 onClick={() => openDocument(option, "Акт возврата оборудования")}><FileText size={15} aria-hidden="true" /> Акт возврата оборудования</button>}
-                              <button type="button" className="outline-button" disabled={busy}
+                              {option.replacementStatus !== "none" && <button type="button" className="outline-button" disabled={busy}
                                 aria-haspopup="dialog"
-                                onClick={() => openDocument(option, "Формирование письма АВР")}><Mail size={15} aria-hidden="true" /> Формирование письма</button>
+                                onClick={() => openDocument(option, "Формирование письма АВР")}><Mail size={15} aria-hidden="true" /> Формирование письма</button>}
                             </div>
                           </div>
                           {summary && (
@@ -1206,6 +1272,20 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 </li>
               );
             })}
+          </ul>
+        </ConfirmDialog>
+      )}
+      {deleteConfirmation && (
+        <ConfirmDialog title="Удалить выбранные АВР?" confirmLabel="Удалить"
+          onCancel={() => setDeleteConfirmation(null)}
+          onConfirm={() => {
+            setDeleteConfirmation(null);
+            void deleteSelectedActs(deleteConfirmation);
+          }}>
+          <p>Будут удалены сохранённые записи, акты, черновики писем и вложения. Восстановить их нельзя.</p>
+          <p>Выбрано АВР: <strong>{deleteConfirmation.length}</strong></p>
+          <ul className="coordination-confirm-recipients">
+            {deleteConfirmation.map((act) => <li key={act.id}>АВР №{act.avrNumber}, площадка {act.siteNumber}</li>)}
           </ul>
         </ConfirmDialog>
       )}
@@ -1416,41 +1496,52 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
               <div className="coordination-body-heading">
                 <span className="coordination-body-label">Текст письма</span>
-                <div className="coordination-mode-switch" role="tablist" aria-label="Режим отображения письма">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={bodyMode === "rendered"}
-                    className={bodyMode === "rendered" ? "coordination-mode-active" : ""}
-                    onClick={() => setBodyMode("rendered")}
-                  >
-                    <Eye size={13} /> Просмотр
-                  </button>
+                <div className="coordination-letter-mode-actions">
+                  <div className="coordination-mode-switch" role="tablist" aria-label="Режим отображения письма">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={bodyMode === "rendered"}
+                      className={bodyMode === "rendered" ? "coordination-mode-active" : ""}
+                      onClick={() => setBodyMode("rendered")}
+                    >
+                      <Eye size={13} /> Просмотр
+                    </button>
+                    {isActs && canSendAct && (
+                      <button type="button" role="tab" aria-selected={bodyMode === "editor"}
+                        className={bodyMode === "editor" ? "coordination-mode-active" : ""} disabled={sending}
+                        onClick={() => {
+                          if (bodyMode === "editor") return;
+                          setLetterEditorHtml(sanitizeEditorHtml(preview.body));
+                          setBodyMode("editor");
+                        }}>
+                        <Pencil size={13} /> Редактор
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={bodyMode === "source"}
+                      className={bodyMode === "source" ? "coordination-mode-active" : ""}
+                      onClick={() => setBodyMode("source")}
+                    >
+                      <Code2 size={13} /> HTML-код
+                    </button>
+                  </div>
                   {isActs && canSendAct && (
-                    <button type="button" role="tab" aria-selected={bodyMode === "editor"}
-                      className={bodyMode === "editor" ? "coordination-mode-active" : ""} disabled={sending}
-                      onClick={() => {
-                        if (bodyMode === "editor") return;
-                        setLetterEditorHtml(sanitizeEditorHtml(preview.body));
-                        setBodyMode("editor");
-                      }}>
-                      <Pencil size={13} /> Редактор
+                    <button type="button" className="icon-button coordination-address-reset"
+                      disabled={busy || !preview.bodyDefault || preview.bodyDefault === preview.body}
+                      aria-label="Восстановить исходный текст письма"
+                      title={preview.bodyDefault ? "Восстановить исходный текст письма" : "Исходный текст недоступен"}
+                      onClick={() => void saveLetterContent(true)}>
+                      <RotateCcw size={14} aria-hidden="true" />
                     </button>
                   )}
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={bodyMode === "source"}
-                    className={bodyMode === "source" ? "coordination-mode-active" : ""}
-                    onClick={() => setBodyMode("source")}
-                  >
-                    <Code2 size={13} /> HTML-код
-                  </button>
                 </div>
               </div>
 
               {bodyMode === "editor" ? (
-                <EquipmentReturnPreview kind="letter" html={letterEditorHtml} editing={{
+                <EquipmentReturnPreview key={bodyRevision} kind="letter" html={letterEditorHtml} editing={{
                   disabled: sending || savingLetterContent,
                   onChange: (html) => updateBody(html ?? letterEditorHtml)
                 }} />

@@ -13,6 +13,7 @@ process.env.YOUGILE_API_URL ??= "https://example.test";
 process.env.YOUGILE_TOKEN_ENCRYPTION_KEY = "ab".repeat(32);
 
 const { registerCoordinationRoutes } = await import("../src/modules/coordination/routes.js");
+const { encryptCoordinationAct } = await import("../src/integrations/yougile/token-crypto.js");
 const { registerLogHooks } = await import("../src/modules/logs/service.js");
 const prefix = "/api/coordination/acts";
 const recipient = "recipient@example.test";
@@ -59,12 +60,17 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
         return { value: settings.get(create.key) };
       },
       create: async ({ data }: { data: { key: string; value: unknown } }) => { settings.set(data.key, data.value); },
-      deleteMany: async ({ where }: { where: { key: string; value: { equals: unknown } } }) => ({
-        count: Number(settings.get(where.key) === where.value.equals && settings.delete(where.key))
+      deleteMany: async ({ where }: { where: { key: string | { in: string[] }; value?: { equals: unknown } } }) => ({
+        count: typeof where.key === "string"
+          ? Number(settings.get(where.key) === where.value?.equals && settings.delete(where.key))
+          : where.key.in.filter((key) => settings.delete(key)).length
       })
     },
     portalLog: { create: async ({ data }: { data: unknown }) => { logs.push(data); } },
     coordinationAct: {
+      deleteMany: async ({ where }: { where: { id: { in: string[] } } }) => ({
+        count: where.id.in.filter((id) => rows.delete(id)).length
+      }),
       findMany: async () => [...rows.values()],
       findUnique: async ({ where }: { where: { id: string } }) => rows.get(where.id) ?? null,
       findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
@@ -117,11 +123,17 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   const saved = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });
   assert.equal(saved.statusCode, 200, saved.body);
   const { id } = saved.json().entries[0];
-  assert.deepEqual(saved.json().entries, [{ id, avrNumber: "802", siteNumber: "001153", returnEquipmentCount: 1, actSentAt: null, letterSentAt: null }]);
+  assert.deepEqual(saved.json().entries, [{ id, avrNumber: "802", siteNumber: "001153", returnEquipmentCount: 1, replacementStatus: "partial", actSentAt: null, letterSentAt: null }]);
   const row = rows.get(id)!;
   assert.match(row.workbookCiphertext, /^v1:/);
   assert.match(row.summaryCiphertext, /^v1:/);
   assert.doesNotMatch(JSON.stringify(row), /Test equipment|test-serial|001153|workbook-fixture/);
+  rows.set(id, {
+    ...row,
+    summaryCiphertext: encryptCoordinationAct(JSON.stringify({
+      avrNumber: "802", siteNumber: "001153", returnEquipmentCount: 1
+    }), id, "summary")
+  });
 
   const secondOperator = { "x-test-operator": "second" };
   const list = await server.inject({ url: `${prefix}/saved`, headers: secondOperator });
@@ -233,6 +245,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.equal(reopened.statusCode, 200, reopened.body);
   assert.equal(reopened.json().subject, draft.subject);
   assert.equal(reopened.json().body, "<p><strong>Edited text</strong></p>");
+  assert.equal(reopened.json().bodyDefault, body);
   const sendDraft = await batchSend((await batchPlan()).revision);
   assert.equal(sendDraft.statusCode, 200, sendDraft.body);
   assert.equal(sendDraft.json().sent, 1);
@@ -279,6 +292,21 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.equal(customBatch.json().sent, 1);
   assert.equal(mails.at(-1)?.to, changed.to);
   assert.equal(mails.at(-1)?.cc, changed.cc);
+
+  const attachedAgain = await server.inject({ method: "POST", url: filesPath, ...attachment });
+  assert.equal(attachedAgain.statusCode, 200, attachedAgain.body);
+  const deleteAct = (headers?: Record<string, string>) => server.inject({
+    method: "DELETE", url: `${prefix}/saved`, payload: { actIds: [id, id] }, headers
+  });
+  assert.equal((await deleteAct({ "x-test-role": "VIEWER" })).statusCode, 403);
+  const deleted = await deleteAct(secondOperator);
+  assert.equal(deleted.statusCode, 200, deleted.body);
+  assert.equal(deleted.json().count, 1);
+  assert.ok(!rows.has(id));
+  assert.ok([...settings.keys()].every((key) => !key.endsWith(id)));
+  assert.ok(settings.has("coordination:acts:defaults"));
+  assert.equal((await server.inject({ url: filesPath })).statusCode, 404);
+  assert.equal((await deleteAct()).json().count, 0);
 
   missingTable = true;
   const unavailable = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });

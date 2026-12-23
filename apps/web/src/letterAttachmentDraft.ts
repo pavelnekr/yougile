@@ -21,18 +21,27 @@ export async function readAttachmentDraft(key: string): Promise<File[]> {
   }
 }
 
-export async function writeAttachmentDraft(key: string, files: File[]): Promise<void> {
+async function updateAttachmentDrafts(update: (store: IDBObjectStore) => void): Promise<void> {
   const db = await openDrafts();
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction("attachments", "readwrite");
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);
-      const store = transaction.objectStore("attachments");
-      if (files.length) store.put(files, key);
-      else store.delete(key);
+      update(transaction.objectStore("attachments"));
     });
   } finally {
     db.close();
   }
+}
+
+export function writeAttachmentDraft(key: string, files: File[]) {
+  return updateAttachmentDrafts((store) => {
+    if (files.length) store.put(files, key);
+    else store.delete(key);
+  });
+}
+
+export function clearAttachmentDrafts(keys: string[]) {
+  return updateAttachmentDrafts((store) => keys.forEach((key) => store.delete(key)));
 }
