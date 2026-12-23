@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 
 export const actCoverageColumn = "Гарантия / ПГСО";
+const equipmentTypeColumn = "Тип оборудования";
 
 const equipmentColumns = [
   "Наименование оборудования",
@@ -18,7 +19,8 @@ export const actSummaryColumns = [
   "Монтаж",
   "Дата проведения АВР (выезд на УС)",
   ...equipmentColumns,
-  "Замена не потребовалась"
+  "Замена не потребовалась",
+  equipmentTypeColumn
 ];
 
 export type ActWorkbookEntry = {
@@ -38,6 +40,7 @@ function normalizeHeader(value: string): string {
 
 const equipmentIndexes = equipmentColumns.map((column) => actSummaryColumns.indexOf(column));
 const replacementIndex = actSummaryColumns.indexOf("Замена не потребовалась");
+const equipmentTypeIndex = actSummaryColumns.indexOf(equipmentTypeColumn);
 
 function equipmentCells(row: string[]): string[] {
   return equipmentIndexes.map((index) => row[index] ?? "");
@@ -85,6 +88,8 @@ export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "av
   const valid = types.size > 0 && [...types].every((type) => type === "гарантия" || type === "пгсо");
   return {
     rowCount: rows.length,
+    hasPowerSupplyReplacement: rows.some((row) =>
+      /^(?:бп|блок(?:и)? питания(?: \(бп\))?)$/.test(normalizeHeader(row[equipmentTypeIndex] ?? ""))),
     coverage: valid ? (hasWarranty && hasPgso ? "mixed" as const : hasWarranty ? "warranty" as const : "pgso" as const) : undefined,
     equipment: [...new Set(rows.map((row) => row[equipmentIndex]).filter(Boolean))],
     equipmentRows: deduplicateEquipmentRows(rows).map(equipmentCells).filter((cells) => cells.some(Boolean)),

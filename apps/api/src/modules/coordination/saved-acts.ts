@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { coordinationActId, decryptCoordinationAct, encryptCoordinationAct } from "../../integrations/yougile/token-crypto.js";
 import type { ActWorkbookEntry } from "./letter-xlsx.js";
 
@@ -68,6 +68,7 @@ export async function saveReturnDocument(prisma: PrismaClient, id: string, docum
 
 const letterDraftKey = (id: string) => `coordination:acts:letter-draft:${id}`;
 const letterAddressesKey = (id: string) => `coordination:acts:letter-addresses:${id}`;
+const letterAddressDefaultsKey = (id: string) => `coordination:acts:letter-address-defaults:${id}`;
 type ActLetterDraft = { subject: string; body: string };
 type ActLetterAddressDraft = { to: string; cc: string };
 
@@ -82,6 +83,31 @@ export async function saveActLetterAddressDraft(prisma: PrismaClient, id: string
   const key = letterAddressesKey(id);
   const value = encryptCoordinationAct(JSON.stringify(draft), id, "letter-addresses");
   await prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+}
+
+function decodeActLetterAddressDefaults(value: Prisma.JsonValue, id: string): ActLetterAddressDraft {
+  if (typeof value !== "string") throw new Error("Invalid saved act letter address defaults");
+  return JSON.parse(decryptCoordinationAct(value, id, "letter-address-defaults")) as ActLetterAddressDraft;
+}
+
+export async function loadActLetterAddressDefaults(prisma: PrismaClient, id: string) {
+  const setting = await prisma.appSetting.findUnique({ where: { key: letterAddressDefaultsKey(id) } });
+  return setting ? decodeActLetterAddressDefaults(setting.value, id) : null;
+}
+
+export async function initializeActLetterAddressDefaults(prisma: PrismaClient, id: string, defaults: ActLetterAddressDraft) {
+  const key = letterAddressDefaultsKey(id);
+  const value = encryptCoordinationAct(JSON.stringify(defaults), id, "letter-address-defaults");
+  try {
+    const setting = await prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: {} });
+    return decodeActLetterAddressDefaults(setting.value, id);
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const saved = await loadActLetterAddressDefaults(prisma, id);
+      if (saved) return saved;
+    }
+    throw error;
+  }
 }
 
 export async function loadActLetterDraft(prisma: PrismaClient, id: string): Promise<ActLetterDraft | null> {

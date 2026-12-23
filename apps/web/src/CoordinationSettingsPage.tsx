@@ -61,6 +61,7 @@ const equipmentTableExample = "<table><thead><tr><th>№ п/п</th><th>Наим�
 function renderExample(source: string, html = false, variables?: ActVariables, coverage: Coverage = "warranty") {
   return source.replace(/{{([A-Za-z]+)}}/g, (token, key: string) => {
     if (variables && html && key === "equipmentTable") return equipmentTableExample;
+    if (variables && key === "powerSupplyLocation") return "Расположение БП смотрите в отчете по АВР.";
     if (variables && key === "coverage") {
       const bold = (value: string) => html ? "<strong>" + actMailTemplateHtml(value, "text") + "</strong>" : value;
       const contract = variables.pgsoContractNumber?.replace(/^№\s*/, "") || "…";
@@ -102,6 +103,7 @@ function TemplateFieldPicker({ disabled, label, onInsert, isActs = false, body =
       <option value="" disabled>+ Вставить переменную</option>
       {fields.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       {isActs && body && <option value="equipmentTable">Таблица оборудования (из XLSM)</option>}
+      {isActs && body && <option value="powerSupplyLocation">Расположение БП (при замене)</option>}
     </select>
   );
 }
@@ -542,6 +544,7 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
                   <section className="coordination-letter-variables" aria-labelledby="act-letter-variables">
                     <h3 id="act-letter-variables">Переменные письма</h3>
                     <p className="coordination-settings-hint">Вставьте «Гарантия / ПГСО (из XLSM)» в шаблон, чтобы текст выбирался по загруженному файлу.</p>
+                    <p className="coordination-settings-hint">«Расположение БП (при замене)» добавляет строку, если в столбце «Тип оборудования» указан блок питания и замена потребовалась.</p>
                     {contractFields.map(([key, label, type]) => (
                       <label key={key} className="coordination-variable-field">{label}
                         <input className="coordination-subject-input" type={type} maxLength={type === "text" ? 150 : undefined} disabled={saving} value={variables[key] ?? ""}

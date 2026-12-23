@@ -48,7 +48,6 @@ const roles = [
 const workspaces = [
   { value: "WORK_MANAGEMENT", label: "Управление работами" },
   { value: "COORDINATION", label: "Согласование/Оповещение" },
-  { value: "WORK_PLANNING", label: "Планирование работ" },
   { value: "DAPS", label: "DAPS" },
   { value: "LTP", label: "1ЛТП" },
   { value: "LTP2", label: "Календарь" }

@@ -3,7 +3,7 @@ import { z } from "zod";
 
 // Роли в UI и API совпадают со значением enum PortalRole.
 const portalRoleSchema = z.nativeEnum(PortalRole);
-const portalWorkspaceSchema = z.nativeEnum(PortalWorkspace);
+const portalWorkspaceSchema = z.nativeEnum(PortalWorkspace).refine((workspace) => workspace !== "WORK_PLANNING", "Рабочее пространство больше не доступно.");
 
 export const adminUsersQuerySchema = z.object({
   // Период статистики в днях. "all" — вся история операций.

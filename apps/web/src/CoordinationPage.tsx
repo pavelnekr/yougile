@@ -11,6 +11,7 @@ import {
   Mail,
   Pencil,
   RefreshCw,
+  RotateCcw,
   Send,
   Settings,
   Upload,
@@ -77,6 +78,7 @@ type LetterPreview = {
   recipients: string[];
   ccRecipients: string[];
   addressDraft?: { to: string; cc: string } | null;
+  addressDefaults?: { to: string; cc: string };
   extracted: {
     avrNumber: string | null;
     site: string | null;
@@ -1371,14 +1373,28 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               )}
 
               <div className={`coordination-address-fields${isActs ? " coordination-act-address-fields" : ""}`}>
-                <label className="field-label" htmlFor="coordination-recipients">
-                  <span>Кому</span>
-                  <textarea id="coordination-recipients" value={recipientInput} rows={isActs ? 1 : 2} maxLength={3000} disabled={sending} readOnly={isActs && !canSendAct} placeholder="Адреса через точку с запятой или с новой строки" onBlur={saveAddressesInBackground} onChange={(event) => setRecipientInput(event.target.value)} />
-                </label>
-                <label className="field-label" htmlFor="coordination-cc">
-                  <span>Копия</span>
-                  <textarea id="coordination-cc" value={ccInput} rows={isActs ? 1 : 2} maxLength={3000} disabled={sending} readOnly={isActs && !canSendAct} placeholder="Необязательно: адреса через точку с запятой или с новой строки" onBlur={saveAddressesInBackground} onChange={(event) => setCcInput(event.target.value)} />
-                </label>
+                {([
+                  { id: "coordination-recipients", label: "Кому", value: recipientInput, reset: preview.addressDefaults?.to,
+                    update: setRecipientInput, placeholder: "Адреса через точку с запятой или с новой строки" },
+                  { id: "coordination-cc", label: "Копия", value: ccInput, reset: preview.addressDefaults?.cc,
+                    update: setCcInput, placeholder: "Необязательно: адреса через точку с запятой или с новой строки" }
+                ]).map(({ id, label, value, reset, update, placeholder }) => (
+                  <div key={id} className="coordination-address-row">
+                    <label className="field-label" htmlFor={id}>
+                      <span>{label}</span>
+                      <textarea id={id} value={value} rows={isActs ? 1 : 2} maxLength={3000} disabled={sending}
+                        readOnly={isActs && !canSendAct} placeholder={placeholder}
+                        onBlur={saveAddressesInBackground} onChange={(event) => update(event.target.value)} />
+                    </label>
+                    {isActs && canSendAct && reset !== undefined && (
+                      <button type="button" className="icon-button coordination-address-reset" disabled={sending || reset === value}
+                        aria-label={`Восстановить исходное значение поля «${label}»`} title="Восстановить исходное значение"
+                        onClick={() => update(reset)}>
+                        <RotateCcw size={14} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ))}
                 <p className="coordination-address-hint"><Mail size={13} /> {isActs
                   ? "Адреса сохраняются автоматически для этого АВР."
                   : "В «Кому» подставлены адреса площадки, а в «Копию» — адреса из настроек, региона и подрядчика. Проверьте получателей перед отправкой."}{!smtpReady && " SMTP не настроен — отправка недоступна."}</p>

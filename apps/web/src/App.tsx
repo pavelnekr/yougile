@@ -53,7 +53,6 @@ import CoordinationLandingPage from "./CoordinationLandingPage.js";
 import CoordinationSettingsPage from "./CoordinationSettingsPage.js";
 import XlsxWorkCheckPage from "./XlsxWorkCheckPage.js";
 import R7WorksPage from "./R7WorksPage.js";
-import PlanningWorkPage from "./PlanningWorkPage.js";
 import DapsDailyKpiPage from "./DapsDailyKpiPage.js";
 import ErrorDiagnostics from "./ErrorDiagnostics.js";
 import { operationDiagnosticsPayload, type ErrorDetail } from "./diagnostics.js";
@@ -141,7 +140,6 @@ const navigation: { label: Section; icon: typeof LayoutDashboard; number?: 1 | 2
   { label: "1ЛТП", icon: Square, number: 1 },
   { label: "Календарь", icon: CalendarDays },
   { label: "Согласование/Оповещение", icon: BellRing },
-  { label: "Планирование Работ", icon: CalendarDays },
   { label: "Учётные записи", icon: UsersRound, adminOnly: true },
   { label: "Логирование", icon: ScrollText, adminOnly: true },
   // Последний пункт списка: конфигурация нужна редко и только администраторам.
@@ -185,7 +183,6 @@ const workspaceBySection: Partial<Record<Section, string>> = {
   "Формирование письма АВР": "COORDINATION",
   "Настройки актирования АВР": "COORDINATION",
   "Настройки согласования": "COORDINATION",
-  "Планирование Работ": "WORK_PLANNING"
 };
 
 const actions = [
@@ -288,6 +285,8 @@ function App() {
     setAuditScenario((current) => current?.section === section ? current : null);
   }, [section]);
   const [health, setHealth] = useState<Health>("loading");
+  const sessionUserId = sessionUser?.id;
+  const canReadSiteSnapshots = sessionUser?.role === "ADMIN" || Boolean(sessionUser?.workspaces.includes("WORK_MANAGEMENT"));
   const yougileConnected = sessionUser?.yougileTokenConfigured ?? false;
   const [sites, setSites] = useState<PlannedSite[]>([]);
   const [siteLoadState, setSiteLoadState] = useState<SiteLoadState>("loading");
@@ -375,22 +374,36 @@ function App() {
   }, []);
 
   useEffect(() => {
+    setHealth("loading");
+    if (!sessionUserId) return;
     const controller = new AbortController();
-    apiFetch("/api/health", { signal: controller.signal })
-      .then((response) => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const response = await apiFetch("/api/health", { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error("Backend недоступен");
-        return response.json();
-      })
-      .then((data: { status?: string }) => {
-        setHealth(data.status === "ok" ? "ok" : "error");
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setHealth("error");
-      });
-    return () => controller.abort();
-  }, []);
+        const data = await response.json() as { status?: string };
+        if (data.status !== "ok") throw new Error("Сервисы недоступны");
+        if (!controller.signal.aborted) setHealth("ok");
+      } catch {
+        if (controller.signal.aborted) return;
+        setHealth("error");
+        retry = setTimeout(check, 5_000);
+      }
+    };
+    void check();
+    return () => {
+      controller.abort();
+      if (retry) clearTimeout(retry);
+    };
+  }, [sessionUserId]);
 
   useEffect(() => {
+    setSites([]);
+    setSiteLoadState("loading");
+    setSiteError("");
+    setSitePaused(false);
+    if (!sessionUserId || !canReadSiteSnapshots) return;
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
@@ -418,6 +431,7 @@ function App() {
           if (cancelled || controller.signal.aborted) return;
           setSiteError(error instanceof Error ? error.message : "Не удалось загрузить площадки.");
           setSiteLoadState("error");
+          retry = setTimeout(load, 15_000);
         });
     };
 
@@ -427,12 +441,17 @@ function App() {
       controller.abort();
       if (retry) clearTimeout(retry);
     };
-  }, [siteRefreshKey]);
+  }, [sessionUserId, canReadSiteSnapshots, siteRefreshKey]);
 
   // Единый список площадок АВР: служит и карточке на обзоре, и странице
   // «Площадки АВР». Смена столбцов в конфигурации увеличивает avrRefreshKey,
   // поэтому данные перечитываются сразу после сохранения.
   useEffect(() => {
+    setAvrSites(null);
+    setAvrLoadState("loading");
+    setAvrError("");
+    setAvrPaused(false);
+    if (!sessionUserId || !canReadSiteSnapshots) return;
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
@@ -460,6 +479,7 @@ function App() {
           if (cancelled || controller.signal.aborted) return;
           setAvrError(error instanceof Error ? error.message : "Не удалось загрузить площадки АВР.");
           setAvrLoadState("error");
+          retry = setTimeout(load, 15_000);
         });
     };
 
@@ -469,7 +489,7 @@ function App() {
       controller.abort();
       if (retry) clearTimeout(retry);
     };
-  }, [avrRefreshKey]);
+  }, [sessionUserId, canReadSiteSnapshots, avrRefreshKey]);
 
   const chooseSection = (label: Section) => {
     setAuditScenario(null);
@@ -823,8 +843,6 @@ function App() {
           ) : activeSection === "Настройки согласования" ? (
             <CoordinationSettingsPage key="workspace" canManageCcDirectory={isAdmin}
               canEditDefaults={sessionUser.role !== "VIEWER"} onBack={() => chooseSection("Согласование/Оповещение")} />
-          ) : activeSection === "Планирование Работ" ? (
-            <PlanningWorkPage canEdit={sessionUser.role !== "VIEWER"} />
           ) : activeSection === "Площадки" ? (
             <SitesPage sites={sites} loadState={siteLoadState} error={siteError} paused={sitePaused} />
           ) : activeSection === "Площадки АВР" ? (
@@ -904,7 +922,6 @@ function ProfilePage({ user, onBack, onUserUpdated }: { user: PortalUser; onBack
   const workspaceLabels: Record<string, string> = {
     WORK_MANAGEMENT: "Управление работами в YouGile",
     COORDINATION: "Согласование и оповещения",
-    WORK_PLANNING: "Планирование работ",
     DAPS: "DAPS",
     LTP: "1ЛТП",
     LTP2: "Календарь"
@@ -2439,7 +2456,7 @@ export function AssignmentPage({
   );
 }
 
-function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "Календарь" | "Календарь отпусков" | "Производственный календарь" | "График на день" | "Работы за день" | "Настройки календаря" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Актирование АВР" | "Акт возврата оборудования" | "Формирование письма АВР" | "Настройки актирования АВР" | "Настройки согласования" | "Настройки согласования АВР" | "Планирование Работ" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
+function SectionPage({ section, health }: { section: Exclude<Section, "Личный кабинет" | "Управление работами в YouGile" | "DAPS" | "1ЛТП" | "Календарь" | "Календарь отпусков" | "Производственный календарь" | "График на день" | "Работы за день" | "Настройки календаря" | "Журнал блокировок 1ЛТП" | "Справочник ресурсов 1ЛТП" | "Дашборды Metabase" | "Передача смены 1ЛТП" | "Сводный отчет по смене" | "Netbox" | "Генератор Площадок" | "Ежедневный отчет по KPI" | "Согласование/Оповещение" | "Согласование АВР" | "Актирование АВР" | "Акт возврата оборудования" | "Формирование письма АВР" | "Настройки актирования АВР" | "Настройки согласования" | "Настройки согласования АВР" | "Площадки" | "Площадки АВР" | "Массовое назначение инженеров" | "Точечное назначение инженера" | "Снять инженеров" | "Написать комментарий" | "Проверить работы" | "Таблица работ (Р7)" | "История" | "Настройки" | "Учётные записи" | "Логирование" | "Конфигурация портала">; health: Health }) {
   const content = {
     "Снять инженеров": {
       icon: UsersRound,

@@ -69,13 +69,14 @@ test("builds all three act letter variants from workbook rows requiring replacem
   const sheet = workbook.addWorksheet("АВР");
   sheet.addRows([
     ["№", "№ запроса", "ID УС", "Гарантия / ПГСО", "Наименование оборудования", "Замена не потребовалась",
-      "SN демонтированного оборудования", "Наименование оборудования, предоставленного для замены", "S/N предоставленного для замены"],
+      "SN демонтированного оборудования", "Наименование оборудования, предоставленного для замены", "S/N предоставленного для замены", "Тип оборудования"],
     ["1", "11", "101", "Гарантия", "Первое", "", "0001"],
-    ["1", "11", "101", "Гарантия", "Первое", "", "0001", "Модуль <A>", "0002"],
-    ["1", "11", "101", "Гарантия", "Первое", "", "0001", "Модуль <A>", "0002"],
+    ["1", "11", "101", "Гарантия", "Первое", "", "0001", "Модуль <A>", "0002", " Блок  питания "],
+    ["1", "11", "101", "Гарантия", "Первое", "", "0001", "Модуль <A>", "0002", " Блок  питания "],
     ["1", "11", "101", "Гарантия", "Первое", "", "0003"],
     ["1", "11", "101", "ПГСО", "Исключить", "Замена не потребовалась"],
     ["2", "22", "102", "пгсо", "Второе"],
+    ["2", "22", "102", "пгсо", "Без замены", "Замена не потребовалась", "", "", "", "БП"],
     ["3", "33", "103", "Гарантия", "Третье"],
     ["3", "33", "103", "ПГСО", "Четвёртое"],
     ["4", "44", "104", "ПГСО", "Без замены", "Замена не потребовалась"],
@@ -116,6 +117,11 @@ test("builds all three act letter variants from workbook rows requiring replacem
   }, entries[0], { ...template, body: "{{equipmentTable}}" }, undefined, readActLetterRows(entries[0])).body;
   assert.match(equipmentTable, /<td align="center">1<\/td><td>Первое<\/td><td>0001<\/td><td>Модуль &lt;A&gt;<\/td><td>0002<\/td>/);
   assert.doesNotMatch(equipmentTable, /Исключить/);
+  const renderPowerSupply = (entry: typeof entries[number]) => buildLetter({
+    avrNumber: entry.avrNumber, site: entry.siteNumber, equipment: [], steps: []
+  }, entry, { ...template, body: "<p>Текст письма.</p><p>{{powerSupplyLocation}}</p>" }, undefined, readActLetterRows(entry)).body;
+  assert.equal(renderPowerSupply(entries[0]), "<p>Текст письма.</p><p>Расположение БП смотрите в отчете по АВР.</p>");
+  assert.equal(renderPowerSupply(entries[1]), "<p>Текст письма.</p>");
   assert.equal(readActLetterRows(entries[3]).rowCount, 0);
   assert.equal(readActLetterRows(entries[4]).coverage, undefined);
 });

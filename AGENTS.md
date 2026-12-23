@@ -98,7 +98,6 @@ apps/api/src/
     ├── auth/              сессии, вход, регистрация по ключу     (routes + service + schema + rate-limit)
     ├── admin/             учётные записи, роли, токены, статистика (routes + service + schema)
     ├── coordination/      согласование АВР: DOCX → SMTP, зашифрованный справочник email операторов (routes + service + schema + letter + operator-contacts)
-    ├── planning/          планирование работ: список, фильтры, CRUD (routes + schema)
     ├── daps/               ежедневный KPI и NetBox (routes + база + генератор площадок)
     ├── ltp/                журнал блокировок, справочник ресурсов, передача смены и Metabase
     └── portal-config/     ID столбцов YouGile, только ADMIN      (routes + service + schema)
@@ -138,7 +137,7 @@ CLI для создания учётных записей находится в 
 
 Все модули с эндпоинтами (`health`, `auth`, `sites`, `assignments`, `comments`,
 `imports`, `history`, `settings`, `admin`, `logs`, `portal-config`,
-`coordination`, `planning`, `daps`, `ltp`) экспортируют `registerXRoutes(app, prisma)` и регистрируются в
+`coordination`, `daps`, `ltp`) экспортируют `registerXRoutes(app, prisma)` и регистрируются в
 `server.ts` в одном месте. Маршрут проверки состояния получает также подключение к Redis.
 YouGile в сигнатуру не передаётся: внутри маршрута клиент строится через
 `getUserYougileClient(prisma, request.sessionUser?.id, options)`. Папка `users`
@@ -467,7 +466,7 @@ DELETE /api/admin/users/:id/yougile-token  снять токен
 
 ### Правило: страницы — отдельные файлы, навигация — в `App.tsx`
 
-Разделы: управление работами в YouGile, DAPS (ежедневный отчёт по KPI), планирование работ, площадки, площадки АВР, назначение, снятие,
+Разделы: управление работами в YouGile, DAPS (ежедневный отчёт по KPI), площадки, площадки АВР, назначение, снятие,
 комментарий, проверка работ, аудит, история, настройки, учётные записи,
 логирование, согласование/оповещение (плюс подраздел «Согласование АВР» и его
 страница настроек с вкладками «Согласование АВР» / «Email операторов»).
@@ -480,8 +479,7 @@ DELETE /api/admin/users/:id/yougile-token  снять токен
 `XlsxRemovalPage.tsx`, `XlsxWorkCheckPage.tsx`, `CommentPage.tsx`,
 `ImportAuditPage.tsx`, `HistoryPage.tsx`, `CommentTemplatesPage.tsx`,
 `AdminUsersPage.tsx`, `LogsPage.tsx`, `CoordinationLandingPage.tsx`,
-`CoordinationPage.tsx`, `DapsDailyKpiPage.tsx`,
-`PlanningWorkPage.tsx`).
+`CoordinationPage.tsx`, `DapsDailyKpiPage.tsx`).
 Раздел «Согласование/Оповещение» открывает страницу с карточками сценариев
 (`CoordinationLandingPage`), карточка «Согласование АВР» ведёт на подраздел
 `/coordination/avr` (`CoordinationPage`). Подраздел не имеет пункта меню:
@@ -514,7 +512,6 @@ DELETE /api/admin/users/:id/yougile-token  снять токен
 | Справочник ресурсов 1ЛТП | `/1ltp/resources` |
 | Дашборды Metabase | `/1ltp/metabase` |
 | Передача смены 1ЛТП | `/1ltp/shift-report` |
-| Планирование Работ | `/planning` |
 | Аудит | `/audit` |
 | История | `/history` |
 | Настройки | `/settings` |
@@ -978,7 +975,7 @@ PowerShell.
 - глобальная обработка 401: любой отказ защищённого эндпоинта сбрасывает сессию
   и возвращает форму входа;
 - доступ к рабочим пространствам (`WORK_MANAGEMENT`, `COORDINATION`,
-  `WORK_PLANNING`, `DAPS`, `LTP`) задаётся администратором для каждого пользователя;
+  `DAPS`, `LTP`) задаётся администратором для каждого пользователя;
   администратор имеет полный доступ, `VIEWER` в доступном пространстве может
   читать, но не выполнять операции записи;
 - админ-раздел «Учётные записи»: список сотрудников, смена роли, блокировка,
@@ -1009,8 +1006,6 @@ PowerShell.
   и хранится в `AppSetting` зашифрованным. Ежедневный отчёт требует
   существующие `analytics_data.all_k` и `public."Aggregate_for_KPI"`; схемы
   этих таблиц настраиваются отдельно в конфигурации DAPS, в одной базе;
-- планирование работ (`/planning`): таблица записей с поиском, фильтрами,
-  постраничной выдачей и созданием, изменением и удалением записей.
 - 1ЛТП (`/1ltp`): импорт справочника ресурсов, обработка и выгрузка журнала
   блокировок, передача смены и дашборды Metabase.
 

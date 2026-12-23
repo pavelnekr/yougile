@@ -250,7 +250,7 @@ export async function registerAuthRoutes(app: FastifyInstance, prisma: PrismaCli
     // Без этой строки журнал показал бы лишь «POST /api/auth/login → 200»:
     // сессия в ответе есть, а вот каким логином вошли — нет.
     annotateLog(request, { message: "Вход в портал выполнен", entityId: user.id });
-    return { user: publicUser({ ...user, workspaces: user.workspaceAccess.map(({ workspace }) => workspace) }), expiresAt: expiresAt.toISOString(), rememberMe };
+    return { user: publicUser({ ...user, workspaces: user.workspaceAccess.map(({ workspace }) => workspace).filter((workspace) => workspace !== "WORK_PLANNING") }), expiresAt: expiresAt.toISOString(), rememberMe };
   });
 
   // Самостоятельная регистрация по ключу администратора. Сессия выдаётся сразу,

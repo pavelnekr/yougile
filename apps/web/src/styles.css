@@ -760,6 +760,10 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-address-fields textarea { width: 100%; min-height: 58px; padding: 9px 10px; border: 1px solid #e5e9f0; border-radius: 7px; outline: 0; color: #475367; background: #fff; font: inherit; font-size: 10px; line-height: 1.5; resize: vertical; }
 .coordination-address-fields textarea:focus { border-color: #aab8ef; box-shadow: 0 0 0 3px #eef1ff; }
 .coordination-address-fields textarea:disabled { color: #8992a2; background: #f6f7f9; }
+.coordination-address-row { display: flex; align-items: flex-end; gap: 6px; }
+.coordination-address-row .field-label { flex: 1; min-width: 0; }
+.coordination-address-row .coordination-address-reset { flex: 0 0 auto; width: 30px; height: 32px; }
+.coordination-address-reset:disabled { opacity: .4; cursor: default; }
 .coordination-act-address-fields textarea {
   min-height: 32px;
   padding-block: 7px;

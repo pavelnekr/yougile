@@ -163,7 +163,7 @@ export async function listUsersWithStats(prisma: PrismaClient, period: StatsPeri
       login: user.login,
       displayName: user.displayName,
       role: user.role,
-      workspaces: user.workspaceAccess.map(({ workspace }) => workspace),
+      workspaces: user.workspaceAccess.map(({ workspace }) => workspace).filter((workspace) => workspace !== "WORK_PLANNING"),
       managerId: user.managerId,
       active: user.active,
       yougileTokenConfigured: Boolean(user.yougileTokenEncrypted),

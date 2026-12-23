@@ -53,7 +53,11 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
     $transaction: (operations: Promise<unknown>[]) => Promise.all(operations),
     appSetting: {
       findUnique: async ({ where }: { where: { key: string } }) => settings.has(where.key) ? { value: settings.get(where.key) } : null,
-      upsert: async ({ create }: { create: { key: string; value: unknown } }) => { settings.set(create.key, create.value); },
+      upsert: async ({ create, update }: { create: { key: string; value: unknown }; update: { value?: unknown } }) => {
+        if (!settings.has(create.key)) settings.set(create.key, create.value);
+        else if (update.value !== undefined) settings.set(create.key, update.value);
+        return { value: settings.get(create.key) };
+      },
       create: async ({ data }: { data: { key: string; value: unknown } }) => { settings.set(data.key, data.value); },
       deleteMany: async ({ where }: { where: { key: string; value: { equals: unknown } } }) => ({
         count: Number(settings.get(where.key) === where.value.equals && settings.delete(where.key))
@@ -246,6 +250,13 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.doesNotMatch(String(settings.get(`coordination:acts:letter-addresses:${id}`)), /custom|copy/);
   const restored = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id }, headers: secondOperator });
   assert.deepEqual(restored.json().addressDraft, addresses);
+  assert.deepEqual(restored.json().addressDefaults, { to: recipient, cc: "" });
+  settings.set("coordination:acts:defaults", {
+    employees: [{ name: "New recipient", email: "new-default@example.test" }, null], activeEmployee: 0
+  });
+  const afterDefaultChange = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id } });
+  assert.equal(afterDefaultChange.statusCode, 200, afterDefaultChange.body);
+  assert.deepEqual(afterDefaultChange.json().addressDefaults, { to: recipient, cc: "" });
   const customDelivery = await server.inject({
     method: "POST", url: `${prefix}/send`,
     payload: { actId: id, subject, body, siteNumber, recipients: [addresses.to], cc: [addresses.cc] }

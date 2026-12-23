@@ -173,7 +173,7 @@ export async function resolveSession(prisma: PrismaClient, request: FastifyReque
 
   // Prisma relation is projected as compact workspace enum values for guards/UI.
   const { workspaceAccess, ...user } = session.user;
-  return { ...session, user: { ...user, workspaces: workspaceAccess.map(({ workspace }) => workspace) } };
+  return { ...session, user: { ...user, workspaces: workspaceAccess.map(({ workspace }) => workspace).filter((workspace) => workspace !== "WORK_PLANNING") } };
 }
 
 export async function destroySession(prisma: PrismaClient, request: FastifyRequest) {

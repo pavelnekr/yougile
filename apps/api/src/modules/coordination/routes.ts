@@ -14,7 +14,7 @@ import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, g
 import { actLetterSignerValues, buildLetter, type LetterTemplate } from "./letter.js";
 import { letterFileList, loadLetterFiles, loadLetterFileAttachments, saveLetterFiles, type LetterFile } from "./letter-files.js";
 import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, type ActWorkbookEntry } from "./letter-xlsx.js";
-import { listSavedActs, loadActLetterAddressDraft, loadActLetterDraft, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActLetterAddressDraft, saveActLetterDraft, saveActs, saveReturnDocument } from "./saved-acts.js";
+import { initializeActLetterAddressDefaults, listSavedActs, loadActLetterAddressDefaults, loadActLetterAddressDraft, loadActLetterDraft, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActLetterAddressDraft, saveActLetterDraft, saveActs, saveReturnDocument } from "./saved-acts.js";
 import { buildEquipmentReturnAct, equipmentReturnActToHtml, equipmentReturnMailBody, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, replaceReturnDocumentBody, saveEquipmentReturnSettings, validateEquipmentReturnDocx } from "./equipment-return.js";
 import {
   buildLetterFromDocx,
@@ -533,10 +533,18 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
             return reply.code(502).send({ error: message });
           }
         }
-        const actAddresses = actId ? await loadActLetterAddressDraft(prisma, actId) : undefined;
-        const defaultActRecipient = actId && !actAddresses ? await loadActRecipient(prisma) : null;
-        const actAddressFields = {
-          recipients: defaultActRecipient ? [defaultActRecipient.email] : [], ccRecipients: [], addressDraft: actAddresses
+        const loadActAddressFields = async (id: string) => {
+          const [addressDraft, savedDefaults] = await Promise.all([
+            loadActLetterAddressDraft(prisma, id), loadActLetterAddressDefaults(prisma, id)
+          ]);
+          const defaultAddress = addressDraft && savedDefaults ? "" : (await loadActRecipient(prisma))?.email ?? "";
+          const addressDefaults = savedDefaults ?? await initializeActLetterAddressDefaults(prisma, id, {
+            to: defaultAddress, cc: ""
+          });
+          return {
+            recipients: defaultAddress ? [defaultAddress] : [], ccRecipients: [],
+            addressDraft, addressDefaults
+          };
         };
         if (entry && actId) {
           const draft = await loadActLetterDraft(prisma, actId);
@@ -544,7 +552,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
             const siteNumber = extractSiteNumber(entry.siteNumber);
             if (!siteNumber) return reply.code(422).send({ error: "Проверьте номер площадки в сохранённом АВР." });
             return {
-              ...draft, fileName: filename, siteNumber, ...actAddressFields, warnings: [],
+              ...draft, fileName: filename, siteNumber, ...await loadActAddressFields(actId), warnings: [],
               extracted: { avrNumber: entry.avrNumber, site: entry.siteNumber, equipmentCount: readActLetterRows(entry).equipment.length, stepsCount: 0 }
             };
           }
@@ -563,8 +571,8 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           app.log.warn({ actor: request.sessionUser?.login, reason: "SITE_NUMBER_MISSING" }, "Could not determine coordination email recipients");
           return reply.code(422).send({ error: "В DOCX не найден корректный номер площадки. Проверьте поле «ID» в заявке." });
         }
-        if (isActs) {
-          return { ...letter, fileName: filename, siteNumber, ...actAddressFields };
+        if (actId) {
+          return { ...letter, fileName: filename, siteNumber, ...await loadActAddressFields(actId) };
         }
         try {
           const directory = await resolveOperatorRecipients(prisma, siteNumber, contactsKey);

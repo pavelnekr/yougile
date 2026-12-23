@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { actLetterVariablesSchema } from "./schema.js";
+import type { readActLetterRows } from "./letter-xlsx.js";
 
 /**
  * Разбор DOCX (через HTML из mammoth) и сборка письма.
@@ -203,7 +204,7 @@ function formatWorkDate(value: string): string {
  * Собирает тему и HTML-тело письма по тому же шаблону, что и узел
  * «node-формирование_письма» из воркфлоу.
  */
-export function buildLetter(source: ParsedLetterSource, fields: { region: string; contractor: string; workDate: string }, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate, act?: { coverage?: "warranty" | "pgso" | "mixed"; requests: string; equipmentRows: string[][] }): BuiltLetter {
+export function buildLetter(source: ParsedLetterSource, fields: { region: string; contractor: string; workDate: string }, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate, act?: ReturnType<typeof readActLetterRows>): BuiltLetter {
   const avrNumber = source.avrNumber ?? "";
   const site = source.site ?? "";
   const region = fields.region;
@@ -290,8 +291,12 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
     warranty: variables.warranty.replace(/\r?\n/g, " "),
     pgso: variables.pgso.replace(/\r?\n/g, " ")
   } : templateValues);
-  const bodyValues = act ? { ...templateValues, equipmentTable } : templateValues;
-  const body = render(template.body, variables ? {
+  const powerSupplyLocation = act?.hasPowerSupplyReplacement ? "Расположение БП смотрите в отчете по АВР." : "";
+  const bodyValues = act ? { ...templateValues, equipmentTable, powerSupplyLocation } : templateValues;
+  const bodyTemplate = act && !powerSupplyLocation
+    ? template.body.replace(/<p(?:\s[^>]*)?>\s*{{powerSupplyLocation}}\s*<\/p>/gi, "")
+    : template.body;
+  const body = render(bodyTemplate, variables ? {
     ...bodyValues,
     coverage: coverageHtml,
     ...Object.fromEntries(Object.entries(signerValues).map(([key, value]) => [key, escapeHtml(value)])),
