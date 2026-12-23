@@ -1178,7 +1178,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                       return (
                         <li key={option.id} className="coordination-act-item" data-selected={selectedActIds.has(option.id)}>
                           <div className="coordination-act-row">
-                            <div className="coordination-act-row-start">
+                            <div className="coordination-act-row-start" data-selectable={canSendAct}>
                               {canSendAct && (
                                 <label className="coordination-act-selection">
                                   <input type="checkbox" checked={selectedActIds.has(option.id)} disabled={busy}
@@ -1215,10 +1215,10 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                               </div>
                             </div>
                             <div className="coordination-act-row-actions" role="group" aria-label={`Документы для АВР №${number}, площадка ${option.siteNumber}`}>
-                              {option.returnEquipmentCount > 0 && <button type="button" className="outline-button" disabled={busy}
+                              {option.returnEquipmentCount > 0 && <button type="button" className="outline-button coordination-act-return-button" disabled={busy}
                                 aria-haspopup="dialog"
                                 onClick={() => openDocument(option, "Акт возврата оборудования")}><FileText size={15} aria-hidden="true" /> Акт возврата оборудования</button>}
-                              {option.replacementStatus !== "none" && <button type="button" className="outline-button" disabled={busy}
+                              {option.replacementStatus !== "none" && <button type="button" className="outline-button coordination-act-letter-button" disabled={busy}
                                 aria-haspopup="dialog"
                                 onClick={() => openDocument(option, "Формирование письма АВР")}><Mail size={15} aria-hidden="true" /> Формирование письма</button>}
                             </div>
