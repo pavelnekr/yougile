@@ -135,6 +135,7 @@ button { color: inherit; }
 
 
 .app-shell {
+  --card-surface: #fff;
   --navigation-surface: #eaf0fa;
   --navigation-line: #d3def0;
   --secondary-text: #4a5d77;
@@ -864,16 +865,16 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .page-footer { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-top: 25px; color: #a0a7b3; font-size: 9px; }
 .page-footer > span:last-child { display: flex; align-items: center; gap: 5px; }
 .page-footer svg { color: #5ea281; }
-.page-content:has(> .portal-footer, > .section-view > .portal-footer),
-.page-content > .section-view:has(> .portal-footer) {
+.page-content:has(> .page-footer, > * > .page-footer),
+.page-content > :has(> .page-footer) {
   display: flex;
   flex-direction: column;
 }
-.page-content > .section-view:has(> .portal-footer) { flex: 1 0 auto; }
-.page-content:has(> .portal-footer) > *,
-.page-content > .section-view:has(> .portal-footer) > * { flex-shrink: 0; }
-.page-content > .portal-footer,
-.page-content > .section-view > .portal-footer {
+.page-content > :has(> .page-footer) { flex: 1 0 auto; }
+.page-content:has(> .page-footer) > *,
+.page-content > :has(> .page-footer) > * { flex-shrink: 0; }
+.page-content > .page-footer,
+.page-content > * > .page-footer {
   margin-top: auto;
   padding-top: 25px;
 }
@@ -1549,17 +1550,15 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   .page-content:has(> .section-view) { padding-top: 18px; padding-bottom: 8px; }
   .section-view > .section-hero { margin-top: 9px; margin-bottom: 15px; }
   .section-view > .section-heading { margin-top: 16px; margin-bottom: 9px; }
-  .section-view > .page-footer { margin-top: 12px; }
   .coordination-landing-page .sites-page-heading { margin: 8px 0 12px; }
   .coordination-landing-page .action-card { min-height: 132px; padding: 9px 12px 8px; }
   .coordination-landing-page .action-card h3 { margin-top: 7px; }
   .coordination-landing-page .action-card p { margin-bottom: 5px; font-size: 9px; line-height: 1.4; }
   .coordination-landing-divider { margin: 10px 0 8px; }
   .coordination-settings-group-title { margin-bottom: 5px; }
-  .coordination-landing-page > .page-footer { margin-top: 8px; }
 }
 @media (max-height: 500px) {
-  .page-content:has(> .coordination-landing-page) { padding-top: 8px; padding-bottom: 0; }
+  .page-content:has(> .coordination-landing-page) { padding-top: 8px; }
   .coordination-landing-page .sites-page-heading { margin: 5px 0 8px; }
   .coordination-landing-page .sites-page-heading p { font-size: 9px; line-height: 1.35; }
   .coordination-landing-page .action-card { min-height: 115px; padding: 6px 10px; }
@@ -1567,8 +1566,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   .coordination-landing-page .action-card p { margin-bottom: 3px; font-size: 8px; line-height: 1.3; }
   .coordination-landing-divider { margin: 6px 0 4px; }
   .coordination-settings-group-title { margin-bottom: 2px; }
-  .coordination-landing-page > .page-footer { margin-top: 4px; }
-  .coordination-landing-page > .page-footer > span:last-child { display: none; }
+  .coordination-landing-page > .page-footer > span + span { display: none; }
 }
 .coordination-template-editor:focus { outline: 0; border-color: #aab8ef; box-shadow: 0 0 0 3px #eef1ff; }
 .coordination-template-editor p { margin: 0 0 14px; }
@@ -2484,19 +2482,14 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   align-items: center;
   gap: 14px;
   margin: 0 0 17px;
-  padding: clamp(16px, 2.5cqi, 26px);
-  border-radius: 13px;
-  background: #182d4b;
+  padding-block: clamp(16px, 2.5cqi, 26px);
 }
 .portal-config-hero .section-hero-icon {
   width: 44px;
   height: 44px;
-  border: 1px solid #52749f;
-  color: #e4efff;
-  background: #28466d;
 }
-.portal-config-hero h1 { margin: 0 0 4px; color: #fff; font-size: clamp(20px, 3cqi, 28px); line-height: 1.14; }
-.portal-config-hero p { color: #c4d5e9; font-size: 13px; }
+.portal-config-hero h1 { margin: 0 0 4px; font-size: clamp(20px, 3cqi, 28px); line-height: 1.14; }
+.portal-config-hero p { font-size: 13px; }
 
 .portal-config-layout {
   display: grid;
@@ -3171,6 +3164,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   --blue: #a3baff;
   --dark-base: #151e2d;
   --dark-surface: #202c3e;
+  --card-surface: var(--dark-surface);
   --navigation-surface: var(--dark-surface);
   --navigation-line: var(--line);
   --secondary-text: var(--muted);
@@ -3863,3 +3857,15 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 }
 .profile-calendar-agenda .profile-calendar-vacation { color: var(--calendar-vacation); }
 [data-theme="dark"] .profile-calendar { --calendar-vacation: #a8e6c5; --calendar-vacation-bg: #203c34; }
+
+.app-shell .page-content :where(
+  .action-card, .stat-card, .overview-active-card, .panel, .profile-card, .history-stat-card,
+  .portal-config-section, .admin-directory-list, .admin-employee-details
+):not(:where(dialog *, [role="dialog"] *)) {
+  background-color: color-mix(in srgb, var(--card-surface) 82%, transparent);
+}
+
+.app-shell .page-content .admin-directory,
+.app-shell .page-content .admin-employee-row:not(:hover, [aria-current="true"]) {
+  background-color: transparent;
+}
