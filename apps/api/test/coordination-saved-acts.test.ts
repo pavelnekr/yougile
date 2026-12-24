@@ -18,7 +18,7 @@ const { registerLogHooks } = await import("../src/modules/logs/service.js");
 const prefix = "/api/coordination/acts";
 const recipient = "recipient@example.test";
 
-async function workbookUpload(avrNumbers: string, equipmentName: string) {
+async function workbookUpload(avrNumbers: string, equipmentName: string, includeDefective = false) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("Тест");
   sheet.addRow(["№", "ID УС", "ФО", "Гарантия / ПГСО", "Наименование оборудования",
@@ -27,6 +27,12 @@ async function workbookUpload(avrNumbers: string, equipmentName: string) {
   sheet.addRow(["802", "001153", "ЦФО", "ПГСО", equipmentName, "test-serial", "Replacement", "test-replacement-serial"]);
   sheet.addRow(["802", "001153", "ЦФО", "ПГСО", "", "", "Return item", "test-return-serial", "Замена не потребовалась"]);
   sheet.addRow(["843", "000001", "ЦФО", "гарантия", "Excluded equipment"]);
+  if (includeDefective) {
+    workbook.addWorksheet("Получ-е для АВР неиспр ЗИП").addRows([
+      ["№", "ID УС", "Наименование оборудования", "S/N НЕИСПРАВНОГО предоставленного для замены"],
+      ["802", "001153", "Faulty module", "0007"]
+    ]);
+  }
   const boundary = "coordination-test-upload";
   return {
     headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
@@ -117,7 +123,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   const invalid = await server.inject({ method: "POST", url: `${prefix}/saved`, ...await workbookUpload("802,999", "Test equipment") });
   assert.equal(invalid.statusCode, 422, invalid.body);
   assert.equal(rows.size, 0);
-  const upload = await workbookUpload("802,802", "Test equipment");
+  const upload = await workbookUpload("802,802", "Test equipment", true);
   const forbidden = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload, headers: { ...upload.headers, "x-test-role": "VIEWER" } });
   assert.equal(forbidden.statusCode, 403, forbidden.body);
   const saved = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });
@@ -141,6 +147,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   const summary = await server.inject({ method: "POST", url: `${prefix}/summary`, payload: { actId: id }, headers: secondOperator });
   assert.equal(summary.statusCode, 200, summary.body);
   assert.match(summary.body, /Test equipment/);
+  assert.deepEqual(summary.json().defectiveEquipment, [{ name: "Faulty module", serial: "0007" }]);
   const preview = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id }, headers: secondOperator });
   assert.equal(preview.statusCode, 200, preview.body);
   const { subject, body, siteNumber, recipients } = preview.json();
@@ -166,6 +173,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   const updated = await server.inject({ method: "POST", url: `${prefix}/summary`, payload: { actId: id } });
   assert.match(updated.body, /Updated equipment/);
   assert.doesNotMatch(updated.body, /Test equipment/);
+  assert.deepEqual(updated.json().defectiveEquipment, []);
   assert.doesNotMatch(JSON.stringify(logs), /recipient@example|Test equipment|Updated equipment|001153|workbook-fixture/);
 
   const documentPath = `${prefix}/equipment-return-act/${id}/document`;

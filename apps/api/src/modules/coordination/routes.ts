@@ -486,7 +486,10 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         }
         if (entry && path === summaryPath) {
           const { siteNumber, avrNumber, region } = entry;
-          return { siteNumber, avrNumber, region, columns: actSummaryColumns, workRows: readActSummaryRows(entry), returnEquipmentCount: entry.returnEquipment.length };
+          return {
+            siteNumber, avrNumber, region, columns: actSummaryColumns, workRows: readActSummaryRows(entry),
+            returnEquipmentCount: entry.returnEquipment.length, defectiveEquipment: entry.defectiveEquipment ?? []
+          };
         }
         if (entry && actId && path && equipmentReturnPaths.includes(path)) {
           if (!entry.returnEquipment.length) {

@@ -9,6 +9,7 @@ import {
   FileText,
   LoaderCircle,
   Mail,
+  Package,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -78,6 +79,7 @@ type ActWorkSummary = ActWorkbookOption & {
   region: string;
   columns: string[];
   workRows: string[][];
+  defectiveEquipment?: { name: string; serial: string }[];
 };
 type LetterPreview = {
   subject: string;
@@ -1217,6 +1219,18 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                           {summary && (
                             <section id="coordination-inline-summary" className="coordination-act-inline-summary" aria-labelledby="coordination-summary-title">
                               <h2 id="coordination-summary-title">Сводка по работам{summary.region && ` · ${summary.region}`}</h2>
+                              {summary.defectiveEquipment && summary.defectiveEquipment.length > 0 && (
+                                <section className="coordination-defective-equipment" aria-labelledby="coordination-defective-equipment-title">
+                                  <h3 id="coordination-defective-equipment-title">
+                                    <Package size={16} aria-hidden="true" /> Неисправный ЗИП
+                                  </h3>
+                                  <ul>
+                                    {summary.defectiveEquipment.map(({ name, serial }, index) => (
+                                      <li key={index}><span>{name}</span><span className="coordination-defective-serial">SN {serial}</span></li>
+                                    ))}
+                                  </ul>
+                                </section>
+                              )}
                               <div className="operator-contacts-table-wrap coordination-summary-table-wrap" role="region" tabIndex={0} aria-label="Строки из книги Excel">
                                 <table className="operator-contacts-table coordination-summary-table">
                                   <thead><tr>{summary.columns.map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
