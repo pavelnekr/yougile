@@ -1870,10 +1870,10 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .import-audit-status { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 5px; color: #737e91; background: #f1f3f6; font-size: 7px; }
 .import-audit-status-complete { color: #4a9275; background: #eaf6ef; }
 
-.removal-source-switch { display: flex; gap: 7px; margin: 18px 0 -18px; }
+.removal-source-switch { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; margin: 18px 0 0; }
 .removal-source-switch button { display: inline-flex; min-height: 34px; align-items: center; gap: 7px; padding: 0 11px; border: 1px solid #e5e9f0; border-radius: 7px; color: #758095; background: #fff; font-size: 9px; cursor: pointer; }
 .removal-source-switch .removal-source-active { border-color: #cfd8f8; color: #526bc6; background: #f4f6ff; }
-.removal-upload-panel { margin-top: 31px; }
+.removal-source-switch + :is(.removal-upload-panel, .removal-history-panel) { margin-top: 14px; }
 .removal-history-panel { margin-top: 31px; padding: 16px; }
 .removal-history-panel .panel-heading { margin-bottom: 12px; }
 .removal-history-list { display: grid; gap: 6px; }
@@ -3284,7 +3284,6 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 [data-theme="dark"] .profile-detail-card :is(h2, dt, dd, strong) { color: var(--ink); }
 [data-theme="dark"] .planning-extra-fields :is(summary, span),
 [data-theme="dark"] .removal-source-switch button { color: var(--ink); }
-[data-theme="dark"] .removal-source-switch,
 [data-theme="dark"] .removal-source-switch button { background: var(--dark-surface); border-color: var(--line); }
 [data-theme="dark"] .removal-source-switch .removal-source-active { background: var(--dark-raised); }
 
