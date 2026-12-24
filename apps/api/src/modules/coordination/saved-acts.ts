@@ -89,8 +89,10 @@ export async function saveReturnDocument(prisma: PrismaClient, id: string, docum
   return actListItemWithStatus(prisma, row);
 }
 
-const letterDraftKey = (id: string) => `coordination:acts:letter-draft:${id}`;
-const letterAddressesKey = (id: string) => `coordination:acts:letter-addresses:${id}`;
+type ActMailKind = "act" | "letter";
+const letterDraftPart = (kind: ActMailKind) => kind === "act" ? "return-letter-draft" : "letter-draft";
+const letterAddressesPart = (kind: ActMailKind) => kind === "act" ? "return-letter-addresses" : "letter-addresses";
+const letterSettingKey = (id: string, part: string) => `coordination:acts:${part}:${id}`;
 const letterAddressDefaultsKey = (id: string) => `coordination:acts:letter-address-defaults:${id}`;
 const letterBodyDefaultKey = (id: string) => `coordination:acts:letter-body-default:${id}`;
 type ActLetterDraft = { subject: string; body: string };
@@ -98,7 +100,9 @@ type ActLetterAddressDraft = { to: string; cc: string };
 
 export async function deleteSavedActs(prisma: PrismaClient, ids: string[]) {
   const keys = ids.flatMap((id) => [
-    returnDocumentKey(id), letterDraftKey(id), letterAddressesKey(id),
+    returnDocumentKey(id), ...(["act", "letter"] as const).flatMap((kind) => [
+      letterSettingKey(id, letterDraftPart(kind)), letterSettingKey(id, letterAddressesPart(kind))
+    ]),
     letterAddressDefaultsKey(id), letterBodyDefaultKey(id), letterFilesKey(id)
   ]);
   const [removed] = await prisma.$transaction([
@@ -108,16 +112,18 @@ export async function deleteSavedActs(prisma: PrismaClient, ids: string[]) {
   return removed.count;
 }
 
-export async function loadActLetterAddressDraft(prisma: PrismaClient, id: string): Promise<ActLetterAddressDraft | null> {
-  const setting = await prisma.appSetting.findUnique({ where: { key: letterAddressesKey(id) } });
+export async function loadActLetterAddressDraft(prisma: PrismaClient, id: string, kind: ActMailKind = "letter"): Promise<ActLetterAddressDraft | null> {
+  const part = letterAddressesPart(kind);
+  const setting = await prisma.appSetting.findUnique({ where: { key: letterSettingKey(id, part) } });
   if (!setting) return null;
   if (typeof setting.value !== "string") throw new Error("Invalid saved act letter addresses");
-  return JSON.parse(decryptCoordinationAct(setting.value, id, "letter-addresses")) as ActLetterAddressDraft;
+  return JSON.parse(decryptCoordinationAct(setting.value, id, part)) as ActLetterAddressDraft;
 }
 
-export async function saveActLetterAddressDraft(prisma: PrismaClient, id: string, draft: ActLetterAddressDraft) {
-  const key = letterAddressesKey(id);
-  const value = encryptCoordinationAct(JSON.stringify(draft), id, "letter-addresses");
+export async function saveActLetterAddressDraft(prisma: PrismaClient, id: string, draft: ActLetterAddressDraft, kind: ActMailKind = "letter") {
+  const part = letterAddressesPart(kind);
+  const key = letterSettingKey(id, part);
+  const value = encryptCoordinationAct(JSON.stringify(draft), id, part);
   await prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
 }
 
@@ -146,11 +152,12 @@ export async function initializeActLetterAddressDefaults(prisma: PrismaClient, i
   }
 }
 
-export async function loadActLetterDraft(prisma: PrismaClient, id: string): Promise<ActLetterDraft | null> {
-  const setting = await prisma.appSetting.findUnique({ where: { key: letterDraftKey(id) } });
+export async function loadActLetterDraft(prisma: PrismaClient, id: string, kind: ActMailKind = "letter"): Promise<ActLetterDraft | null> {
+  const part = letterDraftPart(kind);
+  const setting = await prisma.appSetting.findUnique({ where: { key: letterSettingKey(id, part) } });
   if (!setting) return null;
   if (typeof setting.value !== "string") throw new Error("Invalid saved act letter");
-  return JSON.parse(decryptCoordinationAct(setting.value, id, "letter-draft")) as ActLetterDraft;
+  return JSON.parse(decryptCoordinationAct(setting.value, id, part)) as ActLetterDraft;
 }
 
 export async function loadActLetterBodyDefault(prisma: PrismaClient, id: string): Promise<string | null> {
@@ -176,16 +183,18 @@ export async function initializeActLetterBodyDefault(prisma: PrismaClient, id: s
   }
 }
 
-export async function saveActLetterDraft(prisma: PrismaClient, id: string, draft: ActLetterDraft) {
-  const previous = await loadActLetterDraft(prisma, id);
+export async function saveActLetterDraft(prisma: PrismaClient, id: string, draft: ActLetterDraft, kind: ActMailKind = "letter") {
+  const previous = await loadActLetterDraft(prisma, id, kind);
   if (previous?.subject === draft.subject && previous.body === draft.body) {
     const row = await prisma.coordinationAct.findUniqueOrThrow({ where: { id }, select: listFields });
     return actListItemWithStatus(prisma, row);
   }
-  const key = letterDraftKey(id);
-  const value = encryptCoordinationAct(JSON.stringify(draft), id, "letter-draft");
+  const part = letterDraftPart(kind);
+  const key = letterSettingKey(id, part);
+  const value = encryptCoordinationAct(JSON.stringify(draft), id, part);
+  const data = kind === "act" ? { actSentAt: null } : { letterSentAt: null };
   const [row] = await prisma.$transaction([
-    prisma.coordinationAct.update({ where: { id }, data: { letterSentAt: null }, select: listFields }),
+    prisma.coordinationAct.update({ where: { id }, data, select: listFields }),
     prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } })
   ]);
   return actListItemWithStatus(prisma, row);

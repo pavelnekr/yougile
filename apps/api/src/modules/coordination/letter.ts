@@ -292,9 +292,15 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
     pgso: variables.pgso.replace(/\r?\n/g, " ")
   } : templateValues);
   const powerSupplyLocation = act?.hasPowerSupplyReplacement ? "Расположение БП смотрите в отчете по АВР." : "";
-  const bodyValues = act ? { ...templateValues, equipmentTable, powerSupplyLocation } : templateValues;
-  const bodyTemplate = act && !powerSupplyLocation
-    ? template.body.replace(/<p(?:\s[^>]*)?>\s*{{powerSupplyLocation}}\s*<\/p>/gi, "")
+  const defectiveEquipment = act?.defectiveEquipment.length
+    ? ["В процессе проведения работ была выявлена неработоспособность полученного для АВР:",
+        ...act.defectiveEquipment.map(({ name, serial }, index) => `${index + 1} - ${escapeHtml(name)} с SN ${escapeHtml(serial)}`)].join("<br>")
+    : "";
+  const optionalActValues: Record<string, string> = { powerSupplyLocation, defectiveEquipment };
+  const bodyValues = act ? { ...templateValues, equipmentTable, ...optionalActValues } : templateValues;
+  const bodyTemplate = act
+    ? template.body.replace(/<(p|div)(?:\s[^>]*)?>\s*{{(powerSupplyLocation|defectiveEquipment)}}\s*<\/\1>/gi,
+        (block, _tag, key: string) => optionalActValues[key] === "" ? "" : block)
     : template.body;
   const body = render(bodyTemplate, variables ? {
     ...bodyValues,

@@ -2,6 +2,9 @@ import ExcelJS from "exceljs";
 
 export const actCoverageColumn = "Гарантия / ПГСО";
 const equipmentTypeColumn = "Тип оборудования";
+const primaryActSheet = "2026 г";
+const defectiveEquipmentSheet = "получ-е для авр неиспр зип";
+const defectiveSerialColumn = "s/n неисправного предоставленного для замены";
 
 const equipmentColumns = [
   "Наименование оборудования",
@@ -32,6 +35,7 @@ export type ActWorkbookEntry = {
   equipment: Set<string>;
   workRows: string[][];
   returnEquipment: { name: string; serial: string; receivedDate: string; transferActNumber: string; montage?: string }[];
+  defectiveEquipment?: { name: string; serial: string }[];
 };
 
 function normalizeHeader(value: string): string {
@@ -85,7 +89,7 @@ export function readActSummaryRows(entry: Pick<ActWorkbookEntry, "workRows">): s
   return deduplicateEquipmentRows(entry.workRows, true);
 }
 
-export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "avrNumber">) {
+export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "avrNumber" | "defectiveEquipment">) {
   const coverageIndex = actSummaryColumns.indexOf(actCoverageColumn);
   const equipmentIndex = actSummaryColumns.indexOf("Наименование оборудования");
   const requestIndex = actSummaryColumns.indexOf("№ запроса");
@@ -101,6 +105,7 @@ export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "av
     coverage: valid ? (hasWarranty && hasPgso ? "mixed" as const : hasWarranty ? "warranty" as const : "pgso" as const) : undefined,
     equipment: [...new Set(rows.map((row) => row[equipmentIndex]).filter(Boolean))],
     equipmentRows: deduplicateEquipmentRows(rows).map(equipmentCells).filter((cells) => cells.some(Boolean)),
+    defectiveEquipment: entry.defectiveEquipment ?? [],
     requests: [...new Set(rows.map((row) => (row[requestIndex] ?? "").trim()).filter(Boolean))].join(", ") || entry.avrNumber
   };
 }
@@ -125,20 +130,52 @@ function cellDate(cell: ExcelJS.Cell | undefined): string {
   return cellText(cell);
 }
 
+function readHeaders(row: ExcelJS.Row) {
+  const columns = new Map<string, number>();
+  row.eachCell((cell, column) => columns.set(normalizeHeader(cell.text), column));
+  return columns;
+}
+
+function addDefectiveEquipment(sheet: ExcelJS.Worksheet, entries: Map<string, ActWorkbookEntry>) {
+  const byNumber = new Map<string, ActWorkbookEntry | null>();
+  for (const entry of entries.values()) {
+    byNumber.set(entry.avrNumber, byNumber.has(entry.avrNumber) ? null : entry);
+  }
+  let headers: { avr: number; name: number; serial: number; site?: number } | undefined;
+  sheet.eachRow((row) => {
+    if (!headers) {
+      const columns = readHeaders(row);
+      const avr = columns.get("№ авр") ?? columns.get("№");
+      const name = columns.get("наименование оборудования");
+      const serial = columns.get(defectiveSerialColumn);
+      if (avr && name && serial) headers = { avr, name, serial, site: columns.get("id ус") };
+      return;
+    }
+
+    const avr = cellText(row.getCell(headers.avr));
+    const site = headers.site ? cellText(row.getCell(headers.site)) : "";
+    const entry = site ? entries.get(JSON.stringify([site, avr])) : byNumber.get(avr);
+    if (!entry) return;
+    const name = cellText(row.getCell(headers.name));
+    const serial = cellText(row.getCell(headers.serial));
+    if (!name || !serial) return;
+    (entry.defectiveEquipment ??= []).push({ name, serial });
+  });
+}
+
 export async function parseActWorkbook(buffer: Buffer): Promise<ActWorkbookEntry[]> {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(new Uint8Array(buffer).buffer);
   const entries = new Map<string, ActWorkbookEntry>();
 
-  for (const sheet of workbook.worksheets) {
-    if (sheet.state !== "visible") continue;
+  const defectiveSheet = workbook.worksheets.find((sheet) => normalizeHeader(sheet.name) === defectiveEquipmentSheet);
+  const mainSheet = workbook.worksheets.find((sheet) => normalizeHeader(sheet.name) === primaryActSheet);
+  const mainCandidates = mainSheet ? [mainSheet] : workbook.worksheets.filter((sheet) => sheet !== defectiveSheet && sheet.state === "visible");
+  for (const sheet of mainCandidates) {
     let headers: Map<string, number> | undefined;
     sheet.eachRow((row) => {
       if (!headers) {
-        const columns = new Map<string, number>();
-        row.eachCell((cell, column) => {
-          columns.set(normalizeHeader(cell.text), column);
-        });
+        const columns = readHeaders(row);
         if (columns.has("№") && columns.has("id ус")) headers = columns;
         return;
       }
@@ -183,6 +220,8 @@ export async function parseActWorkbook(buffer: Buffer): Promise<ActWorkbookEntry
           : read(header);
       }));
     });
+    if (headers) break;
   }
+  if (defectiveSheet && entries.size) addDefectiveEquipment(defectiveSheet, entries);
   return [...entries.values()];
 }

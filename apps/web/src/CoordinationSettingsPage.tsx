@@ -62,6 +62,9 @@ function renderExample(source: string, html = false, variables?: ActVariables, c
   return source.replace(/{{([A-Za-z]+)}}/g, (token, key: string) => {
     if (variables && html && key === "equipmentTable") return equipmentTableExample;
     if (variables && key === "powerSupplyLocation") return "Расположение БП смотрите в отчете по АВР.";
+    if (variables && html && key === "defectiveEquipment") {
+      return "В процессе проведения работ была выявлена неработоспособность полученного для АВР:<br>1 - Оптический модуль с SN SN-001";
+    }
     if (variables && key === "coverage") {
       const bold = (value: string) => html ? "<strong>" + actMailTemplateHtml(value, "text") + "</strong>" : value;
       const contract = variables.pgsoContractNumber?.replace(/^№\s*/, "") || "…";
@@ -104,6 +107,7 @@ function TemplateFieldPicker({ disabled, label, onInsert, isActs = false, body =
       {fields.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       {isActs && body && <option value="equipmentTable">Таблица оборудования (из XLSM)</option>}
       {isActs && body && <option value="powerSupplyLocation">Расположение БП (при замене)</option>}
+      {isActs && body && <option value="defectiveEquipment">Неисправный ЗИП (из Excel)</option>}
     </select>
   );
 }

@@ -493,11 +493,14 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
             return reply.code(422).send({ error: "Для выбранного АВР нет строк с отметкой «Замена не потребовалась»." });
           }
           if (path === equipmentReturnMailPath) {
-            const recipient = await loadActRecipient(prisma);
-            const mail = returnMailTemplate(entry, recipient);
+            const [recipient, draft, addressDraft] = await Promise.all([
+              loadActRecipient(prisma), loadActLetterDraft(prisma, actId, "act"),
+              loadActLetterAddressDraft(prisma, actId, "act")
+            ]);
+            const mail = draft ?? returnMailTemplate(entry, recipient);
             return {
               subject: mail.subject, body: "text" in mail ? `<p>${escapeHtml(mail.text ?? "").replace(/\r?\n/g, "<br>")}</p>` : mail.body,
-              fileName: filename, siteNumber: entry.siteNumber, recipients: recipient ? [recipient.email] : [], ccRecipients: [],
+              fileName: filename, siteNumber: entry.siteNumber, recipients: recipient ? [recipient.email] : [], ccRecipients: [], addressDraft,
               extracted: { avrNumber: entry.avrNumber, site: entry.siteNumber, equipmentCount: entry.returnEquipment.length, stepsCount: 0 }, warnings: []
             };
           }
@@ -650,7 +653,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
     };
     app.post(`${prefix}/preview`, previewAccess, isActs ? guardActStorageWrite(preview) : preview);
     if (isActs) {
-      app.put(`${prefix}/saved/:id/letter-addresses`, { preHandler: writeAccess, bodyLimit: 32 * 1024 }, guardActStorageWrite(async (request, reply) => {
+      const saveAddresses = (kind: "act" | "letter") => guardActStorageWrite(async (request, reply) => {
         const params = z.object({ id: savedActIdSchema }).safeParse(request.params);
         const draft = actLetterAddressDraftSchema.safeParse(request.body);
         if (!params.success || !draft.success) return reply.code(400).send({ error: "Проверьте поля «Кому» и «Копия»." });
@@ -659,12 +662,15 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           if (!await prisma.coordinationAct.findUnique({ where: { id }, select: { id: true } })) {
             return reply.code(404).send({ error: "Сохранённый АВР не найден." });
           }
-          await saveActLetterAddressDraft(prisma, id, draft.data);
+          await saveActLetterAddressDraft(prisma, id, draft.data, kind);
           return reply.code(204).send();
         } catch (error) {
           return savedActFailure(app, prisma, reply, error, "Не удалось сохранить адресатов письма.");
         }
-      }));
+      });
+      const addressWriteAccess = { preHandler: writeAccess, bodyLimit: 32 * 1024 };
+      app.put(`${prefix}/saved/:id/letter-addresses`, addressWriteAccess, saveAddresses("letter"));
+      app.put(`${prefix}/saved/:id/return-letter-addresses`, addressWriteAccess, saveAddresses("act"));
       app.get(`${prefix}/defaults`, { preHandler: readAccess }, async () => ({
         ...await loadActDefaults(prisma),
         defaultMailHtml: equipmentReturnMailBody
@@ -708,10 +714,11 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       app.post(equipmentReturnPath, previewAccess, preview);
       app.post(equipmentReturnPreviewPath, previewAccess, preview);
       app.post(equipmentReturnMailPath, previewAccess, preview);
-      app.put(`${prefix}/saved/:id/letter-draft`, {
+      const letterDraftWriteAccess = {
         preHandler: [writeAccess, rateLimitPerUser(previewRateLimit)],
         bodyLimit: 3 * 1024 * 1024
-      }, async (request, reply) => {
+      };
+      const saveDraft = (kind: "act" | "letter") => async (request: FastifyRequest, reply: FastifyReply) => {
         const params = z.object({ id: savedActIdSchema }).safeParse(request.params);
         const draft = actLetterDraftSchema.safeParse(request.body);
         if (!params.success || !draft.success) {
@@ -728,15 +735,17 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           if (!await prisma.coordinationAct.findUnique({ where: { id }, select: { id: true } })) {
             return reply.code(404).send({ error: "Сохранённый АВР не найден." });
           }
-          const act = await saveActLetterDraft(prisma, id, { subject: draft.data.subject, body });
-          annotateLog(request, { message: "Сохранено письмо АВР.", details: { actId: id } });
+          const act = await saveActLetterDraft(prisma, id, { subject: draft.data.subject, body }, kind);
+          annotateLog(request, { message: kind === "act" ? "Сохранено письмо с актом возврата." : "Сохранено письмо АВР.", details: { actId: id } });
           return { act };
         } catch (error) {
           return savedActFailure(app, prisma, reply, error, "Не удалось сохранить письмо АВР.");
         } finally {
           activeActActions.delete(id);
         }
-      });
+      };
+      app.put(`${prefix}/saved/:id/letter-draft`, letterDraftWriteAccess, saveDraft("letter"));
+      app.put(`${prefix}/saved/:id/return-letter-draft`, letterDraftWriteAccess, saveDraft("act"));
       app.post(equipmentReturnSendPath, { preHandler: [writeAccess, rateLimitPerUser(sendLetterRateLimit)], bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
         const selection = savedActFieldsSchema.safeParse(request.body);
         if (!selection.success) return reply.code(400).send({ error: "Выберите сохранённый АВР." });
@@ -889,19 +898,22 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       const batchSelectionSchema = z.object({ actIds: z.array(savedActIdSchema).min(1) });
       const splitAddresses = (value: string) => value.split(/[;,\r\n]+/).map((address) => address.trim()).filter(Boolean);
       async function resolveBatchAddresses(ids: string[], defaultAddress?: string) {
+        const resolveAddresses = async (id: string, kind: "act" | "letter") => {
+          const draft = await loadActLetterAddressDraft(prisma, id, kind);
+          return draft
+            ? { recipients: splitAddresses(draft.to), cc: splitAddresses(draft.cc) }
+            : { recipients: defaultAddress ? [defaultAddress] : [], cc: [] };
+        };
         const rows = [];
         for (const id of new Set(ids)) {
           const saved = await loadSavedAct(prisma, id);
-          const returnTo = saved && !saved.actSentAt && saved.entry.returnEquipment.length ? defaultAddress ?? null : undefined;
+          const returnAct = saved && !saved.actSentAt && saved.entry.returnEquipment.length ? await resolveAddresses(id, "act") : undefined;
           let letter: { recipients: string[]; cc: string[] } | undefined;
           if (saved && !saved.letterSentAt &&
               (readActLetterRows(saved.entry).rowCount || await loadActLetterDraft(prisma, id))) {
-            const draft = await loadActLetterAddressDraft(prisma, id);
-            letter = draft
-              ? { recipients: splitAddresses(draft.to), cc: splitAddresses(draft.cc) }
-              : { recipients: defaultAddress ? [defaultAddress] : [], cc: [] };
+            letter = await resolveAddresses(id, "letter");
           }
-          rows.push({ id, returnTo, letter });
+          rows.push({ id, returnAct, letter });
         }
         return { rows, revision: createHash("sha256").update(JSON.stringify(rows)).digest("hex") };
       }
@@ -942,7 +954,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
 
           const results = [];
           let skipped = 0;
-          for (const { id, letter: addresses } of addressRows) {
+          for (const { id, returnAct, letter: addresses } of addressRows) {
             const result = { id, sent: 0, errors: [] as string[], warnings: [] as string[], act: undefined as Awaited<ReturnType<typeof recordActDelivery>> | undefined };
             results.push(result);
             let saved: Awaited<ReturnType<typeof loadSavedAct>>;
@@ -968,8 +980,16 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
               const label = kind === "act" ? "Акт возврата" : "Письмо АВР";
               try {
                 if (kind === "act") {
-                  if (!recipient) {
-                    result.errors.push(`${label} — выберите активного получателя в настройках актирования.`);
+                  if (!returnAct) {
+                    skipped++;
+                    continue;
+                  }
+                  const mail = await loadActLetterDraft(prisma, id, "act") ?? returnMailTemplate(entry, recipient);
+                  const delivery = sendReturnActMailSchema.safeParse({
+                    subject: mail.subject, body: "text" in mail ? mail.text : mail.body, ...returnAct
+                  });
+                  if (!delivery.success) {
+                    result.errors.push(`${label} — ${delivery.error.issues[0]?.message ?? "проверьте данные письма."}`);
                     continue;
                   }
                   let document: Buffer;
@@ -985,7 +1005,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                     result.errors.push("Не удалось сформировать акт возврата оборудования.");
                     continue;
                   }
-                  await sendReturnMail(entry, document, returnMailTemplate(entry, recipient), [recipient.email], [], smtp);
+                  await sendReturnMail(entry, document, mail, delivery.data.recipients, delivery.data.cc, smtp);
                 } else {
                   const draft = await loadActLetterDraft(prisma, id);
                   if (!addresses) {

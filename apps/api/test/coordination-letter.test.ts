@@ -128,3 +128,42 @@ test("builds all three act letter variants from workbook rows requiring replacem
   assert.equal(readActLetterRows(entries[3]).rowCount, 0);
   assert.equal(readActLetterRows(entries[4]).coverage, undefined);
 });
+
+test("reads defective replacement equipment only for acts on the primary worksheet", async () => {
+  const { default: ExcelJS } = await import("exceljs");
+  const { parseActWorkbook, readActLetterRows } = await import("../src/modules/coordination/letter-xlsx.js");
+  const workbook = new ExcelJS.Workbook();
+  const main = workbook.addWorksheet("2026 г");
+  main.addRows([
+    ["№", "ID УС", "Наименование оборудования"],
+    ["802", "001", "Основное оборудование"],
+    ["802", "002", "Другая площадка"],
+    ["803", "003", "АВР без неисправного ЗИП"]
+  ]);
+  const defective = workbook.addWorksheet("Получ-е для АВР неиспр ЗИП");
+  defective.addRows([
+    ["Перечень неисправного ЗИП"],
+    ["№ АВР", "ID УС", "Наименование оборудования", "S/N НЕИСПРАВНОГО предоставленного для замены "],
+    ["802", "001", "Модуль <A>", 7],
+    ["802", "001", "Кабель & разъём", "Z-2"],
+    ["802", "002", "Модуль другой площадки", "Z-3"],
+    ["802", "", "Нельзя определить площадку", "Z-4"],
+    ["804", "004", "АВР отсутствует на основном листе", "Z-5"]
+  ]);
+  defective.getCell("D3").numFmt = "0000";
+  workbook.addWorksheet("Архив").addRows([["№", "ID УС"], ["805", "005"]]);
+
+  const entries = await parseActWorkbook(Buffer.from(await workbook.xlsx.writeBuffer()));
+  assert.deepEqual(entries.map(({ avrNumber, siteNumber }) => [avrNumber, siteNumber]),
+    [["802", "001"], ["802", "002"], ["803", "003"]]);
+  assert.equal(entries[0].workRows.length, 1);
+  assert.deepEqual(readActLetterRows(entries[1]).defectiveEquipment, [{ name: "Модуль другой площадки", serial: "Z-3" }]);
+  const render = (entry: typeof entries[number]) => buildLetter({
+    avrNumber: entry.avrNumber, site: entry.siteNumber, equipment: [], steps: []
+  }, entry, {
+    subject: "{{avrNumber}}",
+    body: "<p>Текст письма.</p><div>{{defectiveEquipment}}</div>"
+  }, undefined, readActLetterRows(entry)).body;
+  assert.equal(render(entries[0]), "<p>Текст письма.</p><div>В процессе проведения работ была выявлена неработоспособность полученного для АВР:<br>1 - Модуль &lt;A&gt; с SN 0007<br>2 - Кабель &amp; разъём с SN Z-2</div>");
+  assert.equal(render(entries[2]), "<p>Текст письма.</p>");
+});

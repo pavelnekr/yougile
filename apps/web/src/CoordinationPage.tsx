@@ -70,7 +70,8 @@ type BatchDelivery = {
   warnings: string[];
 };
 type BatchResult = { sent: number; skipped: number; results: BatchDelivery[] };
-type BatchAddressRow = { id: string; returnTo?: string | null; letter?: { recipients: string[]; cc: string[] } };
+type BatchMailAddresses = { recipients: string[]; cc: string[] };
+type BatchAddressRow = { id: string; returnAct?: BatchMailAddresses; letter?: BatchMailAddresses };
 type BatchSelection = { actIds: string[]; revision: string; rows: BatchAddressRow[] };
 type CoordinationWorkStep = "summary" | "preview" | "equipment-return-act" | "equipment-return-act/preview" | "equipment-return-act/mail";
 type ActWorkSummary = ActWorkbookOption & {
@@ -143,6 +144,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const apiPrefix = isActs ? "/api/coordination/acts" : "/api/coordination";
   const title = isActs ? "Актирование АВР" : "Согласование АВР";
   const isReturnMail = actScenario === "Акт возврата оборудования";
+  const letterSettingPrefix = isReturnMail ? "return-letter" : "letter";
   const showLetter = !isActs || Boolean(actScenario);
   const letterType = isActs ? "актирования" : "согласования";
   const settingsLabel = `Настройки ${letterType} АВР`;
@@ -242,14 +244,14 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [addressSaveError, setAddressSaveError] = useState("");
   const addressSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const currentAddresses = JSON.stringify({ to: recipientInput, cc: ccInput });
-  const canPersistAddresses = Boolean(isActs && !isReturnMail && canSendAct && preview && documentAct);
+  const canPersistAddresses = Boolean(isActs && canSendAct && preview && documentAct);
   const addressDraftChanged = canPersistAddresses && currentAddresses !== savedAddresses;
   const persistAddresses = useCallback(() => {
     if (!documentAct || !canPersistAddresses) return Promise.resolve();
     const actId = documentAct.id;
     const operation = addressSaveQueue.current.catch(() => {}).then(async () => {
       if (savedAddressesRef.current === currentAddresses) return;
-      const response = await apiFetch(`${apiPrefix}/saved/${actId}/letter-addresses`, {
+      const response = await apiFetch(`${apiPrefix}/saved/${actId}/${letterSettingPrefix}-addresses`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: currentAddresses
       });
       if (!response.ok) {
@@ -262,7 +264,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     });
     addressSaveQueue.current = operation;
     return operation;
-  }, [apiPrefix, documentAct, canPersistAddresses, currentAddresses]);
+  }, [apiPrefix, documentAct, canPersistAddresses, currentAddresses, letterSettingPrefix]);
 
   const saveAddressesInBackground = useCallback(() => {
     void persistAddresses().catch((reason) => setAddressSaveError(errorMessage(reason)));
@@ -278,7 +280,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [savedLetterContent, setSavedLetterContent] = useState<{ subject: string; body: string } | null>(null);
   const [savingLetterContent, setSavingLetterContent] = useState(false);
   const [letterContentNotice, setLetterContentNotice] = useState("");
-  const letterContentChanged = Boolean(isActs && !isReturnMail && preview && savedLetterContent &&
+  const letterContentChanged = Boolean(isActs && preview && savedLetterContent &&
     (preview.subject !== savedLetterContent.subject || preview.body !== savedLetterContent.body));
   const [bodyRevision, setBodyRevision] = useState(0);
   const [tableToolbar, setTableToolbar] = useState<TableToolbarState | null>(null);
@@ -659,7 +661,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const persistLetterContent = async (content: { subject: string; body: string }) => {
     if (!documentAct || !canSendAct) return;
-    const response = await apiFetch(`${apiPrefix}/saved/${documentAct.id}/letter-draft`, {
+    const response = await apiFetch(`${apiPrefix}/saved/${documentAct.id}/${letterSettingPrefix}-draft`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ subject: content.subject, body: content.body })
     });
@@ -1249,15 +1251,16 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
           }}>
           <p>Выбрано АВР: <strong>{batchConfirmation.actIds.length}</strong></p>
           <ul className="coordination-confirm-recipients">
-            {batchConfirmation.rows.map(({ id, returnTo, letter }) => {
+            {batchConfirmation.rows.map(({ id, returnAct, letter }) => {
               const act = savedActs.find((item) => item.id === id);
               return (
                 <li key={id}>
                   <strong>{act ? `АВР №${act.avrNumber}, площадка ${act.siteNumber}` : "АВР"}</strong>
-                  {returnTo !== undefined && <div>Акт возврата → {returnTo ?? "Получатель не указан"}</div>}
+                  {returnAct && <div>Акт возврата → {returnAct.recipients.join("; ") || "Получатели не указаны"}</div>}
+                  {returnAct && returnAct.cc.length > 0 && <div>Копия акта возврата → {returnAct.cc.join("; ")}</div>}
                   {letter && <div>Письмо АВР → {letter.recipients.join("; ") || "Получатели не указаны"}</div>}
                   {letter && letter.cc.length > 0 && <div>Копия письма → {letter.cc.join("; ")}</div>}
-                  {returnTo === undefined && !letter && <div>Нет писем к отправке</div>}
+                  {!returnAct && !letter && <div>Нет писем к отправке</div>}
                 </li>
               );
             })}
@@ -1285,7 +1288,15 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       {documentAct && actScenario === "Акт возврата оборудования" && (
         documentAct.returnEquipmentCount > 0 ? (
           <>
-            <section className="panel coordination-form-panel" aria-label="Акт возврата">
+            <section className="panel coordination-form-panel" aria-labelledby="equipment-return-attachment-title">
+              <header className="equipment-return-attachment-heading">
+                <h3 id="equipment-return-attachment-title">Акт прикреплён к письму</h3>
+                <p>
+                  {canSendAct
+                    ? "Файл DOCX можно просмотреть, отредактировать или скачать. Чтобы заменить его, загрузите новую версию."
+                    : "Файл DOCX можно просмотреть или скачать."}
+                </p>
+              </header>
               <div className="coordination-preview-actions equipment-return-act-actions">
                 <button type="button" className="outline-button" aria-expanded={returnPreviewOpen && !returnEditor} aria-controls="equipment-return-act-preview"
                   disabled={busy || Boolean(returnEditor)} onClick={() => {
@@ -1451,7 +1462,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                     )}
                   </div>
                 ))}
-                <p className="coordination-address-hint"><Mail size={13} /> {isReturnMail ? "Проверьте получателей перед отправкой акта." : isActs
+                <p className="coordination-address-hint"><Mail size={13} /> {isActs
                   ? "Адреса сохраняются автоматически для этого АВР."
                   : "В «Кому» подставлены адреса площадки, а в «Копию» — адреса из настроек, региона и подрядчика. Проверьте получателей перед отправкой."}{!smtpReady && " SMTP не настроен — отправка недоступна."}</p>
               </div>
@@ -1585,7 +1596,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               )}
 
               <div className="coordination-preview-actions">
-                {isActs && !isReturnMail && canSendAct && (
+                {isActs && canSendAct && (
                   <button type="button" className="outline-button" disabled={busy || !letterContentChanged || !preview.subject.trim() || !preview.body.trim()}
                     onClick={() => void saveLetterContent()}>
                     {savingLetterContent ? "Сохраняем…" : "Сохранить письмо"}

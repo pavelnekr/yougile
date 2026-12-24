@@ -312,6 +312,34 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.equal(mails.at(-1)?.to, changed.to);
   assert.equal(mails.at(-1)?.cc, changed.cc);
   assert.deepEqual(mails.at(-1)?.attachments?.[0].content, overridden.rawPayload);
+  const returnAddresses = { to: "return@example.test", cc: "return-copy@example.test" };
+  const returnDraft = { subject: "Saved return subject", body: "<p><strong>Saved return message</strong></p>" };
+  const savedReturnAddresses = await server.inject({
+    method: "PUT", url: `${prefix}/saved/${id}/return-letter-addresses`, payload: returnAddresses
+  });
+  assert.equal(savedReturnAddresses.statusCode, 204, savedReturnAddresses.body);
+  const savedReturnDraft = await server.inject({
+    method: "PUT", url: `${prefix}/saved/${id}/return-letter-draft`, payload: returnDraft
+  });
+  assert.equal(savedReturnDraft.statusCode, 200, savedReturnDraft.body);
+  assert.equal(savedReturnDraft.json().act.actSentAt, null);
+  assert.ok(savedReturnDraft.json().act.letterSentAt);
+  const reopenedReturn = await server.inject({
+    method: "POST", url: `${prefix}/equipment-return-act/mail`, payload: { actId: id }, headers: secondOperator
+  });
+  assert.equal(reopenedReturn.json().subject, returnDraft.subject);
+  assert.equal(reopenedReturn.json().body, returnDraft.body);
+  assert.deepEqual(reopenedReturn.json().addressDraft, returnAddresses);
+  const returnPlan = await batchPlan();
+  assert.deepEqual(returnPlan.rows, [{ id, returnAct: { recipients: [returnAddresses.to], cc: [returnAddresses.cc] } }]);
+  const returnBatch = await batchSend(returnPlan.revision);
+  assert.equal(returnBatch.statusCode, 200, returnBatch.body);
+  assert.equal(returnBatch.json().sent, 1);
+  assert.equal(mails.at(-1)?.subject, returnDraft.subject);
+  assert.equal(mails.at(-1)?.html, returnDraft.body);
+  assert.equal(mails.at(-1)?.to, returnAddresses.to);
+  assert.equal(mails.at(-1)?.cc, returnAddresses.cc);
+  assert.deepEqual(mails.at(-1)?.attachments?.[0].content, overridden.rawPayload);
   const deleteAct = (headers?: Record<string, string>) => server.inject({
     method: "DELETE", url: `${prefix}/saved`, payload: { actIds: [id, id] }, headers
   });

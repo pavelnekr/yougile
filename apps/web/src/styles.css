@@ -1605,6 +1605,8 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .equipment-return-preview { min-width: 0; border: 1px solid var(--coordination-line); border-radius: 8px; padding: 14px; }
 .equipment-return-preview h3 { margin: 0 0 8px; font-size: 14px; }
 .equipment-return-preview-frame { display: block; width: 100%; height: clamp(380px, 67vh, 720px); margin-top: 12px; border: 1px solid #e9edf3; border-radius: 6px; background: white; }
+.equipment-return-attachment-heading h3 { margin: 0; color: var(--ink); font-size: 14px; }
+.equipment-return-attachment-heading p { margin: 4px 0 0; color: color-mix(in srgb, var(--ink) 70%, var(--muted)); font-size: 12px; line-height: 1.5; }
 .equipment-return-act-actions, .equipment-return-act-send { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
 .equipment-return-document-editor { display: grid; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .equipment-return-document-editor :is(h3, p) { margin: 0; }
