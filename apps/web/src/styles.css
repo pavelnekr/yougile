@@ -2455,19 +2455,14 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   align-items: center;
   gap: 14px;
   margin: 0 0 17px;
-  padding: clamp(16px, 2.5cqi, 26px);
-  border-radius: 13px;
-  background: #182d4b;
+  padding-block: clamp(16px, 2.5cqi, 26px);
 }
 .portal-config-hero .section-hero-icon {
   width: 44px;
   height: 44px;
-  border: 1px solid #52749f;
-  color: #e4efff;
-  background: #28466d;
 }
-.portal-config-hero h1 { margin: 0 0 4px; color: #fff; font-size: clamp(20px, 3cqi, 28px); line-height: 1.14; }
-.portal-config-hero p { color: #c4d5e9; font-size: 13px; }
+.portal-config-hero h1 { margin: 0 0 4px; font-size: clamp(20px, 3cqi, 28px); line-height: 1.14; }
+.portal-config-hero p { font-size: 13px; }
 
 .portal-config-layout {
   display: grid;
