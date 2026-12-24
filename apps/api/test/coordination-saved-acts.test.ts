@@ -295,6 +295,23 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
 
   const attachedAgain = await server.inject({ method: "POST", url: filesPath, ...attachment });
   assert.equal(attachedAgain.statusCode, 200, attachedAgain.body);
+  const returnMail = await server.inject({
+    method: "POST", url: `${prefix}/equipment-return-act/mail`, payload: { actId: id }, headers: secondOperator
+  });
+  assert.equal(returnMail.statusCode, 200, returnMail.body);
+  assert.match(returnMail.json().subject, /возврат/);
+  assert.ok(returnMail.json().body);
+  const editedReturnMail = await server.inject({
+    method: "POST", url: `${prefix}/equipment-return-act/send`, headers: secondOperator,
+    payload: { actId: id, subject: "Edited return", body: "<p><strong>Edited return message</strong></p>",
+      recipients: [changed.to], cc: [changed.cc] }
+  });
+  assert.equal(editedReturnMail.statusCode, 200, editedReturnMail.body);
+  assert.equal(mails.at(-1)?.subject, "Edited return");
+  assert.equal(mails.at(-1)?.html, "<p><strong>Edited return message</strong></p>");
+  assert.equal(mails.at(-1)?.to, changed.to);
+  assert.equal(mails.at(-1)?.cc, changed.cc);
+  assert.deepEqual(mails.at(-1)?.attachments?.[0].content, overridden.rawPayload);
   const deleteAct = (headers?: Record<string, string>) => server.inject({
     method: "DELETE", url: `${prefix}/saved`, payload: { actIds: [id, id] }, headers
   });

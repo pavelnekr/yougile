@@ -108,7 +108,7 @@ function stripTags(html: string): string {
 }
 
 /** Экранирует текст перед вставкой в HTML письма. */
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

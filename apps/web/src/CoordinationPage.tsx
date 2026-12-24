@@ -72,7 +72,7 @@ type BatchDelivery = {
 type BatchResult = { sent: number; skipped: number; results: BatchDelivery[] };
 type BatchAddressRow = { id: string; returnTo?: string | null; letter?: { recipients: string[]; cc: string[] } };
 type BatchSelection = { actIds: string[]; revision: string; rows: BatchAddressRow[] };
-type CoordinationWorkStep = "summary" | "preview" | "equipment-return-act" | "equipment-return-act/preview" | "equipment-return-act/send";
+type CoordinationWorkStep = "summary" | "preview" | "equipment-return-act" | "equipment-return-act/preview" | "equipment-return-act/mail";
 type ActWorkSummary = ActWorkbookOption & {
   region: string;
   columns: string[];
@@ -142,7 +142,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     : ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   const apiPrefix = isActs ? "/api/coordination/acts" : "/api/coordination";
   const title = isActs ? "Актирование АВР" : "Согласование АВР";
-  const showLetter = !isActs || actScenario === "Формирование письма АВР";
+  const isReturnMail = actScenario === "Акт возврата оборудования";
+  const showLetter = !isActs || Boolean(actScenario);
   const letterType = isActs ? "актирования" : "согласования";
   const settingsLabel = `Настройки ${letterType} АВР`;
   const [config, setConfig] = useState<CoordinationConfig | null>(null);
@@ -225,7 +226,6 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [actSummary, setActSummary] = useState<ActWorkSummary | null>(null);
   const [returnPreviewOpen, setReturnPreviewOpen] = useState(false);
   const [returnPreviewHtml, setReturnPreviewHtml] = useState("");
-  const [returnSentRecipient, setReturnSentRecipient] = useState("");
   const [returnEditor, setReturnEditor] = useState<{ draft: string | null; html: string; revision: string } | null>(null);
   const [returnDocumentAction, setReturnDocumentAction] = useState<"load" | "save" | "upload" | null>(null);
   const [returnDocumentNotice, setReturnDocumentNotice] = useState("");
@@ -242,7 +242,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [addressSaveError, setAddressSaveError] = useState("");
   const addressSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const currentAddresses = JSON.stringify({ to: recipientInput, cc: ccInput });
-  const canPersistAddresses = Boolean(isActs && canSendAct && preview && documentAct);
+  const canPersistAddresses = Boolean(isActs && !isReturnMail && canSendAct && preview && documentAct);
   const addressDraftChanged = canPersistAddresses && currentAddresses !== savedAddresses;
   const persistAddresses = useCallback(() => {
     if (!documentAct || !canPersistAddresses) return Promise.resolve();
@@ -278,7 +278,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [savedLetterContent, setSavedLetterContent] = useState<{ subject: string; body: string } | null>(null);
   const [savingLetterContent, setSavingLetterContent] = useState(false);
   const [letterContentNotice, setLetterContentNotice] = useState("");
-  const letterContentChanged = Boolean(isActs && preview && savedLetterContent &&
+  const letterContentChanged = Boolean(isActs && !isReturnMail && preview && savedLetterContent &&
     (preview.subject !== savedLetterContent.subject || preview.body !== savedLetterContent.body));
   const [bodyRevision, setBodyRevision] = useState(0);
   const [tableToolbar, setTableToolbar] = useState<TableToolbarState | null>(null);
@@ -299,7 +299,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const hoverTableRef = useRef<HTMLTableElement | null>(null);
   const hoverRowRef = useRef<HTMLTableRowElement | null>(null);
   const hoverCellRef = useRef<HTMLTableCellElement | null>(null);
-  const stepKey = showLetter && sent ? "sent" : showPreview ? "preview" : null;
+  const stepKey = showLetter && sent ? "sent" : showPreview && !isReturnMail ? "preview" : null;
   useStepScroll(stepKey, stepKey === "sent" ? sentStepRef : previewStepRef);
 
   useEffect(() => {
@@ -373,7 +373,6 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setAttachmentDraftNotice("");
     setReturnPreviewOpen(false);
     setReturnPreviewHtml("");
-    setReturnSentRecipient("");
     setReturnEditor(null);
     setReturnDocumentNotice("");
   };
@@ -473,7 +472,6 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         setReturnPreviewHtml(data.html);
         setReturnPreviewOpen(true);
         setReturnEditor(null);
-        setReturnSentRecipient("");
         setReturnDocumentNotice(action === "upload" ? "Акт загружен." : "Изменения акта сохранены.");
       } else {
         throw new Error("Сервер вернул неполные данные акта.");
@@ -564,19 +562,18 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     if (busy || (isActs ? !selectedAct : !canBuild)) return;
     setPendingStep(step);
     setError("");
-    if (step === "summary" || step === "preview") {
+    if (step === "summary" || step === "preview" || step === "equipment-return-act/mail") {
       setPreview(null);
       setSent(null);
     }
     if (step === "summary") setActSummary(null);
-    if (step === "equipment-return-act/send") setReturnSentRecipient("");
     try {
       let request: RequestInit;
       if (selectedAct) {
         request = {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ actId: selectedAct.id, recipient: step === "equipment-return-act/send" ? config?.actRecipient?.email : undefined })
+          body: JSON.stringify({ actId: selectedAct.id })
         };
       } else {
         if (!file) return;
@@ -589,10 +586,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       }
       const response = await apiFetch(`${apiPrefix}/${step}`, request);
       if (!response.ok) {
-        const data = await response.json() as { error?: string; actRecipient?: ActRecipient | null };
-        if (step === "equipment-return-act/send" && data.actRecipient !== undefined) {
-          setConfig((previous) => previous && { ...previous, actRecipient: data.actRecipient });
-        }
+        const data = await response.json() as { error?: string };
         throw new Error(data.error ?? "Не удалось выполнить запрос.");
       }
       if (step === "equipment-return-act" && selectedAct) {
@@ -607,12 +601,6 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       if (step === "equipment-return-act/preview") {
         const data = await response.json() as { html: string };
         setReturnPreviewHtml(data.html);
-        return;
-      }
-      if (step === "equipment-return-act/send") {
-        const data = await response.json() as { recipient: string } & ActDelivery;
-        setReturnSentRecipient(data.recipient);
-        applyDelivery(data);
         return;
       }
       if (step === "summary") {
@@ -705,7 +693,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   };
 
   const sendLetter = async () => {
-    if (!preview || sending || savingLetterContent || loadingAttachmentDraft || savingAttachmentDraft || (isActs && (!documentAct || !canSendAct))) return;
+    if (!preview || sending || (isReturnMail && returnEditor) || savingLetterContent || loadingAttachmentDraft || savingAttachmentDraft || (isActs && (!documentAct || !canSendAct))) return;
     setSending(true);
     setError("");
     try {
@@ -720,7 +708,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         recipients: parseRecipientInput(recipientInput),
         cc: parseRecipientInput(ccInput)
       });
-      const response = await apiFetch(`${apiPrefix}/send`, {
+      const response = await apiFetch(`${apiPrefix}/${isReturnMail ? "equipment-return-act/send" : "send"}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: letter
       });
       const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string } & ActDelivery;
@@ -949,6 +937,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setDocumentAct(option);
     setOpenActScenario(mode);
     if (mode === "Формирование письма АВР") void loadWorkStep("preview", option);
+    else if (option.returnEquipmentCount > 0) void loadWorkStep("equipment-return-act/mail", option);
   };
 
   return (
@@ -1360,24 +1349,11 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 )}
               </div>
             </section>
-            {canSendAct && (
-              <section className="panel coordination-preview-panel" aria-labelledby="equipment-return-send-title">
-                <div className="assignment-panel-heading"><h2 id="equipment-return-send-title">Отправка акта</h2></div>
-                <form className="equipment-return-act-send" onSubmit={(event) => {
-                  event.preventDefault();
-                  if (smtpReady && config?.actRecipient && !busy && !returnEditor) void loadWorkStep("equipment-return-act/send");
-                }}>
-                  <div className="field-label">
-                    <span>Получатель</span>
-                    <strong>{config?.actRecipient ? `${config.actRecipient.name} · ${config.actRecipient.email}` : "Активный сотрудник не выбран"}</strong>
-                  </div>
-                  <button type="submit" className="btn-primary" disabled={busy || Boolean(returnEditor) || !smtpReady || !config?.actRecipient}>
-                    <Send size={15} aria-hidden="true" /> {pendingStep === "equipment-return-act/send" ? "Отправляем…" : "Отправить акт"}
-                  </button>
-                </form>
-                {returnSentRecipient && <p className="coordination-result-body" role="status">Акт отправлен на {returnSentRecipient}.</p>}
-                {!smtpReady && <span className="coordination-form-hint">{configError || "Отправка доступна после настройки SMTP."}</span>}
-              </section>
+            {pendingStep === "equipment-return-act/mail" && <p role="status">Формируем письмо…</p>}
+            {!preview && !sent && error && !busy && (
+              <button type="button" className="outline-button" onClick={() => void loadWorkStep("equipment-return-act/mail")}>
+                <RefreshCw size={15} aria-hidden="true" /> Повторить загрузку письма
+              </button>
             )}
           </>
         ) : <div className="panel coordination-form-panel">Нет позиций с отметкой «Замена не потребовалась».</div>
@@ -1431,8 +1407,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
             <div className="panel coordination-preview-panel" ref={previewStepRef}>
               <div className="assignment-panel-heading">
                 <div>
-                  <h2>{isActs ? "Письмо АВР" : "2. Предпросмотр письма"}</h2>
-                  <p>{preview.fileName} · тему и текст можно отредактировать перед отправкой, а таблицу — дополнить строками и столбцами</p>
+                  <h2>{isReturnMail ? "Письмо с актом возврата" : isActs ? "Письмо АВР" : "2. Предпросмотр письма"}</h2>
+                  <p>{isReturnMail ? "Акт возврата в формате DOCX будет приложен к письму." : `${preview.fileName} · тему и текст можно отредактировать перед отправкой, а таблицу — дополнить строками и столбцами`}</p>
                 </div>
                 <span className="preview-valid-label"><CheckCircle2 size={14} /> Готово к отправке</span>
               </div>
@@ -1475,7 +1451,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                     )}
                   </div>
                 ))}
-                <p className="coordination-address-hint"><Mail size={13} /> {isActs
+                <p className="coordination-address-hint"><Mail size={13} /> {isReturnMail ? "Проверьте получателей перед отправкой акта." : isActs
                   ? "Адреса сохраняются автоматически для этого АВР."
                   : "В «Кому» подставлены адреса площадки, а в «Копию» — адреса из настроек, региона и подрядчика. Проверьте получателей перед отправкой."}{!smtpReady && " SMTP не настроен — отправка недоступна."}</p>
               </div>
@@ -1490,6 +1466,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   value={preview.subject}
                   maxLength={500}
                   disabled={savingLetterContent || sending}
+                  readOnly={isActs && !canSendAct}
                   onChange={(event) => updateSubject(event.target.value)}
                 />
               </label>
@@ -1550,7 +1527,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   <div
                     ref={letterRef}
                     className="coordination-letter coordination-letter-editable"
-                    contentEditable={!sending && !savingLetterContent}
+                    contentEditable={!sending && !savingLetterContent && (!isActs || canSendAct)}
                     suppressContentEditableWarning
                     role="textbox"
                     aria-multiline="true"
@@ -1601,13 +1578,14 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   rows={16}
                   maxLength={750_000}
                   disabled={sending || savingLetterContent}
+                  readOnly={isActs && !canSendAct}
                   onChange={(event) => updateBody(event.target.value)}
                   aria-label="HTML-код письма"
                 />
               )}
 
               <div className="coordination-preview-actions">
-                {isActs && canSendAct && (
+                {isActs && !isReturnMail && canSendAct && (
                   <button type="button" className="outline-button" disabled={busy || !letterContentChanged || !preview.subject.trim() || !preview.body.trim()}
                     onClick={() => void saveLetterContent()}>
                     {savingLetterContent ? "Сохраняем…" : "Сохранить письмо"}
@@ -1615,10 +1593,10 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 )}
                 <button
                   className="btn-primary"
-                  disabled={sending || savingLetterContent || loadingAttachmentDraft || savingAttachmentDraft || (isActs && !canSendAct) || !smtpReady || !preview.subject.trim() || !preview.body.trim()}
+                  disabled={sending || (isReturnMail && (busy || Boolean(returnEditor))) || savingLetterContent || loadingAttachmentDraft || savingAttachmentDraft || (isActs && !canSendAct) || !smtpReady || !preview.subject.trim() || !preview.body.trim()}
                   onClick={() => void sendLetter()}
                 >
-                  {sending ? <><LoaderCircle size={15} className="template-spinner" /> Отправляем…</> : <><Send size={15} /> Отправить письмо</>}
+                  {sending ? <><LoaderCircle size={15} className="template-spinner" /> Отправляем…</> : <><Send size={15} /> {isReturnMail ? "Отправить акт" : "Отправить письмо"}</>}
                 </button>
                 <button className="text-button" disabled={sending} onClick={isActs ? closeActDialog : () => setPreview(null)}>
                   {isActs ? "К сводке" : "Изменить данные"}
@@ -1635,7 +1613,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         <div className="panel coordination-result-panel" ref={sentStepRef}>
           <div className="assignment-panel-heading">
             <div>
-              <h2>Письмо отправлено</h2>
+              <h2>{isReturnMail ? "Акт возврата отправлен" : "Письмо отправлено"}</h2>
               <p>Тема: {sent.subject}</p>
             </div>
             <span className="preview-valid-label"><CheckCircle2 size={14} /> Отправлено</span>

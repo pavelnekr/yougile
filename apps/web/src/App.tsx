@@ -326,7 +326,10 @@ function App() {
     let lastActivityAt = Date.now();
     let lastHeartbeatAt = 0;
     const inactivityLimitMs = 90_000;
-    const recordActivity = () => { lastActivityAt = Date.now(); };
+    const recordActivity = () => {
+      lastActivityAt = Date.now();
+      void sendHeartbeat();
+    };
     const activityEvents: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "input", "scroll", "touchstart"];
     for (const eventName of activityEvents) window.addEventListener(eventName, recordActivity, { passive: true });
     const loadPresence = async () => {

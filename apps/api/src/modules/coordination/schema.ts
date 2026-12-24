@@ -78,6 +78,8 @@ function validateSeparateRecipientLists(value: { recipients: string[]; cc: strin
 
 export const sendActLetterSchema = letterSendFields.extend({ actId: savedActIdSchema })
   .superRefine(validateSeparateRecipientLists);
+export const sendReturnActMailSchema = letterSendFields.pick({ subject: true, body: true, recipients: true, cc: true })
+  .superRefine(validateSeparateRecipientLists);
 export const sendLetterSchema = letterSendFields.extend({
   directoryImportedAt: z.string().datetime("Обновите предпросмотр перед отправкой.")
 }).superRefine(validateSeparateRecipientLists);

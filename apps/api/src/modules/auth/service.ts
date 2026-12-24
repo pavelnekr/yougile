@@ -56,7 +56,7 @@ export const sessionCookieName = "portal_session";
 export type SessionDuration = "short" | "long";
 export const sessionDurations: Record<SessionDuration, number> = {
   short: 12 * 60 * 60 * 1000,
-  long: 30 * 24 * 60 * 60 * 1000
+  long: 5 * 24 * 60 * 60 * 1000
 };
 
 export async function hashPassword(password: string) {
@@ -120,6 +120,7 @@ export async function createSession(
       tokenHash: hashToken(token),
       userId,
       expiresAt,
+      rememberMe: duration === "long",
       userAgent: userAgent?.slice(0, 255) ?? null
     }
   });

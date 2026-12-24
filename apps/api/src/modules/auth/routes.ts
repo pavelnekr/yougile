@@ -12,6 +12,8 @@ import {
   isRegistrationKeyEnabled,
   isRegistrationKeyValid,
   resolveSession,
+  sessionCookieName,
+  sessionDurations,
   setSessionCookie,
   TooManyHashesError,
   verifyPassword
@@ -117,11 +119,17 @@ export async function registerAuthRoutes(app: FastifyInstance, prisma: PrismaCli
   // обычным API-запросам и фоновым опросам открытой вкладки.
   app.post("/api/presence/heartbeat", async (request, reply) => {
     const session = await resolveSession(prisma, request);
-    if (!session || !request.sessionUser?.id) return reply.code(401).send({ error: "Требуется вход в портал." });
-    await prisma.portalSession.updateMany({
-      where: { id: session.id, userId: request.sessionUser.id, expiresAt: { gt: new Date() } },
-      data: { lastSeenAt: new Date() }
+    const token = request.cookies[sessionCookieName];
+    if (!session || !token || request.sessionUser?.id !== session.userId) {
+      return reply.code(401).send({ error: "Требуется вход в портал." });
+    }
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + sessionDurations[session.rememberMe ? "long" : "short"]);
+    const updated = await prisma.portalSession.updateMany({
+      where: { id: session.id, expiresAt: { gt: now, lt: expiresAt } },
+      data: { lastSeenAt: now, expiresAt }
     });
+    if (updated.count) setSessionCookie(reply, token, expiresAt, isSecureRequest(request));
     return reply.code(204).send();
   });
 
