@@ -1058,7 +1058,7 @@ function LtpLandingPage({ onOpenLog, onOpenResources, onOpenMetabase, onOpenShif
           <span className="action-link">Открыть дашборды <ArrowRight size={15} /></span>
         </button>
       </section>
-      <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Портал управления операциями</span></footer>
+      <footer className="page-footer portal-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Портал управления операциями</span></footer>
     </section>
   );
 }
@@ -1094,7 +1094,7 @@ function DapsLandingPage({ onNavigate }: { onNavigate: (section: Section) => voi
           <span className="action-link">Открыть генератор <ArrowRight size={15} /></span>
         </button>
       </section>
-      <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Портал управления операциями</span></footer>
+      <footer className="page-footer portal-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Портал управления операциями</span></footer>
     </section>
   );
 }
@@ -1855,7 +1855,7 @@ function Overview({
         </div>
       </section>
 
-      <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Портал управления операциями</span></footer>
+      <footer className="page-footer portal-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Портал управления операциями</span></footer>
     </>
   );
 }
