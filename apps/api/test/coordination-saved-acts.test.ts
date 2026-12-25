@@ -66,12 +66,6 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
         return { value: settings.get(create.key) };
       },
       create: async ({ data }: { data: { key: string; value: unknown } }) => { settings.set(data.key, data.value); },
-      findMany: async ({ where }: { where: { key: { startsWith: string } } }) => [...settings].filter(([key]) => key.startsWith(where.key.startsWith)).map(([key, value]) => ({ key, value })),
-      updateMany: async ({ where, data }: { where: { key: string; value: { equals: unknown } }; data: { value: unknown } }) => {
-        if (settings.get(where.key) !== where.value.equals) return { count: 0 };
-        settings.set(where.key, data.value);
-        return { count: 1 };
-      },
       deleteMany: async ({ where }: { where: { key: string | { in: string[] }; value?: { equals: unknown } } }) => ({
         count: typeof where.key === "string"
           ? Number(settings.get(where.key) === where.value?.equals && settings.delete(where.key))
@@ -121,7 +115,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
     async sendMail(mail: typeof mails[number]) {
       if (rejectSend) throw new Error("Test SMTP rejected the message");
       mails.push(mail);
-      return { messageId: "test-message", accepted: [mail.to, mail.cc ?? ""].join(", ").split(/,\s*/).filter(Boolean), rejected: [] };
+      return { messageId: "test-message" };
     },
     close() {}
   }));
@@ -165,15 +159,6 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.equal(letter.statusCode, 200, letter.body);
   assert.ok(letter.json().act.letterSentAt);
   assert.equal(letter.json().act.actSentAt, null);
-  assert.ok(letter.json().deliveryStatuses.every((status: { state: string }) => status.state === "smtp_accepted"));
-  const secondHistory = await server.inject({ url: "/api/coordination/mail-deliveries", headers: secondOperator });
-  assert.equal(secondHistory.statusCode, 200, secondHistory.body);
-  assert.equal(secondHistory.json().records.length, 2);
-  assert.ok(secondHistory.json().records.some((record: {statuses: {state:string}[]}) => record.statuses.some(status => status.state === "smtp_accepted")));
-  assert.ok([...settings].filter(([key]) => key.startsWith("coordination:delivery:")).every(([, value]) => typeof value === "string" && value.startsWith("v1:")));
-  const firstHistory = await server.inject({ url: "/api/coordination/mail-deliveries" });
-  assert.equal(firstHistory.statusCode, 200, firstHistory.body);
-  assert.equal(firstHistory.json().records.length, 0);
   const act = await server.inject({ method: "POST", url: `${prefix}/equipment-return-act/send`, payload: { actId: id, recipient } });
   assert.equal(act.statusCode, 200, act.body);
   assert.ok(act.json().act.actSentAt);

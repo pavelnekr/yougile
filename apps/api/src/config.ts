@@ -37,14 +37,7 @@ const envSchema = z.object({
   SMTP_USER: z.string().default(""),
   SMTP_PASSWORD: z.string().default(""),
   // От кого письмо. Пустое значение — берётся SMTP_USER.
-  SMTP_FROM: z.string().trim().default(""),
-  // Фоновая проверка DSN выключена, пока не задан отдельный почтовый ящик.
-  MAIL_DELIVERY_IMAP_HOST: z.string().trim().default(""),
-  MAIL_DELIVERY_IMAP_PORT: z.coerce.number().int().positive().default(993),
-  MAIL_DELIVERY_IMAP_USER: z.string().trim().default(""),
-  MAIL_DELIVERY_IMAP_PASSWORD: z.string().default(""),
-  MAIL_DELIVERY_IMAP_MAILBOX: z.string().trim().min(1).default("INBOX"),
-  MAIL_DELIVERY_RETURN_PATH: z.string().trim().refine(value => !value || z.string().email().safeParse(value).success, "Некорректный адрес для DSN").default("")
+  SMTP_FROM: z.string().trim().default("")
 });
 
 export const config = envSchema.parse(process.env);

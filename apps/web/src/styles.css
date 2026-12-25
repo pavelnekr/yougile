@@ -3870,28 +3870,3 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .app-shell .page-content .admin-employee-row:not(:hover, [aria-current="true"]) {
   background-color: transparent;
 }
-
-/* Статусы SMTP и служебных уведомлений DSN. */
-.mail-delivery-history { padding: 12px 14px; }
-.mail-delivery-history > summary { display: flex; align-items: center; gap: 7px; cursor: pointer; font-weight: 600; }
-.mail-delivery-history > summary::after { content: "+"; margin-left: auto; color: var(--muted); }
-.mail-delivery-history[open] > summary::after { content: "−"; }
-.mail-delivery-history-content { display: grid; gap: 12px; margin-top: 12px; }
-.mail-delivery-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.mail-delivery-heading p { margin: 0; flex: 1 1 220px; }
-.mail-delivery-record { display: grid; gap: 5px; padding-top: 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.mail-delivery-record > small, .mail-delivery-list small { color: var(--muted); }
-.mail-delivery-list { list-style: none; display: grid; gap: 5px; margin: 6px 0; padding: 0; }
-.mail-delivery-list li { border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 4px 8px; }
-.mail-delivery-address { overflow-wrap: anywhere; }
-.mail-delivery-list small { grid-column: 1 / -1; overflow-wrap: anywhere; }
-.mail-delivery-status { border-radius: 5px; padding: 3px 6px; font-size: 10px; font-weight: 600; white-space: normal; }
-.mail-delivery-status[data-state="smtp_accepted"] { color: #38569e; background: #eaf0ff; }
-.mail-delivery-status[data-state="delivered"] { color: #246448; background: #e5f3eb; }
-.mail-delivery-status[data-state="delayed"], .mail-delivery-status[data-state="unknown"] { color: #825404; background: #fff1d6; }
-.mail-delivery-status[data-state="failed"], .mail-delivery-status[data-state="smtp_rejected"] { color: #972f2f; background: #fce5e3; }
-[data-theme="dark"] .mail-delivery-status[data-state="smtp_accepted"] { color: #c3d2ff; background: #293a5e; }
-[data-theme="dark"] .mail-delivery-status[data-state="delivered"] { color: #a8e6c5; background: #203c34; }
-[data-theme="dark"] .mail-delivery-status[data-state="delayed"], [data-theme="dark"] .mail-delivery-status[data-state="unknown"] { color: #ffe4ac; background: #4c3c22; }
-[data-theme="dark"] .mail-delivery-status[data-state="failed"], [data-theme="dark"] .mail-delivery-status[data-state="smtp_rejected"] { color: #ffc3b9; background: #432b30; }
-@media (max-width: 480px) { .mail-delivery-list li { grid-template-columns: minmax(0,1fr); } .mail-delivery-status { justify-self: start; } }

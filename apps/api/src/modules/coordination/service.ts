@@ -1,7 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import mammoth from "mammoth";
 import nodemailer from "nodemailer";
-import { recipientDeliveryFromSmtp, type RecipientDelivery } from "./delivery-status.js";
 import sanitizeHtml from "sanitize-html";
 import { config } from "../../config.js";
 import { decryptSmtpPassword, encryptSmtpPassword } from "../../integrations/yougile/token-crypto.js";
@@ -282,7 +281,6 @@ export async function buildLetterFromDocx(buffer: Buffer, fields: PreviewFields,
 export type SendResult = {
   messageId: string | null;
   recipientCount: number;
-  deliveryStatuses: RecipientDelivery[];
 };
 
 export type MailAttachment = { filename: string; content: Buffer; contentType: string; cid?: string };
@@ -310,8 +308,7 @@ export async function sendLetter(
   recipients: string[],
   cc: string[],
   settings: SmtpSettings,
-  attachments: MailAttachment[] = [],
-  trackingId?: string
+  attachments: MailAttachment[] = []
 ): Promise<SendResult> {
   if (!isSmtpConfigured(settings)) {
     throw new Error("SMTP не настроен: укажите SMTP_HOST в настройках портала.");
@@ -338,21 +335,10 @@ export async function sendLetter(
       to: recipients.join(", "),
       ...(cc.length > 0 ? { cc: cc.join(", ") } : {}),
       subject: letter.subject,
-      ...(trackingId && config.MAIL_DELIVERY_IMAP_HOST && config.MAIL_DELIVERY_IMAP_USER && config.MAIL_DELIVERY_IMAP_PASSWORD ? {
-        headers: { "X-Portal-Delivery-ID": trackingId },
-        dsn: { id: trackingId, return: "headers" as const, notify: ["success", "failure", "delay"] as const },
-        ...(config.MAIL_DELIVERY_RETURN_PATH ? {
-          envelope: { from: config.MAIL_DELIVERY_RETURN_PATH, to: [...recipients, ...cc] }
-        } : {})
-      } : {}),
       ...("text" in letter ? { text: letter.text } : { html: letter.body }),
       ...(attachments.length ? { attachments } : {})
     });
-    return {
-      messageId: info.messageId ?? null,
-      recipientCount: recipients.length,
-      deliveryStatuses: recipientDeliveryFromSmtp(recipients, cc, info)
-    };
+    return { messageId: info.messageId ?? null, recipientCount: recipients.length };
   } finally {
     transport.close();
   }
@@ -360,11 +346,7 @@ export async function sendLetter(
 
 /** Ошибка SMTP для оператора: технические детали остаются в логе сервера. */
 export function describeSendError(error: unknown): string {
-  if (error instanceof Error && (error.message.startsWith("SMTP не настроен") || error.message.startsWith("SMTP не подтвердил"))) return error.message;
+  if (error instanceof Error && error.message.startsWith("SMTP не настроен")) return error.message;
   if (error instanceof Error && error.message.startsWith("Нет получателей")) return error.message;
-  const responseCode = error && typeof error === "object" && "responseCode" in error ? error.responseCode : undefined;
-  if (typeof responseCode === "number" && responseCode >= 400 && responseCode < 600) {
-    return `SMTP вернул ошибку ${responseCode}. Подробности в журнале доставки.`;
-  }
-  return "Не удалось отправить письмо по SMTP. Проверьте настройки почты и журнал доставки перед повторной отправкой.";
+  return "Не удалось отправить письмо по SMTP. Проверьте настройки почты в переменных окружения.";
 }
