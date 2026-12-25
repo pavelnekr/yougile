@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { listMailDeliveries, sendTrackedLetter } from "./mail-delivery-store.js";
+import { deliveryMonitorConfigured, startDeliveryMonitor } from "./dsn-monitor.js";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { PortalRole, Prisma, type PrismaClient } from "@prisma/client";
@@ -90,6 +92,14 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
   const adminOnly = requireRole(PortalRole.ADMIN);
   const readAccess = requireWorkspaceAccess("COORDINATION");
   const writeAccess = requireWorkspaceAccess("COORDINATION", true);
+  startDeliveryMonitor(app, prisma);
+  app.get("/api/coordination/mail-deliveries", { preHandler: readAccess }, async (request, reply) => {
+    try {
+      return { records: await listMailDeliveries(prisma, request.sessionUser!.id, request.sessionUser!.role === PortalRole.ADMIN), monitoring: deliveryMonitorConfigured() };
+    } catch {
+      return reply.code(503).send({ error: "Журнал доставки временно недоступен." });
+    }
+  });
 
   app.put("/api/coordination/recipients", { preHandler: adminOnly }, async (request, reply) => {
     const parsed = mailRecipientsSchema.safeParse(request.body);
@@ -384,10 +394,10 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         : { subject, body: actRecipient?.mailTemplate || equipmentReturnMailBody };
     }
 
-    function sendReturnMail(entry: ActWorkbookEntry, document: Buffer, letter: Parameters<typeof sendLetter>[0], recipients: string[], cc: string[], smtp: SmtpSettings) {
+    function sendReturnMail(actorId: string, actId: string, entry: ActWorkbookEntry, document: Buffer, letter: Parameters<typeof sendLetter>[0], recipients: string[], cc: string[], smtp: SmtpSettings) {
       const inline = "body" in letter ? embedMailImages(letter.body) : null;
       const message = inline ? { subject: letter.subject, body: inline.body } : letter;
-      return sendLetter(message, recipients, cc, smtp, [...(inline?.attachments ?? []), {
+      return sendTrackedLetter(prisma, actorId, "act", actId, message, recipients, cc, smtp, [...(inline?.attachments ?? []), {
         filename: `Акт возврата ${entry.siteNumber}-${entry.avrNumber}.docx`,
         content: document,
         contentType: docxType
@@ -551,10 +561,10 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
               ({ recipients, cc } = mail.data);
             }
             details.recipientCount = recipients.length;
-            const result = await sendReturnMail(entry, document, letter, recipients, cc, smtp);
+            const result = await sendReturnMail(request.sessionUser!.id, actId, entry, document, letter, recipients, cc, smtp);
             const delivery = await saveDeliveryStatus(app, prisma, actId, "act");
             annotateLog(request, { message: "Акт возврата отправлен.", details });
-            return { sent: true, recipient: recipients[0], recipients, cc, messageId: result.messageId, ...delivery };
+            return { sent: true, recipient: recipients[0], recipients, cc, messageId: result.messageId, trackingId: result.trackingId, deliveryStatuses: result.deliveryStatuses, ...delivery, statusWarning: [delivery.statusWarning, result.deliveryWarning].filter(Boolean).join(" ") || undefined };
           } catch (error) {
             app.log.error({ actId }, "Could not send equipment return act");
             const message = describeSendError(error);
@@ -981,6 +991,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                 continue;
               }
               const label = kind === "act" ? "Акт возврата" : "Письмо АВР";
+              let deliveryWarning: string | undefined;
               try {
                 if (kind === "act") {
                   if (!returnAct) {
@@ -1008,7 +1019,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                     result.errors.push("Не удалось сформировать акт возврата оборудования.");
                     continue;
                   }
-                  await sendReturnMail(entry, document, mail, delivery.data.recipients, delivery.data.cc, smtp);
+                  deliveryWarning = (await sendReturnMail(request.sessionUser!.id, id, entry, document, mail, delivery.data.recipients, delivery.data.cc, smtp)).deliveryWarning;
                 } else {
                   const draft = await loadActLetterDraft(prisma, id);
                   if (!addresses) {
@@ -1030,7 +1041,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                   }
                   const inline = embedMailImages(body);
                   const files = await loadLetterFileAttachments(prisma, id);
-                  await sendLetter({ subject: letter.data.subject, body: inline.body }, letter.data.recipients, letter.data.cc, smtp, [...files, ...inline.attachments]);
+                  deliveryWarning = (await sendTrackedLetter(prisma, request.sessionUser!.id, "letter", id, { subject: letter.data.subject, body: inline.body }, letter.data.recipients, letter.data.cc, smtp, [...files, ...inline.attachments])).deliveryWarning;
                 }
               } catch (error) {
                 app.log.error({ actId: id, kind }, "Could not deliver selected coordination mail");
@@ -1038,6 +1049,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
                 continue;
               }
               result.sent++;
+              if (deliveryWarning) result.warnings.push(`${label} — ${deliveryWarning}`);
               const delivery = await saveDeliveryStatus(app, prisma, id, kind);
               if (delivery.act) result.act = delivery.act;
               if (delivery.statusWarning) result.warnings.push(`${label} — ${delivery.statusWarning}`);
@@ -1161,11 +1173,11 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       if (actId) activeActActions.add(actId);
       try {
         if (actId && !request.isMultipart()) attachments.push(...await loadLetterFileAttachments(prisma, actId));
-        const result = await sendLetter({ subject: parsed.data.subject, body: inline.body }, recipients, cc, smtpSettings, [...attachments, ...inline.attachments]);
+        const result = await sendTrackedLetter(prisma, request.sessionUser!.id, actId ? "letter" : "approval", actId, { subject: parsed.data.subject, body: inline.body }, recipients, cc, smtpSettings, [...attachments, ...inline.attachments]);
         if (actId) {
           const delivery = await saveDeliveryStatus(app, prisma, actId, "letter");
           annotateLog(request, { message: "Письмо АВР отправлено.", details: { actId, recipientCount: recipients.length } });
-          return { sent: true, recipients, cc, messageId: result.messageId, ...delivery };
+          return { sent: true, recipients, cc, messageId: result.messageId, trackingId: result.trackingId, deliveryStatuses: result.deliveryStatuses, ...delivery, statusWarning: [delivery.statusWarning, result.deliveryWarning].filter(Boolean).join(" ") || undefined };
         }
         void recordLog(prisma, {
           ...logBase,
@@ -1173,7 +1185,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           message: `Письмо «${parsed.data.subject}» отправлено адресатам площадки ${parsed.data.siteNumber} (${recipients.length}, копия: ${cc.length}).`,
           status: 200
         });
-        return { sent: true, recipients, cc, messageId: result.messageId };
+        return { sent: true, recipients, cc, messageId: result.messageId, trackingId: result.trackingId, deliveryStatuses: result.deliveryStatuses, statusWarning: result.deliveryWarning };
       } catch (error) {
         const message = describeSendError(error);
         if (actId) {

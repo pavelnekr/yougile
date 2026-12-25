@@ -29,6 +29,7 @@ import { sanitizeEditorHtml } from "./sanitizeEditorHtml";
 import { insertLetterLineBreak } from "./coordinationEditor";
 import { countRu, equipmentForms, recipientForms, stepForms } from "./plural";
 import { PORTAL_VERSION } from "./version";
+import MailDeliveryHistory, { RecipientDeliveryList, type RecipientDelivery } from "./MailDeliveryHistory";
 
 // Список подрядчиков. Должен совпадать с contractorOptions в
 // apps/api/src/modules/coordination/schema.ts — сервер проверяет поле как enum.
@@ -100,7 +101,7 @@ type LetterPreview = {
   };
   warnings: string[];
 };
-type SentLetter = { recipients: string[]; cc: string[]; subject: string };
+type SentLetter = { recipients: string[]; cc: string[]; subject: string; deliveryStatuses?: RecipientDelivery[]; trackingId?: string; statusWarning?: string; };
 // Состояние панели правки таблицы: она видна, пока курсор над таблицей.
 // Счётчики нужны, чтобы гасить кнопки удаления, когда строка/столбец последний.
 type TableToolbarState = {
@@ -715,9 +716,9 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       const response = await apiFetch(`${apiPrefix}/${isReturnMail ? "equipment-return-act/send" : "send"}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: letter
       });
-      const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string } & ActDelivery;
+      const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string; trackingId?: string; deliveryStatuses?: RecipientDelivery[] } & ActDelivery;
       if (!response.ok || !data.sent) throw new Error(data.error ?? "Не удалось отправить письмо.");
-      setSent({ recipients: data.recipients ?? [], cc: data.cc ?? [], subject: preview.subject });
+      setSent({ recipients: data.recipients ?? [], cc: data.cc ?? [], subject: preview.subject, deliveryStatuses: data.deliveryStatuses, trackingId: data.trackingId, statusWarning: data.statusWarning });
       setPreview(null);
       applyDelivery(data);
     } catch (reason) {
@@ -1638,25 +1639,28 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         <div className="panel coordination-result-panel" ref={sentStepRef}>
           <div className="assignment-panel-heading">
             <div>
-              <h2>{isReturnMail ? "Акт возврата отправлен" : "Письмо отправлено"}</h2>
+              <h2>{isReturnMail ? "Акт возврата передан в SMTP" : "Письмо передано в SMTP"}</h2>
               <p>Тема: {sent.subject}</p>
             </div>
-            <span className="preview-valid-label"><CheckCircle2 size={14} /> Отправлено</span>
+            <span className="preview-valid-label"><CheckCircle2 size={14} /> Принято SMTP{sent.deliveryStatuses?.some(status => status.state !== "smtp_accepted") ? " частично" : ""}</span>
           </div>
           <div className="coordination-result-body">
             <CheckCircle2 size={17} />
             <span>
-              Письмо ушло получателям: {sent.recipients.join(", ") || "—"}
+              Адресаты письма: {sent.recipients.join(", ") || "—"}
               {" · "}{countRu(sent.recipients.length, recipientForms)}
               {sent.cc.length > 0 && <> · Копия: {sent.cc.join(", ")}</>}
             </span>
           </div>
+          {sent.deliveryStatuses && <RecipientDeliveryList statuses={sent.deliveryStatuses} />}{sent.statusWarning && <p role="alert" className="coordination-form-hint"><AlertCircle size={14} /> {sent.statusWarning}</p>}
+          <p className="coordination-form-hint">Принятие SMTP-сервером не означает доставку. Последующие статусы доступны в журнале доставки.</p>
           <div className="coordination-preview-actions">
             <button className="outline-button" onClick={isActs ? closeActDialog : resetAll}><RefreshCw size={14} /> Новое письмо</button>
           </div>
         </div>
       )}
       </CoordinationDocumentSurface>
+      <MailDeliveryHistory scenario={isActs ? "acts" : "approval"} refreshKey={busy || sending} />
 
       <footer className="page-footer">
         <span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span>

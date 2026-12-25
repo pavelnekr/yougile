@@ -128,7 +128,7 @@ export function coordinationActId(avrNumber: string, siteNumber: string) {
     .digest("hex");
 }
 
-type CoordinationActPart = "summary" | "workbook" | "return-docx" | "letter-files" | "letter-draft" | "letter-addresses" | "return-letter-draft" | "return-letter-addresses" | "letter-address-defaults" | "letter-body-default";
+type CoordinationActPart = "summary" | "workbook" | "return-docx" | "letter-files" | "letter-draft" | "letter-addresses" | "return-letter-draft" | "return-letter-addresses" | "letter-address-defaults" | "letter-body-default" | "delivery-status";
 
 export function encryptCoordinationAct(value: string, id: string, part: CoordinationActPart) {
   return encryptWithAad(value, `coordination-act:${id}:${part}:v1`);
