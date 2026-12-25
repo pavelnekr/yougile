@@ -136,6 +136,7 @@ button { color: inherit; }
 
 .app-shell {
   --card-surface: #fff;
+  --card-surface-opacity: 82%;
   --navigation-surface: #eaf0fa;
   --navigation-line: #d3def0;
   --secondary-text: #4a5d77;
@@ -3165,6 +3166,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   --dark-base: #151e2d;
   --dark-surface: #202c3e;
   --card-surface: var(--dark-surface);
+  --card-surface-opacity: 86%;
   --navigation-surface: var(--dark-surface);
   --navigation-line: var(--line);
   --secondary-text: var(--muted);
@@ -3861,7 +3863,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   .action-card, .stat-card, .overview-active-card, .panel, .profile-card, .history-stat-card,
   .portal-config-section, .admin-directory-list, .admin-employee-details
 ):not(:where(dialog *, [role="dialog"] *)) {
-  background-color: color-mix(in srgb, var(--card-surface) 82%, transparent);
+  background-color: color-mix(in srgb, var(--card-surface) var(--card-surface-opacity), transparent);
 }
 
 .app-shell .page-content .admin-directory,
