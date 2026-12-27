@@ -33,14 +33,15 @@ export const equipmentReturnSendSchema = z.object({ recipient: emailSchema });
 const actEmployeeSchema = z.object({
   name: z.string().trim().min(1, "Укажите имя сотрудника.").max(120),
   email: emailSchema,
-  mailTemplate: z.string().trim().max(450000, "Шаблон письма с изображениями превышает допустимый размер.").default(""),
+  signature: z.string().trim().max(450000, "Подпись с изображениями превышает допустимый размер.").optional(),
+  mailTemplate: z.string().trim().max(450000).optional(),
   mailTemplateFormat: z.enum(["text", "html"]).default("text")
 });
 
 export const actDefaultsSchema = z.object({
-  employees: z.tuple([actEmployeeSchema.nullable(), actEmployeeSchema.nullable()]),
-  activeEmployee: z.union([z.literal(0), z.literal(1)]).nullable()
-}).refine(({ employees, activeEmployee }) => activeEmployee === null || employees[activeEmployee] !== null,
+  employees: z.array(actEmployeeSchema.nullable()),
+  activeEmployee: z.number().int().nonnegative().nullable()
+}).refine(({ employees, activeEmployee }) => activeEmployee === null || Boolean(employees[activeEmployee]),
   "Заполните имя и email активного сотрудника.");
 
 export type ActDefaults = z.infer<typeof actDefaultsSchema>;
@@ -97,6 +98,14 @@ export const mailRecipientsSchema = z.object({
 export const coordinationCcRecipientsSchema = z.object({
   recipients: z.array(emailSchema).max(20, "Можно добавить не больше 20 адресов в копию.")
     .refine((items) => new Set(items.map((item) => item.toLowerCase())).size === items.length, "Адреса в копии не должны повторяться.")
+});
+
+export const returnMailTemplateSchema = z.object({
+  subject: z.string().trim().min(1, "Введите тему письма.").max(500)
+    .regex(/^[^\r\n]+$/, "Тема письма должна быть в одну строку.")
+    .default("Актирование АВР {{avrNumber}}, УС {{site}} возврат"),
+  body: z.string().trim().min(1, "Введите текст письма.").max(450000),
+  cc: coordinationCcRecipientsSchema.shape.recipients.default([])
 });
 
 const actLetterSignerSchema = z.object({

@@ -18,14 +18,17 @@ const { registerLogHooks } = await import("../src/modules/logs/service.js");
 const prefix = "/api/coordination/acts";
 const recipient = "recipient@example.test";
 
-async function workbookUpload(avrNumbers: string, equipmentName: string, includeDefective = false) {
+async function workbookUpload(avrNumbers: string, equipmentName: string, includeDefective = false, withoutReplacement = false) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("Тест");
   sheet.addRow(["№", "ID УС", "ФО", "Гарантия / ПГСО", "Наименование оборудования",
     "SN демонтированного оборудования", "Наименование оборудования, предоставленного для замены",
     "S/N предоставленного для замены", "Замена не потребовалась"]);
-  sheet.addRow(["802", "001153", "ЦФО", "ПГСО", equipmentName, "test-serial", "Replacement", "test-replacement-serial"]);
-  sheet.addRow(["802", "001153", "ЦФО", "ПГСО", "", "", "Return item", "test-return-serial", "Замена не потребовалась"]);
+  if (!withoutReplacement) {
+    sheet.addRow(["802", "001153", "ЦФО", "ПГСО", equipmentName, "test-serial", "Replacement", "test-replacement-serial"]);
+  }
+  sheet.addRow(["802", "001153", "ЦФО", "ПГСО", "", "", withoutReplacement ? "Faulty module" : "Return item",
+    withoutReplacement ? "0007" : "test-return-serial", "Замена не потребовалась"]);
   sheet.addRow(["843", "000001", "ЦФО", "гарантия", "Excluded equipment"]);
   if (includeDefective) {
     workbook.addWorksheet("Получ-е для АВР неиспр ЗИП").addRows([
@@ -50,9 +53,10 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   const rows = new Map<string, CoordinationAct>();
   const logs: unknown[] = [];
   let missingTable = false;
+  const initialSignature = "<p>Подпись активного сотрудника</p>";
   type Snapshot = Pick<CoordinationAct, "summaryCiphertext" | "workbookCiphertext">;
   const settings = new Map<string, unknown>([
-    ["coordination:acts:defaults", { activeEmployee: 0, employees: [{ name: "Test recipient", email: recipient }, null] }],
+    ["coordination:acts:defaults", { activeEmployee: 0, employees: [{ name: "Test recipient", email: recipient, signature: initialSignature }, null] }],
     ["coordination:letter-template:acts", { subject: "АВР {{avrNumber}}", body: "<p>{{equipmentList}}</p>" }],
     ["coordination:smtp-settings", { host: "smtp.example.test", from: "sender@example.test" }]
   ]);
@@ -151,6 +155,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   const preview = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id }, headers: secondOperator });
   assert.equal(preview.statusCode, 200, preview.body);
   const { subject, body, siteNumber, recipients } = preview.json();
+  assert.ok(body.endsWith(initialSignature));
   const send = () => server.inject({ method: "POST", url: `${prefix}/send`, payload: { actId: id, subject, body, siteNumber, recipients }, headers: secondOperator });
   assert.equal((await send()).statusCode, 502);
   assert.equal(rows.get(id)?.letterSentAt, null);
@@ -164,6 +169,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.ok(act.json().act.actSentAt);
   assert.equal(act.json().act.letterSentAt, letter.json().act.letterSentAt);
   assert.equal(mails.length, 2);
+  assert.ok(mails[0].html?.endsWith(initialSignature));
   assert.equal(mails[1].to, recipient);
   assert.match(mails[1].attachments?.[0].filename ?? "", /\.docx$/);
 
@@ -249,6 +255,11 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.ok(persisted.json().act.actSentAt);
   assert.doesNotMatch(String(settings.get(`coordination:acts:letter-draft:${id}`)), /Edited subject|Edited text/);
   settings.delete("coordination:letter-template:acts");
+  const letterCopy = "avr-copy@example.test";
+  const savedLetterCc = await server.inject({
+    method: "PUT", url: `${prefix}/avr-cc-recipients`, payload: { recipients: [letterCopy, "new-default@example.test"] }
+  });
+  assert.equal(savedLetterCc.statusCode, 200, savedLetterCc.body);
   const reopened = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id }, headers: secondOperator });
   assert.equal(reopened.statusCode, 200, reopened.body);
   assert.equal(reopened.json().subject, draft.subject);
@@ -272,8 +283,34 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   const restored = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id }, headers: secondOperator });
   assert.deepEqual(restored.json().addressDraft, addresses);
   assert.deepEqual(restored.json().addressDefaults, { to: recipient, cc: "" });
-  settings.set("coordination:acts:defaults", {
-    employees: [{ name: "New recipient", email: "new-default@example.test" }, null], activeEmployee: 0
+  const commonTemplate = await server.inject({ url: `${prefix}/return-mail-template` });
+  assert.match(commonTemplate.json().body, /По итогам проведённых АВР направляем акт возврата оборудования/);
+  const signature = "<p>С уважением, сотрудник</p>";
+  const savedDefaults = await server.inject({
+    method: "PUT", url: `${prefix}/defaults`, payload: {
+      employees: [null, null, {
+        name: "New recipient", email: "new-default@example.test",
+        mailTemplate: commonTemplate.json().body + signature, mailTemplateFormat: "html"
+      }],
+      activeEmployee: 2
+    }
+  });
+  assert.equal(savedDefaults.statusCode, 200, savedDefaults.body);
+  assert.equal(savedDefaults.json().activeEmployee, 2);
+  assert.equal(savedDefaults.json().employees[2].signature, signature);
+  const newCommonBody = "<p>Направляем акт возврата.</p>";
+  const returnSubjectTemplate = "Возврат по АВР {{avrNumber}} / УС {{site}}";
+  const expectedReturnSubject = "Возврат по АВР 802 / УС 001153";
+  const defaultReturnCc = ["default-copy@example.test", "new-default@example.test"];
+  const savedCommonTemplate = await server.inject({
+    method: "PUT", url: `${prefix}/return-mail-template`,
+    payload: { body: newCommonBody, subject: returnSubjectTemplate, cc: defaultReturnCc }
+  });
+  assert.deepEqual(savedCommonTemplate.json(), { body: newCommonBody, subject: returnSubjectTemplate, cc: defaultReturnCc });
+  const returnTemplatePreview = await server.inject({ url: `${prefix}/return-mail-template` });
+  assert.equal(returnTemplatePreview.statusCode, 200, returnTemplatePreview.body);
+  assert.deepEqual(returnTemplatePreview.json(), {
+    body: newCommonBody, subject: returnSubjectTemplate, signature, cc: defaultReturnCc, recipient: "new-default@example.test"
   });
   const afterDefaultChange = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id } });
   assert.equal(afterDefaultChange.statusCode, 200, afterDefaultChange.body);
@@ -307,7 +344,7 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
     method: "POST", url: `${prefix}/equipment-return-act/mail`, payload: { actId: id }, headers: secondOperator
   });
   assert.equal(returnMail.statusCode, 200, returnMail.body);
-  assert.match(returnMail.json().subject, /возврат/);
+  assert.equal(returnMail.json().subject, expectedReturnSubject);
   assert.ok(returnMail.json().body);
   const editedReturnMail = await server.inject({
     method: "POST", url: `${prefix}/equipment-return-act/send`, headers: secondOperator,
@@ -360,6 +397,44 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.ok(settings.has("coordination:acts:defaults"));
   assert.equal((await server.inject({ url: filesPath })).statusCode, 404);
   assert.equal((await deleteAct()).json().count, 0);
+
+  settings.delete("coordination:letter-template:acts");
+  const defective = await server.inject({
+    method: "POST", url: `${prefix}/saved`, ...await workbookUpload("802", "", true, true)
+  });
+  assert.equal(defective.statusCode, 200, defective.body);
+  assert.equal(defective.json().entries[0].replacementStatus, "none");
+  assert.equal(defective.json().entries[0].hasDefectiveEquipmentWithoutReplacement, true);
+  const legacy = rows.get(id)!;
+  legacy.summaryCiphertext = encryptCoordinationAct(JSON.stringify({
+    avrNumber: "802", siteNumber: "001153", returnEquipmentCount: 1, replacementStatus: "none"
+  }), id, "summary");
+  const listed = await server.inject({ url: `${prefix}/saved` });
+  assert.equal(listed.json().entries[0].hasDefectiveEquipmentWithoutReplacement, true);
+  const defectivePreview = await server.inject({ method: "POST", url: `${prefix}/preview`, payload: { actId: id } });
+  assert.equal(defectivePreview.statusCode, 200, defectivePreview.body);
+  assert.deepEqual(defectivePreview.json().ccRecipients, [letterCopy]);
+  assert.equal(defectivePreview.json().addressDefaults.cc, letterCopy);
+  assert.match(defectivePreview.json().body, /По итогам АВР 802 на УС 001153/);
+  assert.match(defectivePreview.json().body, /Faulty module, SN: 0007<br>Оно будет направлено в ДЦОА/);
+  assert.ok(defectivePreview.json().body.endsWith(signature));
+  const defectivePlan = await batchPlan();
+  assert.deepEqual(defectivePlan.rows[0].returnAct, { recipients: ["new-default@example.test"], cc: ["default-copy@example.test"] });
+  const returnPreviewWithCc = await server.inject({
+    method: "POST", url: `${prefix}/equipment-return-act/mail`, payload: { actId: id }
+  });
+  assert.equal(returnPreviewWithCc.statusCode, 200, returnPreviewWithCc.body);
+  assert.equal(returnPreviewWithCc.json().subject, expectedReturnSubject);
+  assert.deepEqual(returnPreviewWithCc.json().ccRecipients, ["default-copy@example.test"]);
+  assert.deepEqual(defectivePlan.rows[0].letter, { recipients: ["new-default@example.test"], cc: [letterCopy] });
+  const defectiveBatch = await batchSend(defectivePlan.revision);
+  assert.equal(defectiveBatch.json().sent, 2, defectiveBatch.body);
+  assert.equal(mails.at(-2)?.html, newCommonBody + signature);
+  assert.equal(mails.at(-2)?.subject, expectedReturnSubject);
+  assert.equal(mails.at(-2)?.to, "new-default@example.test");
+  assert.equal(mails.at(-2)?.cc, "default-copy@example.test");
+  assert.equal(mails.at(-1)?.html, defectivePreview.json().body.replaceAll("<br>", "<br />"));
+  assert.equal(mails.at(-1)?.cc, letterCopy);
 
   missingTable = true;
   const unavailable = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });

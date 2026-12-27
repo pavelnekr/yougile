@@ -62,6 +62,11 @@ export function actReplacementStatus(rows: string[][]) {
   return withoutReplacement === rows.length ? "none" : "partial";
 }
 
+export function readDefectiveEquipmentWithoutReplacement(entry: Pick<ActWorkbookEntry, "workRows" | "defectiveEquipment">) {
+  const equipment = entry.defectiveEquipment ?? [];
+  return equipment.length && actReplacementStatus(entry.workRows) === "none" ? equipment : [];
+}
+
 function deduplicateEquipmentRows(rows: string[][], summary = false): string[][] {
   const entries = rows.map((row) => ({ row, cells: equipmentCells(row) }));
   const replaced = new Set(entries

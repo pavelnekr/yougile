@@ -1455,8 +1455,14 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-settings-page .text-button { color: var(--coordination-green); }
 .coordination-settings-page .portal-config-hero > .text-button { margin-left: auto; flex-shrink: 0; }
 .coordination-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 16px; }
+.coordination-settings-grid-stacked { grid-template-columns: minmax(0, 1fr); }
 .coordination-settings-form, .coordination-letter-preview { min-width: 0; border-radius: 10px; padding: clamp(15px, 2vw, 24px); }
 .coordination-settings-form, .coordination-letter-preview { border: 1px solid var(--coordination-line); background: #fff; }
+.coordination-settings-page .coordination-settings-grid-stacked > :is(.coordination-settings-form, .coordination-letter-preview) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
 .coordination-settings-form h2, .coordination-letter-preview h2 { margin: 0 0 12px; color: var(--coordination-ink); font-size: 16px; line-height: 1.2; }
 .coordination-settings-form label, .coordination-settings-field-header > span { display: block; font-size: 10px; font-weight: 650; }
 .coordination-settings-form > label { margin-bottom: 6px; }
@@ -1703,6 +1709,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-act-defaults .coordination-act-active-employee { display: flex; align-items: center; }
 .coordination-act-defaults .coordination-act-active-employee input { width: auto; margin: 0; }
 .coordination-act-defaults form > .btn-primary { margin-top: 12px; }
+.coordination-act-defaults-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .coordination-act-employees-expanded { grid-template-columns: minmax(0, 1fr); max-width: none; }
 .coordination-act-template-button { margin-top: 12px; }
 .coordination-act-template-editor { margin-top: 14px; }
@@ -1897,6 +1904,10 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .dialog-icon { display: grid; flex: 0 0 auto; width: 34px; height: 34px; place-items: center; border-radius: 8px; color: #b5822f; background: #fdf5e7; }
 .dialog-heading h2 { margin: 0 0 3px; font: 700 13px "Segoe UI", sans-serif; }
 .dialog-heading p { overflow: hidden; margin: 0; color: #929aaa; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.app-shell .page-content:has(.coordination-act-dialog) {
+  /* Фон неба изолирует слой страницы. Поднимаем его над шапкой вместе с диалогом. */
+  z-index: 7;
+}
 .dialog-overlay:has(> .coordination-act-dialog) { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .coordination-act-dialog { width: min(920px, 100%); max-height: 100%; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 .coordination-act-dialog > .dialog-heading { justify-content: space-between; gap: 12px; }

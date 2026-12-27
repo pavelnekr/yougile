@@ -1,12 +1,13 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { coordinationActId, decryptCoordinationAct, encryptCoordinationAct } from "../../integrations/yougile/token-crypto.js";
-import { actReplacementStatus, type ActWorkbookEntry } from "./letter-xlsx.js";
+import { actReplacementStatus, readDefectiveEquipmentWithoutReplacement, type ActWorkbookEntry } from "./letter-xlsx.js";
 import { letterFilesKey } from "./letter-files.js";
 
 const listFields = { id: true, summaryCiphertext: true, actSentAt: true, letterSentAt: true } as const;
 type ActSummary = {
   avrNumber: string; siteNumber: string; returnEquipmentCount: number;
   replacementStatus?: ReturnType<typeof actReplacementStatus>;
+  hasDefectiveEquipmentWithoutReplacement?: boolean;
 };
 type SavedWorkbook = { fileName: string; entry: Omit<ActWorkbookEntry, "equipment"> & { equipment: string[] } };
 
@@ -16,17 +17,24 @@ function actListItem(row: { id: string; summaryCiphertext: string; actSentAt: Da
 }
 
 async function addLegacyReplacementStatuses(prisma: PrismaClient, items: ReturnType<typeof actListItem>[]) {
-  const legacy = items.filter((item) => !item.replacementStatus);
+  const legacy = items.filter((item) => !item.replacementStatus ||
+    (item.replacementStatus === "none" && item.hasDefectiveEquipmentWithoutReplacement === undefined));
   if (!legacy.length) return items;
   const rows = await prisma.coordinationAct.findMany({
     where: { id: { in: legacy.map(({ id }) => id) } },
     select: { id: true, workbookCiphertext: true }
   });
-  const statusById = new Map(rows.map(({ id, workbookCiphertext }) => {
+  const summaryById = new Map(rows.map(({ id, workbookCiphertext }) => {
     const { entry } = JSON.parse(decryptCoordinationAct(workbookCiphertext, id, "workbook")) as SavedWorkbook;
-    return [id, actReplacementStatus(entry.workRows)] as const;
+    const replacementStatus = actReplacementStatus(entry.workRows);
+    return [id, {
+      replacementStatus,
+      ...(replacementStatus === "none" && {
+        hasDefectiveEquipmentWithoutReplacement: readDefectiveEquipmentWithoutReplacement(entry).length > 0
+      })
+    }] as const;
   }));
-  return items.map((item) => ({ ...item, replacementStatus: item.replacementStatus ?? statusById.get(item.id) }));
+  return items.map((item) => ({ ...item, ...summaryById.get(item.id) }));
 }
 
 async function actListItemWithStatus(prisma: PrismaClient, row: Parameters<typeof actListItem>[0]) {
@@ -43,7 +51,13 @@ export async function saveActs(prisma: PrismaClient, entries: ActWorkbookEntry[]
   const records = new Map(entries.map((entry) => {
     const { avrNumber, siteNumber, returnEquipment, equipment } = entry;
     const id = coordinationActId(avrNumber, siteNumber);
-    const summary: ActSummary = { avrNumber, siteNumber, returnEquipmentCount: returnEquipment.length, replacementStatus: actReplacementStatus(entry.workRows) };
+    const replacementStatus = actReplacementStatus(entry.workRows);
+    const summary: ActSummary = {
+      avrNumber, siteNumber, returnEquipmentCount: returnEquipment.length, replacementStatus,
+      ...(replacementStatus === "none" && {
+        hasDefectiveEquipmentWithoutReplacement: readDefectiveEquipmentWithoutReplacement(entry).length > 0
+      })
+    };
     const workbook: SavedWorkbook = { fileName, entry: { ...entry, equipment: [...equipment] } };
     return [id, {
       summaryCiphertext: encryptCoordinationAct(JSON.stringify(summary), id, "summary"),

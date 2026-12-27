@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ClipboardEvent } from "react";
-import { ArrowLeft, CheckCircle2, ChevronRight, ContactRound, Eye, FileText, LoaderCircle, Mail, Pencil, Save, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, CheckCircle2, ChevronRight, ContactRound, Eye, FileText, LoaderCircle, Mail, Pencil, Save, SlidersHorizontal } from "lucide-react";
 import { apiFetch } from "./apiClient";
 import OperatorContactsSettings from "./OperatorContactsSettings.js";
 import CoordinationCcDirectory from "./CoordinationCcDirectory.js";
-import CoordinationActDefaults from "./CoordinationActDefaults";
+import CoordinationActDefaults, { CoordinationReturnMailTemplate, returnMailTemplateTitle } from "./CoordinationActDefaults";
 import EquipmentReturnPreview from "./EquipmentReturnPreview";
 import Modal from "./Modal";
+import { CoordinationMailPreview, MailCopyField, parseMailAddresses } from "./CoordinationMailFields";
 import ActMailTemplateEditor, { actMailTemplateHtml } from "./ActMailTemplateEditor";
 import { sanitizeEditorHtml } from "./sanitizeEditorHtml";
 import { PORTAL_VERSION } from "./version";
@@ -32,11 +33,13 @@ const variableFields = [["warranty", "Гарантия"], ["pgso", "ПГСО"]] 
 const emptyTemplate: { subject: string; body: string; variables?: ActVariables } = { subject: "", body: "" };
 const maxCcRecipients = 20;
 const settingsGroups = [{ id: "approval", title: "Согласование АВР" }, { id: "acts", title: "Актирование АВР" }] as const;
+const equipmentReturnTemplateTitle = "Шаблон Word документа Акта возврата оборудования";
 const settingsItems = [
   { id: "template", title: "Шаблон письма", icon: FileText },
+  { id: "return-mail-template", title: returnMailTemplateTitle, icon: Mail },
+  { id: "equipment-return", title: equipmentReturnTemplateTitle, icon: FileText },
   { id: "operators", title: "Email операторов", icon: ContactRound },
   { id: "cc", title: "Копия писем АВР", icon: Mail },
-  { id: "equipment-return", title: "Шаблон акта возврата оборудования", icon: FileText },
   { id: "defaults", title: "Настройки по умолчанию", icon: SlidersHorizontal }
 ] as const;
 type SettingsItem = typeof settingsItems[number]["id"];
@@ -91,10 +94,6 @@ function renderExample(source: string, html = false, variables?: ActVariables, c
   });
 }
 
-function parseAddresses(value: string) {
-  return value.split(/[;\r\n]/).map((part) => part.trim()).filter(Boolean);
-}
-
 function TemplateFieldPicker({ disabled, label, onInsert, isActs = false, body = false }: {
   disabled: boolean; label: string; onInsert: (token: string) => void; isActs?: boolean; body?: boolean;
 }) {
@@ -142,7 +141,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
               {!scenario && <div className="portal-config-tab-group-label" aria-hidden="true">{groupTitle}</div>}
               {settingsItems.filter(({ id }) =>
                 (id !== "cc" || canManageCcDirectory) &&
-                (group === "acts" ? id !== "operators" : id !== "equipment-return" && id !== "defaults")
+                (group === "acts" ? id !== "operators" : id !== "equipment-return" && id !== "return-mail-template" && id !== "defaults")
               ).map(({ id: item, title, icon: Icon }) => {
                 const selected = active.group === group && active.item === item;
                 return (
@@ -163,6 +162,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
           {active.group === "approval" && active.item === "operators" && <div className="operator-contacts-panel coordination-directory-panel"><OperatorContactsSettings key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "cc" && canManageCcDirectory && <div className="operator-contacts-panel coordination-directory-panel"><CoordinationCcDirectory key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "equipment-return" && <EquipmentReturnSettings apiPrefix={apiPrefix} />}
+          {active.item === "return-mail-template" && <CoordinationReturnMailTemplate canEdit={canEditDefaults} />}
           {active.item === "defaults" && <CoordinationActDefaults canEdit={canEditDefaults} />}
         </div>
       </div>
@@ -290,7 +290,7 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
 
   return (
     <section className="coordination-settings-subsection equipment-return-settings">
-      <h2>Шаблон акта возврата оборудования</h2>
+      <h2>{equipmentReturnTemplateTitle}</h2>
       <p>В таблицу акта попадают позиции с отметкой «Замена не потребовалась» из выбранной сводки.</p>
       <a href={`${endpoint}/docx`} download>Скачать исходный шаблон Word</a>
       {loading && <p role="status">Загружаем шаблон…</p>}
@@ -398,7 +398,7 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
     return () => controller.abort();
   }, [apiPrefix]);
 
-  const recipients = [...ccRecipients, ...parseAddresses(addressInput)];
+  const recipients = [...ccRecipients, ...parseMailAddresses(addressInput)];
   const ccChanged = JSON.stringify(recipients) !== JSON.stringify(savedCcRecipients);
   const variables = isActs ? template.variables ?? emptyVariables : undefined;
   const activeSigner = variables?.activeSigner ?? 0;
@@ -410,20 +410,6 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
   );
   const templateChanged = Boolean(variablesChanged) || template.subject !== savedTemplate.subject || template.body !== savedTemplate.body;
   const templateDisabled = saving;
-
-  const commitAddresses = (value: string) => {
-    const addresses = parseAddresses(value);
-    if (addresses.length) setCcRecipients((current) => [...current, ...addresses]);
-    setAddressInput("");
-  };
-
-  const pasteAddresses = (event: ClipboardEvent<HTMLInputElement>) => {
-    const pasted = event.clipboardData.getData("text");
-    if (!/[;\r\n]/.test(pasted)) return;
-    event.preventDefault();
-    const input = event.currentTarget;
-    commitAddresses(input.value.slice(0, input.selectionStart ?? 0) + pasted + input.value.slice(input.selectionEnd ?? 0));
-  };
 
   const insertSubjectField = (token: string) => {
     const input = subjectRef.current;
@@ -500,36 +486,11 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
         {loading ? <div className="portal-config-loading"><LoaderCircle size={16} className="template-spinner" /> Загружаем настройки…</div>
           : loadError ? <div className="portal-config-feedback portal-config-feedback-error" role="alert">{loadError}</div>
           : (
-            <div className="coordination-settings-grid">
+            <div className={`coordination-settings-grid${isActs ? " coordination-settings-grid-stacked" : ""}`}>
               <form className="coordination-settings-form" onSubmit={(event) => { event.preventDefault(); void saveSettings(); }}>
                 <h2>Редактирование шаблона</h2>
-                <label htmlFor="coordination-settings-cc">Копия</label>
-                <div className="coordination-address-field">
-                  {ccRecipients.map((address, index) => (
-                    <span className="coordination-address-chip" key={`${address}-${index}`}>
-                      <span>{address}</span>
-                      <button type="button" disabled={saving} aria-label={`Удалить ${address}`} onClick={() => setCcRecipients((current) => current.filter((_, position) => position !== index))}><X size={14} /></button>
-                    </span>
-                  ))}
-                  <input id="coordination-settings-cc" type="text" inputMode="email" autoCapitalize="none" spellCheck={false} disabled={saving}
-                    value={addressInput} placeholder={ccRecipients.length ? "Добавить адрес" : "name@example.ru"} aria-describedby="coordination-settings-cc-help"
-                    onChange={(event) => {
-                      const parts = event.target.value.split(";");
-                      const pending = parts.pop() ?? "";
-                      const added = parts.map((part) => part.trim()).filter(Boolean);
-                      if (added.length) setCcRecipients((current) => [...current, ...added]);
-                      setAddressInput(pending);
-                    }}
-                    onPaste={pasteAddresses}
-                    onBlur={() => commitAddresses(addressInput)}
-                    onKeyDown={(event) => {
-                      if (event.key !== "Enter") return;
-                      event.preventDefault();
-                      commitAddresses(addressInput);
-                    }}
-                  />
-                </div>
-                <p className="coordination-settings-hint" id="coordination-settings-cc-help">Введите адреса через точку с запятой.</p>
+                <MailCopyField id="coordination-settings-cc" addresses={ccRecipients} input={addressInput} disabled={saving}
+                  onAddressesChange={setCcRecipients} onInputChange={setAddressInput} />
 
                 <div className="coordination-settings-field-header">
                   <label htmlFor="coordination-settings-subject">Тема</label>
@@ -611,27 +572,17 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
                 </Modal>
               )}
 
-              <section id="coordination-letter-preview" className={`coordination-letter-preview${previewOpen ? " coordination-letter-preview-open" : ""}`} aria-labelledby="coordination-preview-heading">
-                <h2 id="coordination-preview-heading">Предпросмотр письма</h2>
-                <p className="coordination-settings-hint">Пример заполнения</p>
+              <CoordinationMailPreview id="coordination-letter-preview" open={previewOpen}
+                recipient={<>operator@example.ru <span>(по площадке из файла)</span></>} cc={recipients}
+                subject={renderExample(template.subject, false, variables, previewCoverage)}
+                html={renderExample(sanitizeEditorHtml(template.body), true, variables, previewCoverage)}>
                 {isActs && <label className="field-label">Гарантия / ПГСО
                   <select value={previewCoverage} onChange={(event) => setPreviewCoverage(event.target.value as Coverage)}>
                     {variableFields.map(([key, label]) => <option value={key} key={key}>{label}</option>)}
                     <option value="mixed">ПГСО и гарантия</option>
                   </select>
                 </label>}
-                <div className="coordination-preview-paper">
-                  <dl>
-                    <dt>Кому</dt><dd>operator@example.ru <span>(по площадке из файла)</span></dd>
-                    <dt>Копия</dt><dd>{recipients.join(", ") || "—"}</dd>
-                  </dl>
-                  <h3>{renderExample(template.subject, false, variables, previewCoverage) || "Без темы"}</h3>
-                  <iframe title="Текст письма в предпросмотре" sandbox="" srcDoc={`<!doctype html><html lang="ru"><head>
-                    <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-                    <style>body{margin:0;color:#282a26;font:11px/1.65 "Segoe UI",sans-serif;overflow-wrap:anywhere;pointer-events:none} p{margin:0 0 12px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #d6d5ce;padding:5px;text-align:left} img{max-width:100%;height:auto}</style>
-                    </head><body>${renderExample(sanitizeEditorHtml(template.body), true, variables, previewCoverage)}</body></html>`} />
-                </div>
-              </section>
+              </CoordinationMailPreview>
             </div>
           )}
     </div>

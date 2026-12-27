@@ -46,6 +46,7 @@ const replacementStatusLabels = {
 type SavedAct = ActWorkbookOption & {
   id: string; returnEquipmentCount: number; actSentAt: string | null; letterSentAt: string | null;
   replacementStatus?: keyof typeof replacementStatusLabels;
+  hasDefectiveEquipmentWithoutReplacement?: boolean;
 };
 const actStatusLabels = {
   pending: "В работе",
@@ -63,6 +64,17 @@ function savedActStatus(act: SavedAct): ActStatus {
 }
 
 type SavedActsResponse = { entries?: SavedAct[]; error?: string };
+
+async function readWorkbookResponse<T>(response: Response): Promise<T> {
+  if (response.status === 413) {
+    throw new Error("Файл превышает лимит загрузки на сервере (HTTP 413).");
+  }
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new Error(`Сервер вернул неожиданный ответ при загрузке Excel (HTTP ${response.status}).`);
+  }
+}
 type ActDelivery = { act?: SavedAct; statusWarning?: string };
 type BatchDelivery = {
   id: string;
@@ -404,7 +416,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       const body = new FormData();
       body.append("data", next);
       const response = await apiFetch(`${apiPrefix}/workbook`, { method: "POST", body });
-      const data = await response.json() as { entries?: ActWorkbookOption[]; error?: string };
+      const data = await readWorkbookResponse<{ entries?: ActWorkbookOption[]; error?: string }>(response);
       if (!response.ok || !data.entries) throw new Error(data.error ?? "Не удалось прочитать книгу Excel.");
       setActOptions(data.entries);
       if (data.entries.length === 1) {
@@ -426,7 +438,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       body.append("data", file);
       body.append("avrNumbers", requestedNumbers.join(","));
       const response = await apiFetch(`${apiPrefix}/saved`, { method: "POST", body });
-      const data = await response.json() as SavedActsResponse;
+      const data = await readWorkbookResponse<SavedActsResponse>(response);
       if (!response.ok || !data.entries) throw new Error(data.error ?? "Не удалось сохранить АВР.");
       setSavedActs(data.entries);
       setSavedActsError("");
@@ -1211,7 +1223,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                               {option.returnEquipmentCount > 0 && <button type="button" className="outline-button coordination-act-return-button" disabled={busy}
                                 aria-haspopup="dialog"
                                 onClick={() => openDocument(option, "Акт возврата оборудования")}><FileText size={15} aria-hidden="true" /> Акт возврата оборудования</button>}
-                              {option.replacementStatus !== "none" && <button type="button" className="outline-button coordination-act-letter-button" disabled={busy}
+                              {(option.replacementStatus !== "none" || option.hasDefectiveEquipmentWithoutReplacement) && <button type="button" className="outline-button coordination-act-letter-button" disabled={busy}
                                 aria-haspopup="dialog"
                                 onClick={() => openDocument(option, "Формирование письма АВР")}><Mail size={15} aria-hidden="true" /> Формирование письма</button>}
                             </div>
