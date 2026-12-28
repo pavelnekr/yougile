@@ -273,7 +273,7 @@ export function isSmtpConfigured(settings: SmtpSettings): boolean {
  * дальше работают те же регулярные выражения, что и в n8n.
  */
 export async function buildLetterFromDocx(buffer: Buffer, fields: PreviewFields, template: LetterTemplate = defaultLetterTemplate, fallback = defaultLetterTemplate): Promise<BuiltLetter> {
-  const converted = await mammoth.convertToHtml({ buffer });
+  const converted = await mammoth.convertToHtml({ buffer }, { ignoreEmptyParagraphs: false });
   const source = parseLetterSource(converted.value);
   return buildLetter(source, fields, template, fallback);
 }

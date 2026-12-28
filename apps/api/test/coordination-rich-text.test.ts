@@ -10,7 +10,31 @@ process.env.YOUGILE_API_URL ??= "https://example.test";
 
 const { registerCoordinationRoutes } = await import("../src/modules/coordination/routes.js");
 const { buildEquipmentReturnAct, equipmentReturnActToHtml, replaceReturnDocumentBody, validateEquipmentReturnDocx } = await import("../src/modules/coordination/equipment-return.js");
-const { embedMailImages, loadLetterTemplate, sanitizeLetterTemplateBody } = await import("../src/modules/coordination/service.js");
+const { buildLetterFromDocx, embedMailImages, loadLetterTemplate, sanitizeLetterTemplateBody } = await import("../src/modules/coordination/service.js");
+
+test("сохраняет ручные переносы и пустые абзацы из таблицы Word в письме АВР", async () => {
+  const docx = new JSZip();
+  docx.file("word/document.xml", `
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body><w:tbl><w:tr>
+        <w:tc>
+          <w:p><w:r><w:t>Линия &lt;LAN&gt;</w:t><w:br/><w:t>Линия WAN</w:t></w:r></w:p>
+          <w:p/>
+          <w:p><w:r><w:t>Резерв LAN</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Резерв WAN</w:t></w:r></w:p>
+        </w:tc>
+        <w:tc><w:p><w:r><w:t>20 мин.</w:t><w:br/><w:t>на этап</w:t></w:r></w:p></w:tc>
+      </w:tr></w:tbl></w:body>
+    </w:document>`);
+
+  const letter = await buildLetterFromDocx(await docx.generateAsync({ type: "nodebuffer" }), {
+    region: "Москва", contractor: "Подрядчик", workDate: "2026-10-25"
+  });
+
+  assert.equal(letter.extracted.stepsCount, 1);
+  assert.match(letter.body, /Линия &lt;LAN&gt;<br>Линия WAN<br><br>Резерв LAN<br>Резерв WAN/);
+  assert.match(letter.body, /20 мин\.<br>на этап/);
+});
 
 const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=";
 const html = '<h2 style="text-align:center;color:#123456;background-color:#eeffee;position:fixed">Заголовок</h2>' +

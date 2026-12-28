@@ -117,6 +117,16 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function scheduleCellText(html: string): string {
+  return html
+    .replace(/\s+/g, " ")
+    .replace(/<br\s*\/?>|<\/p>/gi, "\n")
+    .split("\n")
+    .map((line) => decodeEntities(line.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim())
+    .join("\n")
+    .trim();
+}
+
 type Table = string[][];
 
 function parseTables(html: string): Table[] {
@@ -126,7 +136,7 @@ function parseTables(html: string): Table[] {
     for (const rowMatch of tableMatch[1].matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)) {
       const cells: string[] = [];
       for (const cellMatch of rowMatch[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)) {
-        cells.push(stripTags(cellMatch[1]));
+        cells.push(cellMatch[1]);
       }
       rows.push(cells);
     }
@@ -152,13 +162,13 @@ export function parseLetterSource(html: string): ParsedLetterSource {
   const seen = new Set<string>();
   for (const rows of tables) {
     if (rows.length < 2) continue;
-    const header = rows[0];
+    const header = rows[0].map(stripTags);
     const numIdx = header.findIndex((cell) => cell.replace(/\s/g, "") === "№");
     const nameIdx = header.findIndex((cell) => cell.toLowerCase().includes("наименование"));
     if (numIdx === -1 || nameIdx === -1) continue;
     for (const row of rows.slice(1)) {
-      const number = (row[numIdx] ?? "").trim();
-      const name = (row[nameIdx] ?? "").trim();
+      const number = stripTags(row[numIdx] ?? "");
+      const name = stripTags(row[nameIdx] ?? "");
       if (!/^\d+$/.test(number) || !name) continue;
       if (seen.has(number)) continue;
       seen.add(number);
@@ -169,7 +179,8 @@ export function parseLetterSource(html: string): ParsedLetterSource {
   // Таблица регламента: во втором столбце есть «мин.», а первый столбец —
   // осмысленный текст длиннее пяти символов.
   const steps: { step: string; time: string }[] = [];
-  for (const rows of tables) {
+  for (const cells of tables) {
+    const rows = cells.map((row) => row.slice(0, 2).map(scheduleCellText));
     const isScheduleTable = rows.some((row) =>
       row.length >= 2 &&
       /мин\.?/i.test(row[1] ?? "") &&
@@ -180,11 +191,11 @@ export function parseLetterSource(html: string): ParsedLetterSource {
       const step = (row[0] ?? "").trim();
       const time = (row[1] ?? "").trim();
       if (!step) continue;
-      if (/регламентное время/i.test(step)) continue;
+      if (/регламентное\s+время/i.test(step)) continue;
       // Строка-заголовок самой таблицы («Этап работ | Регламентное время»):
       // в логике n8n она ошибочно попадала в тело письма отдельной строкой,
       // хотя заголовок уже есть в шапке алгоритма. Пропускаем.
-      if (/регламентное время/i.test(time)) continue;
+      if (/регламентное\s+время/i.test(time)) continue;
       if (/мин\.?/i.test(step) && !time) continue;
       steps.push({ step, time });
     }
@@ -235,9 +246,9 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
 
   const rows = source.steps.map((step, index) => `
     <tr>
-      <td align="center" style="border: 1px solid #ccc;">${index + 1}</td>
-      <td style="border: 1px solid #ccc;">${escapeHtml(step.step)}</td>
-      <td align="center" style="border: 1px solid #ccc;">${escapeHtml(step.time)}</td>
+      <td align="center" style="border: 1px solid #ccc; vertical-align: top;">${index + 1}</td>
+      <td style="border: 1px solid #ccc; vertical-align: top;">${escapeHtml(step.step).replace(/\n/g, "<br>")}</td>
+      <td align="center" style="border: 1px solid #ccc; vertical-align: top;">${escapeHtml(step.time).replace(/\n/g, "<br>")}</td>
     </tr>
   `).join("");
 
