@@ -289,7 +289,7 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
         (variables.warrantyDate ? " " + bold(formatWorkDate(variables.warrantyDate) + "г.") : "");
       const pgso = "договора № " + bold(contract) + (act.workDate ? " " + bold(act.workDate + "г.") : "");
       const agreement = act.coverage === "mixed" ? pgso + " и " + warranty : act.coverage === "pgso" ? pgso : warranty;
-      return "В рамках " + agreement + " проведены АВР по запросу № " + bold(act.requests) + " на УС " + bold(site) + ".";
+      return "В рамках " + agreement + " проведены АВР по запросу №" + bold(avrNumber) + " на УС " + bold(site) + ".";
     };
     coverageText = describe(false);
     coverageHtml = describe(true);

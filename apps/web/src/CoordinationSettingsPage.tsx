@@ -74,7 +74,7 @@ function renderExample(source: string, html = false, variables?: ActVariables, c
       const warranty = "договора " + bold("ГАРАНТИИ") + (variables.warrantyDate ? " " + bold(formatDate(variables.warrantyDate)) : "");
       const pgso = "договора № " + bold(contract) + " " + bold("03.12.2026г.");
       const agreement = coverage === "mixed" ? pgso + " и " + warranty : coverage === "pgso" ? pgso : warranty;
-      return `В рамках ${agreement} проведены АВР по запросу № ${bold("1284")} на УС ${bold("004217")}.`;
+      return `В рамках ${agreement} проведены АВР по запросу №${bold("1284")} на УС ${bold("004217")}.`;
     }
     if (variables && (key === "warranty" || key === "pgso")) {
       const value = variables[key];

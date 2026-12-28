@@ -94,10 +94,9 @@ export function readActSummaryRows(entry: Pick<ActWorkbookEntry, "workRows">): s
   return deduplicateEquipmentRows(entry.workRows, true);
 }
 
-export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "avrNumber" | "defectiveEquipment" | "workDate">) {
+export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "defectiveEquipment" | "workDate">) {
   const coverageIndex = actSummaryColumns.indexOf(actCoverageColumn);
   const equipmentIndex = actSummaryColumns.indexOf("Наименование оборудования");
-  const requestIndex = actSummaryColumns.indexOf("№ запроса");
   const rows = entry.workRows.filter((row) => !replacementNotNeeded(row));
   const types = new Set(rows.map((row) => normalizeHeader(row[coverageIndex] ?? "")));
   const hasWarranty = types.has("гарантия");
@@ -111,8 +110,7 @@ export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "av
     equipment: [...new Set(rows.map((row) => row[equipmentIndex]).filter(Boolean))],
     equipmentRows: deduplicateEquipmentRows(rows).map(equipmentCells).filter((cells) => cells.some(Boolean)),
     defectiveEquipment: entry.defectiveEquipment ?? [],
-    workDate: formatActDate(entry.workDate),
-    requests: [...new Set(rows.map((row) => (row[requestIndex] ?? "").trim()).filter(Boolean))].join(", ") || entry.avrNumber
+    workDate: formatActDate(entry.workDate)
   };
 }
 
