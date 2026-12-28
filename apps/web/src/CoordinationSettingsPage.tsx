@@ -13,7 +13,7 @@ import { PORTAL_VERSION } from "./version";
 
 type LetterSigner = { name: string; powerNumber: string; powerDate?: string; powerYear?: string };
 type ActVariables = {
-  warranty: string; pgso: string; pgsoContractNumber?: string; pgsoDate?: string; warrantyDate?: string;
+  warranty: string; pgso: string; pgsoContractNumber?: string; warrantyDate?: string;
   signers?: [LetterSigner, LetterSigner]; activeSigner?: 0 | 1;
 };
 const emptySigner: LetterSigner = { name: "", powerNumber: "", powerDate: "" };
@@ -25,7 +25,6 @@ const signerFields = [
 type Coverage = "warranty" | "pgso" | "mixed";
 const contractFields = [
   ["pgsoContractNumber", "Номер договора ПГСО", "text"],
-  ["pgsoDate", "Дата договора ПГСО", "date"],
   ["warrantyDate", "Дата гарантии", "date"]
 ] as const;
 const emptyVariables: ActVariables = { warranty: "", pgso: "" };
@@ -73,7 +72,7 @@ function renderExample(source: string, html = false, variables?: ActVariables, c
       const contract = variables.pgsoContractNumber?.replace(/^№\s*/, "") || "…";
       const formatDate = (date: string) => date.split("-").reverse().join(".") + "г.";
       const warranty = "договора " + bold("ГАРАНТИИ") + (variables.warrantyDate ? " " + bold(formatDate(variables.warrantyDate)) : "");
-      const pgso = "договора № " + bold(contract) + (variables.pgsoDate ? " " + bold(formatDate(variables.pgsoDate)) : "");
+      const pgso = "договора № " + bold(contract) + " " + bold("03.12.2026г.");
       const agreement = coverage === "mixed" ? pgso + " и " + warranty : coverage === "pgso" ? pgso : warranty;
       return `В рамках ${agreement} проведены АВР по запросу № ${bold("1284")} на УС ${bold("004217")}.`;
     }
@@ -509,6 +508,7 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
                   <section className="coordination-letter-variables" aria-labelledby="act-letter-variables">
                     <h3 id="act-letter-variables">Переменные письма</h3>
                     <p className="coordination-settings-hint">Вставьте «Гарантия / ПГСО (из XLSM)» в шаблон, чтобы текст выбирался по загруженному файлу.</p>
+                    <p className="coordination-settings-hint">Для ПГСО дата берётся из столбца «Дата проведения АВР (выезд на УС)» файла XLSM.</p>
                     <p className="coordination-settings-hint">«Расположение БП (при замене)» добавляет строку, если в столбце «Тип оборудования» указан блок питания и замена потребовалась.</p>
                     {contractFields.map(([key, label, type]) => (
                       <label key={key} className="coordination-variable-field">{label}

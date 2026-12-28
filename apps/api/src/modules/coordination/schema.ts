@@ -119,7 +119,6 @@ export const actLetterVariablesSchema = z.object({
   warranty: z.string().trim().max(2000),
   pgso: z.string().trim().max(2000),
   pgsoContractNumber: z.string().trim().max(150).optional(),
-  pgsoDate: z.string().date().or(z.literal("")).optional(),
   warrantyDate: z.string().date().or(z.literal("")).optional(),
   signers: z.tuple([actLetterSignerSchema, actLetterSignerSchema]).optional(),
   activeSigner: z.union([z.literal(0), z.literal(1)]).optional()

@@ -94,7 +94,7 @@ export function readActSummaryRows(entry: Pick<ActWorkbookEntry, "workRows">): s
   return deduplicateEquipmentRows(entry.workRows, true);
 }
 
-export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "avrNumber" | "defectiveEquipment">) {
+export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "avrNumber" | "defectiveEquipment" | "workDate">) {
   const coverageIndex = actSummaryColumns.indexOf(actCoverageColumn);
   const equipmentIndex = actSummaryColumns.indexOf("Наименование оборудования");
   const requestIndex = actSummaryColumns.indexOf("№ запроса");
@@ -111,6 +111,7 @@ export function readActLetterRows(entry: Pick<ActWorkbookEntry, "workRows" | "av
     equipment: [...new Set(rows.map((row) => row[equipmentIndex]).filter(Boolean))],
     equipmentRows: deduplicateEquipmentRows(rows).map(equipmentCells).filter((cells) => cells.some(Boolean)),
     defectiveEquipment: entry.defectiveEquipment ?? [],
+    workDate: formatActDate(entry.workDate),
     requests: [...new Set(rows.map((row) => (row[requestIndex] ?? "").trim()).filter(Boolean))].join(", ") || entry.avrNumber
   };
 }
@@ -133,6 +134,15 @@ function cellDate(cell: ExcelJS.Cell | undefined): string {
   const value = cellValue(cell);
   if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString().slice(0, 10);
   return cellText(cell);
+}
+
+function formatActDate(value: string): string {
+  const iso = value.replace(/^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s*г\.?)?$/i,
+    (_match, day: string, month: string, year: string) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== iso) return "";
+  return iso.replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3.$2.$1");
 }
 
 function readHeaders(row: ExcelJS.Row) {

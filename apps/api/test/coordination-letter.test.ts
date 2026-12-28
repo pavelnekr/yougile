@@ -82,6 +82,10 @@ test("builds all three act letter variants from workbook rows requiring replacem
     ["4", "44", "104", "ПГСО", "Без замены", "Замена не потребовалась"],
     ["5", "55", "105", "", "Пятое"]
   ]);
+  sheet.getCell("K1").value = "Дата проведения АВР (выезд на УС)";
+  sheet.getCell("K7").value = new Date("2026-12-05T00:00:00Z");
+  sheet.getCell("K9").value = "6.12.2026";
+  sheet.getCell("K10").value = "06.12.2026 г.";
   const entries = await parseActWorkbook(Buffer.from(await workbook.xlsx.writeBuffer()));
   assert.equal(actReplacementStatus(entries[0].workRows), "partial");
   assert.equal(actReplacementStatus(entries[2].workRows), "full");
@@ -103,8 +107,9 @@ test("builds all three act letter variants from workbook rows requiring replacem
   };
 
   assert.equal(render(entries[0]), "<p>В рамках договора <strong>ГАРАНТИИ</strong> <strong>03.12.2026г.</strong> проведены АВР по запросу № <strong>11</strong> на УС <strong>101</strong>.</p>");
-  assert.equal(render(entries[1]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>08.12.2026г.</strong> проведены АВР по запросу № <strong>22</strong> на УС <strong>102</strong>.</p>");
-  assert.equal(render(entries[2]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>08.12.2026г.</strong> и договора <strong>ГАРАНТИИ</strong> <strong>03.12.2026г.</strong> проведены АВР по запросу № <strong>33</strong> на УС <strong>103</strong>.</p>");
+  assert.equal(render(entries[1]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>05.12.2026г.</strong> проведены АВР по запросу № <strong>22</strong> на УС <strong>102</strong>.</p>");
+  assert.equal(render(entries[2]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>06.12.2026г.</strong> и договора <strong>ГАРАНТИИ</strong> <strong>03.12.2026г.</strong> проведены АВР по запросу № <strong>33</strong> на УС <strong>103</strong>.</p>");
+  assert.doesNotMatch(render({ ...entries[1], workDate: "" }), /08\.12\.2026|05\.12\.2026/);
   assert.deepEqual(readActLetterRows(entries[0]).equipment, ["Первое"]);
   assert.deepEqual(readActLetterRows(entries[0]).equipmentRows, [
     ["Первое", "0001", "Модуль <A>", "0002"],

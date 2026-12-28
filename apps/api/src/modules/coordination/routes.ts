@@ -374,9 +374,9 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           return { status: 422, error: "Проверьте значения «Гарантия» и «ПГСО» в строках с заменой оборудования." } as const;
         }
         const variables = template.variables;
-        if ((actRows.coverage !== "warranty" && (!variables?.pgsoContractNumber || !variables.pgsoDate)) ||
+        if ((actRows.coverage !== "warranty" && !variables?.pgsoContractNumber) ||
             (actRows.coverage !== "pgso" && !variables?.warrantyDate)) {
-          return { status: 409, error: "Заполните номер договора и нужную дату в переменных шаблона письма актирования." } as const;
+          return { status: 409, error: "Проверьте номер договора ПГСО и дату гарантии в переменных шаблона письма актирования." } as const;
         }
       }
       const letter = buildLetter({
