@@ -18,8 +18,9 @@ function ActMailPreview({ title, html }: { title: string; html: string }) {
   );
 }
 
-export default function CoordinationActDefaults({ canEdit }: { canEdit: boolean }) {
-  const endpoint = "/api/coordination/acts/defaults";
+export default function CoordinationActDefaults({ canEdit, scenario }: { canEdit: boolean; scenario: "approval" | "acts" }) {
+  const isApproval = scenario === "approval";
+  const endpoint = isApproval ? "/api/coordination/defaults" : "/api/coordination/acts/defaults";
   const [settings, setSettings] = useState<Defaults | null>(null);
   const [editingSlot, setEditingSlot] = useState<number | null>(null);
   const [editorRevision, setEditorRevision] = useState(0);
@@ -39,7 +40,7 @@ export default function CoordinationActDefaults({ canEdit }: { canEdit: boolean 
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Не удалось загрузить настройки.");
     });
     return () => controller.abort();
-  }, []);
+  }, [endpoint]);
 
   const editEmployee = (slot: number, field: keyof Employee, value: string) => {
     if (!settings) return;
@@ -69,7 +70,7 @@ export default function CoordinationActDefaults({ canEdit }: { canEdit: boolean 
       setSettings(data);
       setEditorRevision((revision) => revision + 1);
       const active = data.activeEmployee === null ? null : data.employees[data.activeEmployee];
-      setNotice(active ? `Получатель актов — ${active.name}.` : "Настройки сохранены. Получатель актов не выбран.");
+      setNotice(isApproval ? "Настройки сохранены." : active ? `Получатель актов — ${active.name}.` : "Настройки сохранены. Получатель актов не выбран.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось сохранить настройки.");
     } finally {
@@ -83,7 +84,9 @@ export default function CoordinationActDefaults({ canEdit }: { canEdit: boolean 
   return (
     <section className="coordination-settings-subsection coordination-act-defaults">
       <h2>Настройки по умолчанию</h2>
-      <p>Письмо уйдёт активному сотруднику. Его подпись добавится после общего текста письма.</p>
+      <p>{isApproval
+        ? "Подпись выбранного сотрудника добавляется в письмо согласования, а его email — в копию. Адресаты подбираются по площадке из справочника операторов."
+        : "Письмо уйдёт активному сотруднику. Его подпись добавится после общего текста письма."}</p>
       {settings && (
         <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <div className={`coordination-act-employees${editingSlot === null ? "" : " coordination-act-employees-expanded"}`}>
@@ -104,7 +107,7 @@ export default function CoordinationActDefaults({ canEdit }: { canEdit: boolean 
                         setSettings({ ...settings, activeEmployee: slot });
                         setNotice("");
                       }} />
-                    Активный получатель
+                    {isApproval ? "Подпись и копия по умолчанию" : "Активный получатель"}
                   </label>
                   {editingSlot === null && (
                     <button type="button" className="outline-button coordination-act-template-button"

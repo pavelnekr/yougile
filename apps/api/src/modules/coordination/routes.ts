@@ -632,8 +632,14 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
           const directory = await resolveOperatorRecipients(prisma, siteNumber, contactsKey);
           const configuredCc = await loadCoordinationCcRecipients(prisma, ccRecipientsKey);
           const suggestedCc = await getSuggestedCc(prisma, letterFields, ccDirectoryKey);
-          const ccRecipients = mergeCcRecipients(directory.recipients, [...configuredCc, ...suggestedCc]);
-          return { ...letter, fileName: filename, siteNumber, recipients: directory.recipients, ccRecipients, directoryImportedAt: directory.directoryImportedAt };
+          const employee = await loadActRecipient(prisma, "approval");
+          const ccRecipients = mergeCcRecipients(directory.recipients, [
+            ...configuredCc, ...suggestedCc, ...(employee ? [employee.email] : [])
+          ]);
+          return {
+            ...letter, body: letter.body + (employee?.signature ?? ""), fileName: filename, siteNumber,
+            recipients: directory.recipients, ccRecipients, directoryImportedAt: directory.directoryImportedAt
+          };
         } catch (error) {
           if (error instanceof OperatorContactsLookupError) {
             app.log.warn({ actor: request.sessionUser?.login, siteNumber, lookupCode: error.code }, "Could not determine coordination email recipients");
@@ -670,6 +676,13 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       }
     };
     app.post(`${prefix}/preview`, previewAccess, isActs ? guardActStorageWrite(preview) : preview);
+    app.get(`${prefix}/defaults`, { preHandler: readAccess }, () => loadActDefaults(prisma, scenario));
+    app.put(`${prefix}/defaults`, { preHandler: writeAccess, bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
+      const parsed = actDefaultsSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Проверьте данные сотрудников." });
+      annotateLog(request, { message: isActs ? "Обновлены настройки получателя актов возврата." : "Обновлены настройки сотрудников для согласования АВР." });
+      return saveActDefaults(prisma, parsed.data, scenario);
+    });
     if (isActs) {
       const saveAddresses = (kind: "act" | "letter") => guardActStorageWrite(async (request, reply) => {
         const params = z.object({ id: savedActIdSchema }).safeParse(request.params);
@@ -689,13 +702,6 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
       const addressWriteAccess = { preHandler: writeAccess, bodyLimit: 32 * 1024 };
       app.put(`${prefix}/saved/:id/letter-addresses`, addressWriteAccess, saveAddresses("letter"));
       app.put(`${prefix}/saved/:id/return-letter-addresses`, addressWriteAccess, saveAddresses("act"));
-      app.get(`${prefix}/defaults`, { preHandler: readAccess }, () => loadActDefaults(prisma));
-      app.put(`${prefix}/defaults`, { preHandler: writeAccess, bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
-        const parsed = actDefaultsSchema.safeParse(request.body);
-        if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Проверьте данные сотрудников." });
-        annotateLog(request, { message: "Обновлены настройки получателя актов возврата." });
-        return saveActDefaults(prisma, parsed.data);
-      });
       app.get(`${prefix}/return-mail-template`, { preHandler: readAccess }, async () => {
         const [template, recipient] = await Promise.all([loadReturnMailTemplate(prisma), loadActRecipient(prisma)]);
         return { ...template, signature: recipient?.signature ?? "", recipient: recipient?.email ?? "" };

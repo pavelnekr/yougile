@@ -829,7 +829,7 @@ function App() {
               onSettings={() => chooseSection("Настройки согласования АВР")}
             />
           ) : activeSection === "Настройки согласования АВР" ? (
-            <CoordinationSettingsPage key="approval" scenario="approval" canManageCcDirectory={isAdmin} onBack={() => chooseSection("Согласование АВР")} />
+            <CoordinationSettingsPage key="approval" scenario="approval" canManageCcDirectory={isAdmin} canEditDefaults={sessionUser.role !== "VIEWER"} onBack={() => chooseSection("Согласование АВР")} />
           ) : activeSection === "Актирование АВР" || activeSection === "Акт возврата оборудования" || activeSection === "Формирование письма АВР" ? (
             <CoordinationPage
               key="acts"

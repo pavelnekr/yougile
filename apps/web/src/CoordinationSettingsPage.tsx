@@ -140,7 +140,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
               {!scenario && <div className="portal-config-tab-group-label" aria-hidden="true">{groupTitle}</div>}
               {settingsItems.filter(({ id }) =>
                 (id !== "cc" || canManageCcDirectory) &&
-                (group === "acts" ? id !== "operators" : id !== "equipment-return" && id !== "return-mail-template" && id !== "defaults")
+                (group === "acts" ? id !== "operators" : id !== "equipment-return" && id !== "return-mail-template")
               ).map(({ id: item, title, icon: Icon }) => {
                 const selected = active.group === group && active.item === item;
                 return (
@@ -162,7 +162,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
           {active.item === "cc" && canManageCcDirectory && <div className="operator-contacts-panel coordination-directory-panel"><CoordinationCcDirectory key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "equipment-return" && <EquipmentReturnSettings apiPrefix={apiPrefix} />}
           {active.item === "return-mail-template" && <CoordinationReturnMailTemplate canEdit={canEditDefaults} />}
-          {active.item === "defaults" && <CoordinationActDefaults canEdit={canEditDefaults} />}
+          {active.item === "defaults" && <CoordinationActDefaults key={active.group} scenario={active.group} canEdit={canEditDefaults} />}
         </div>
       </div>
       <footer className="page-footer"><span>YouGile Operations Portal <span className="footer-version">{PORTAL_VERSION}</span></span><span>Изменения применяются к новым письмам</span></footer>

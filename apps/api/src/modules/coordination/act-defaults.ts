@@ -3,7 +3,8 @@ import { actDefaultsSchema, returnMailTemplateSchema, type ActDefaults } from ".
 import { sanitizeLetterTemplateBody } from "./service.js";
 import { escapeHtml } from "./letter.js";
 
-const settingKey = "coordination:acts:defaults";
+const settingKeys = { acts: "coordination:acts:defaults", approval: "coordination:approval:defaults" } as const;
+type Scenario = keyof typeof settingKeys;
 const returnMailTemplateKey = "coordination:acts:return-mail-template";
 const returnMailParagraphs = [
   "Добрый день!",
@@ -39,14 +40,15 @@ function sanitizeTemplates({ employees, activeEmployee }: ActDefaults) {
   };
 }
 
-export async function loadActDefaults(prisma: PrismaClient): Promise<ReturnType<typeof sanitizeTemplates>> {
-  const stored = await prisma.appSetting.findUnique({ where: { key: settingKey } });
+export async function loadActDefaults(prisma: PrismaClient, scenario: Scenario = "acts"): Promise<ReturnType<typeof sanitizeTemplates>> {
+  const stored = await prisma.appSetting.findUnique({ where: { key: settingKeys[scenario] } });
   const parsed = actDefaultsSchema.safeParse(stored?.value);
   return parsed.success ? sanitizeTemplates(parsed.data) : { employees: [null, null], activeEmployee: null };
 }
 
-export async function saveActDefaults(prisma: PrismaClient, settings: ActDefaults) {
+export async function saveActDefaults(prisma: PrismaClient, settings: ActDefaults, scenario: Scenario = "acts") {
   const value = sanitizeTemplates(settings);
+  const settingKey = settingKeys[scenario];
   await prisma.appSetting.upsert({
     where: { key: settingKey },
     create: { key: settingKey, value },
@@ -55,8 +57,8 @@ export async function saveActDefaults(prisma: PrismaClient, settings: ActDefault
   return value;
 }
 
-export async function loadActRecipient(prisma: PrismaClient) {
-  const { activeEmployee, employees } = await loadActDefaults(prisma);
+export async function loadActRecipient(prisma: PrismaClient, scenario: Scenario = "acts") {
+  const { activeEmployee, employees } = await loadActDefaults(prisma, scenario);
   return activeEmployee === null ? null : employees[activeEmployee];
 }
 
