@@ -24,12 +24,18 @@ export function endWorkCheck(): void {
   workCheckRuns = Math.max(0, workCheckRuns - 1);
 }
 
-export async function isYougileBusy(prisma: PrismaClient): Promise<boolean> {
-  if (workCheckRuns > 0) return true;
+export async function getYougileActivity(prisma: PrismaClient) {
+  if (workCheckRuns > 0) return { workCheckRuns };
 
-  const activeOperations = await prisma.operation.count({
-    where: { status: { in: [OperationStatus.QUEUED, OperationStatus.RUNNING] } }
+  const operation = await prisma.operation.findFirst({
+    where: { status: { in: [OperationStatus.QUEUED, OperationStatus.RUNNING] } },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, type: true, status: true, createdAt: true, startedAt: true }
   });
 
-  return activeOperations > 0;
+  return operation ? { operation } : null;
+}
+
+export async function isYougileBusy(prisma: PrismaClient): Promise<boolean> {
+  return (await getYougileActivity(prisma)) !== null;
 }

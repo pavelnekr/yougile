@@ -1,9 +1,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { decryptYougileToken, decryptPortalColumnId, encryptPortalColumnId } from "../../integrations/yougile/token-crypto.js";
-import { YougileClient } from "../../integrations/yougile/client.js";
-import { isYougileBusy } from "../../lib/yougile-activity.js";
+import { decryptYougileToken, decryptPortalColumnId, encryptPortalColumnId, YougileTokenEncryptionKeyError } from "../../integrations/yougile/token-crypto.js";
+import { YougileApiError, YougileClient } from "../../integrations/yougile/client.js";
+import { getYougileActivity, isYougileBusy } from "../../lib/yougile-activity.js";
+import { recordLog } from "../logs/service.js";
 import { getPlanColumn, loadAvrColumns } from "../portal-config/service.js";
 import { fetchSiteLists, type AvrSitesList, type PlannedSite } from "./service.js";
 
@@ -54,6 +55,8 @@ let refreshPromise: Promise<void> | null = null;
 let lastRefreshFailedAt = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let stopRequested = false;
+let lastBusyLogAt = -Infinity;
+const refreshLogAction = "YOUGILE_SITE_SNAPSHOT_REFRESH";
 
 function hash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -110,7 +113,7 @@ async function findSnapshotAdmin(prisma: PrismaClient) {
   if (ownerId) {
     const owner = await prisma.portalUser.findFirst({
       where: { ...where, id: ownerId },
-      select: { id: true, yougileTokenEncrypted: true }
+      select: { id: true, login: true, yougileTokenEncrypted: true }
     });
     if (owner?.yougileTokenEncrypted) return owner;
   }
@@ -118,20 +121,67 @@ async function findSnapshotAdmin(prisma: PrismaClient) {
   return prisma.portalUser.findFirst({
     where,
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: { id: true, yougileTokenEncrypted: true }
+    select: { id: true, login: true, yougileTokenEncrypted: true }
   });
 }
 
-async function performRefresh(prisma: PrismaClient): Promise<void> {
+async function performRefresh(
+  prisma: PrismaClient,
+  diagnostics: { stage: string; sourceAdminLogin?: string; avrColumnCount?: number },
+  startedAt: number
+): Promise<void> {
   const [columns, admin] = await Promise.all([loadAvrColumns(prisma), findSnapshotAdmin(prisma)]);
-  if (await isYougileBusy(prisma)) return;
+  diagnostics.avrColumnCount = columns.length;
+  diagnostics.stage = "проверка активных операций YouGile";
+  const activity = await getYougileActivity(prisma);
+  if (activity) {
+    if (Date.now() - lastBusyLogAt >= refreshIntervalMs) {
+      lastBusyLogAt = Date.now();
+      const operation = activity.operation;
+      void recordLog(prisma, {
+        action: refreshLogAction,
+        message: operation
+          ? `Обновление статистики YouGile отложено. Операция ${operation.type} в статусе ${operation.status}.`
+          : "Обновление статистики YouGile отложено до завершения проверки работ.",
+        entityId: operation?.id,
+        request: operation ? {
+          ...operation,
+          createdAt: operation.createdAt.toISOString(),
+          startedAt: operation.startedAt?.toISOString()
+        } : activity
+      });
+    }
+    return;
+  }
+  lastBusyLogAt = -Infinity;
+
   if (!admin?.yougileTokenEncrypted) {
+    diagnostics.stage = "нет активного администратора с настроенным токеном YouGile";
     throw new Error("Нет активного администратора с настроенным токеном YouGile для снимков площадок.");
   }
 
-  const client = new YougileClient(decryptYougileToken(admin.yougileTokenEncrypted, admin.id), { retryOnRateLimit: true });
+  diagnostics.sourceAdminLogin = admin.login;
+  diagnostics.stage = "расшифровка токена администратора";
+  let rateLimitLogged = false;
+  const client = new YougileClient(decryptYougileToken(admin.yougileTokenEncrypted, admin.id), {
+    retryOnRateLimit: true,
+    onRateLimitRetry: (retry) => {
+      if (rateLimitLogged) return;
+      rateLimitLogged = true;
+      void recordLog(prisma, {
+        level: "WARN",
+        action: refreshLogAction,
+        message: `YouGile ограничил частоту запросов. Повтор через ${retry.delayMs / 1000} с, до ${retry.maxAttempts} попыток на запрос.`,
+        status: 429,
+        durationMs: Date.now() - startedAt,
+        request: { ...diagnostics, ...retry }
+      });
+    }
+  });
   const planColumnId = getPlanColumn().id;
+  diagnostics.stage = "загрузка площадок и назначений из YouGile";
   const { plannedSites, avrData } = await fetchSiteLists(client, planColumnId, columns);
+  diagnostics.stage = "подготовка снимков к сохранению";
   const updatedAt = new Date().toISOString();
   const plan: StoredPlanSnapshot = {
     version: 1,
@@ -150,6 +200,7 @@ async function performRefresh(prisma: PrismaClient): Promise<void> {
   const planValue = plan as unknown as Prisma.InputJsonValue;
   const avrValue = avr as unknown as Prisma.InputJsonValue;
 
+  diagnostics.stage = "сохранение снимков в PostgreSQL";
   await prisma.$transaction([
     prisma.appSetting.upsert({
       where: { key: planSnapshotKey },
@@ -162,16 +213,53 @@ async function performRefresh(prisma: PrismaClient): Promise<void> {
       update: { value: avrValue }
     })
   ]);
+  void recordLog(prisma, {
+    action: refreshLogAction,
+    message: `Статистика YouGile обновлена. Площадок в плане: ${plannedSites.length}, в АВР: ${avrData.total}, инженеров с назначениями: ${avrData.engineerAssignments.length}.`,
+    durationMs: Date.now() - startedAt,
+    request: { updatedAt, sourceAdminLogin: admin.login, avrColumnCount: columns.length }
+  });
 }
 
 export function refreshSiteSnapshots(prisma: PrismaClient): Promise<void> {
   if (refreshPromise) return refreshPromise;
-  refreshPromise = performRefresh(prisma)
+  const startedAt = Date.now();
+  const diagnostics = { stage: "чтение настроек столбцов и выбор администратора" };
+  const slowRefreshTimer = setTimeout(() => {
+    void recordLog(prisma, {
+      level: "WARN",
+      action: refreshLogAction,
+      message: `Статистика YouGile обновляется дольше двух минут. Текущий этап: ${diagnostics.stage}.`,
+      durationMs: Date.now() - startedAt,
+      request: { ...diagnostics }
+    });
+  }, refreshIntervalMs);
+  slowRefreshTimer.unref();
+  refreshPromise = performRefresh(prisma, diagnostics, startedAt)
     .then(() => { lastRefreshFailedAt = 0; }, (error: unknown) => {
       lastRefreshFailedAt = Date.now();
+      const status = error instanceof YougileApiError ? error.statusCode : undefined;
+      const reason = status === 429 ? "YouGile продолжает ограничивать запросы после повторных попыток"
+        : status === 401 ? "YouGile отклонил токен администратора"
+        : status === 403 ? "YouGile отказал в доступе"
+        : status ? `YouGile ответил HTTP ${status}`
+        : error instanceof YougileTokenEncryptionKeyError ? "на сервере не настроен ключ шифрования"
+        : error instanceof Error && error.name === "TimeoutError" ? "истекло время ожидания ответа"
+        : null;
+      void recordLog(prisma, {
+        level: "ERROR",
+        action: refreshLogAction,
+        message: `Статистика YouGile не обновилась. Этап: ${diagnostics.stage}.${reason ? ` Причина: ${reason}.` : ""}`,
+        status,
+        durationMs: lastRefreshFailedAt - startedAt,
+        request: { ...diagnostics, errorType: error instanceof Error ? error.name : undefined }
+      });
       throw error;
     })
-    .finally(() => { refreshPromise = null; });
+    .finally(() => {
+      clearTimeout(slowRefreshTimer);
+      refreshPromise = null;
+    });
   return refreshPromise;
 }
 

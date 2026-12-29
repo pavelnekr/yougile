@@ -81,6 +81,7 @@ function getApiErrorMessage(responseText: string): string | undefined {
 
 export type YougileClientOptions = {
   retryOnRateLimit?: boolean;
+  onRateLimitRetry?: (retry: { attempt: number; maxAttempts: number; delayMs: number }) => void;
 };
 
 export class YougileClient {
@@ -156,7 +157,9 @@ export class YougileClient {
         );
       }
       rateLimitRetries += 1;
-      await new Promise((resolve) => setTimeout(resolve, 60_000));
+      const delayMs = 60_000;
+      this.options.onRateLimitRetry?.({ attempt: rateLimitRetries, maxAttempts: maxRateLimitRetries, delayMs });
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
 
     if (!response.ok) {
