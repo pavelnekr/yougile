@@ -1312,6 +1312,13 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-scenario-grid .action-card { display: flex; flex-direction: column; }
 .coordination-scenario-grid .action-card-top { width: 100%; align-items: flex-start; }
 .coordination-saved-acts { min-width: 0; }
+.vbr-day { min-width: 0; }
+.vbr-day h3 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 16px; background: var(--surface-soft, #f5f7fa); color: var(--muted); font-size: 9px; font-weight: 600; }
+.vbr-day .coordination-summary-table-wrap { margin: 0 16px 12px; }
+.coordination-saved-switch { display: flex; align-items: center; font-size: 12px; }
+.coordination-saved-switch button { background: transparent; border: 0; padding: 6px 10px; color: inherit; font: inherit; cursor: pointer; }
+.coordination-saved-switch button + button { border-inline-start: 1px solid var(--line); }
+.coordination-saved-switch button[aria-pressed="true"] { font-weight: 700; text-decoration: underline; text-underline-offset: 5px; }
 .coordination-act-filters { display: grid; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .coordination-act-filters .assignment-panel-heading h2 { margin-bottom: 0; font-size: 12px; }
 .coordination-act-filter-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 7px 10px; }
@@ -1396,7 +1403,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-act-return-button { grid-column: 1; }
 .coordination-act-letter-button { grid-column: 2; }
 .coordination-act-row-actions .outline-button { justify-content: center; height: auto; }
-.coordination-act-list :is(.coordination-act-summary-button, .coordination-act-row-actions .outline-button) {
+:is(.coordination-act-list, .vbr-day) :is(.coordination-act-summary-button, .coordination-act-row-actions .outline-button) {
   display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 8px; font-size: 10px;
 }
 .coordination-act-row button > svg { flex-shrink: 0; width: 13px; height: 13px; }
@@ -1405,7 +1412,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   .coordination-act-select-all { min-height: 44px; padding-inline-start: 30px; }
   .coordination-act-filter-controls .coordination-address-reset { width: 44px; }
   .coordination-act-filter-controls :is(input, select, .coordination-address-reset, .btn-primary),
-  .coordination-act-list :is(.coordination-act-summary-button, .coordination-act-row-actions .outline-button) { min-height: 44px; }
+  :is(.coordination-act-list, .vbr-day) :is(.coordination-act-summary-button, .coordination-act-row-actions .outline-button) { min-height: 44px; }
 }
 @media (max-width: 600px) {
   .coordination-act-batch-actions { margin-inline-start: 0; }
@@ -1614,6 +1621,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-act-fields { grid-template-columns: minmax(0, 1fr); }
 .coordination-act-missing { overflow-wrap: anywhere; }
 .coordination-build-button { justify-self: start; }
+.coordination-act-save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .coordination-form-hint { color: #929aaa; font-size: 9px; line-height: 1.5; }
 .coordination-meta { display: flex; flex-wrap: wrap; gap: 7px; }
 .coordination-meta > span { padding: 6px 8px; border: 1px solid #edf0f4; border-radius: 6px; color: #707b8f; background: #fafbfc; font-size: 8px; }

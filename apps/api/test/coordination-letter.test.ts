@@ -2,6 +2,30 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildLetter, parseLetterSource } from "../src/modules/coordination/letter.js";
 
+test("ВБР отбирает строки по классификации и статусу в одной строке", async () => {
+  const { default: ExcelJS } = await import("exceljs");
+  const { parseActWorkbook, VbrColumnsError, vbrColumns } = await import("../src/modules/coordination/letter-xlsx.js");
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("2026 г");
+  sheet.addRows([
+    ["№", "ID УС", "Классификация оборудования", "Статус передачи оборуд-я в ДЦОА", "Оператор", "Город", "Адрес"],
+    ["10", "001", "Прочее", "Передача не требуется", "ИП Филичева Н.С", "Владивосток", "ул. Жигура, д. 52 стр.2"],
+    ["10", "001", "Основное оборудование", "Передача не требуется"],
+    ["11", "002", "Основное оборудование", "Требуется"],
+    ["11", "002", "Иное", "Передача не требуется"]
+  ]);
+  const parse = async () => parseActWorkbook(Buffer.from(await workbook.xlsx.writeBuffer()), true);
+  const [matched, unmatched] = await parse();
+  assert.deepEqual(matched.vbrRows?.[0].slice(vbrColumns.indexOf("Оператор")), ["ИП Филичева Н.С", "Владивосток", "ул. Жигура, д. 52 стр.2"]);
+  assert.deepEqual(matched.vbrRows?.map((row) => [row[vbrColumns.indexOf("Классификация оборудования")], row[vbrColumns.indexOf("Статус передачи оборуд-я в ДЦОА")]]), [
+    ["Прочее", "Передача не требуется"], ["Основное оборудование", "Передача не требуется"]
+  ]);
+  assert.equal(unmatched.avrNumber, "11");
+  assert.equal(unmatched.vbrRows?.length ?? 0, 0);
+  sheet.getCell("D1").value = "";
+  await assert.rejects(parse(), VbrColumnsError);
+});
+
 test("извлекает номер АВР, площадку, оборудование и шаги из HTML", () => {
   const html = `
     <p>Исх-123/456</p><p>ID: 00123 В случае необходимости</p>

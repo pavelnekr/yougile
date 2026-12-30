@@ -1,0 +1,50 @@
+import type { PrismaClient } from "@prisma/client";
+import { coordinationActId, encryptCoordinationAct, decryptCoordinationAct } from "../../integrations/yougile/token-crypto.js";
+import { type ActWorkbookEntry, vbrColumns } from "./letter-xlsx.js";
+
+const prefix = "coordination:vbr:";
+const vbrKey = (day: string, number: string) => prefix + day + ":" + coordinationActId(number, day);
+const calendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow", dateStyle: "short" });
+type Summary = { avrNumber: string; siteNumbers: string[]; rows: string[][] };
+
+export async function saveVbr(prisma: PrismaClient, entries: ActWorkbookEntry[]) {
+  const day = calendar.format(new Date());
+  const summaries = new Map<string, Summary>();
+  for (const { avrNumber, siteNumber, vbrRows } of entries) {
+    const summary: Summary = summaries.get(avrNumber) ?? { avrNumber, siteNumbers: [], rows: [] };
+    if (!summary.siteNumbers.includes(siteNumber)) summary.siteNumbers.push(siteNumber);
+    for (const row of vbrRows ?? []) summary.rows.push(row);
+    summaries.set(avrNumber, summary);
+  }
+  await prisma.$transaction([...summaries.keys()].sort().map((number) => {
+    const key = vbrKey(day, number);
+    const value = encryptCoordinationAct(JSON.stringify(summaries.get(number)), key, "summary");
+    return prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+  }));
+}
+
+export async function listVbr(prisma: PrismaClient) {
+  const records = await prisma.appSetting.findMany({ where: { key: { startsWith: prefix } }, orderBy: { key: "desc" } });
+  const groups = new Map<string, Summary[]>();
+  for (const { key, value } of records) {
+    const day = key.slice(prefix.length).split(":")[0];
+    const entries = groups.get(day) ?? [];
+    const summary = JSON.parse(decryptCoordinationAct(String(value), key, "summary")) as Summary;
+    summary.siteNumbers ??= [...new Set(summary.rows.map(row => row[vbrColumns.indexOf("ID УС")]).filter(Boolean))];
+    entries.push(summary);
+    groups.set(day, entries);
+  }
+  return { columns: vbrColumns, groups: [...groups].map(([day, entries]) => ({
+    day, entries: entries.sort((a, b) => a.avrNumber.localeCompare(b.avrNumber, "ru", { numeric: true }))
+  })) };
+}
+
+export function deleteVbr(prisma: PrismaClient, entries: { day: string; avrNumber: string }[]) {
+  return prisma.appSetting.deleteMany({ where: { key: { in: entries.map(entry => vbrKey(entry.day, entry.avrNumber)) } } });
+}
+
+export async function loadVbr(prisma: PrismaClient, day: string, number: string) {
+  const key = vbrKey(day, number);
+  const record = await prisma.appSetting.findUnique({ where: { key } });
+  return record ? JSON.parse(decryptCoordinationAct(String(record.value), key, "summary")) as Summary : null;
+}

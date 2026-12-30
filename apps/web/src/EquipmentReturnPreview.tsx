@@ -18,8 +18,8 @@ const alignmentTools = [
 const fonts = ["Arial", "Calibri", "Georgia", "Segoe UI", "Times New Roman", "Verdana", "Courier New"];
 const sizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 48, 72];
 
-export default function EquipmentReturnPreview({ html, editing, kind = "act", fitContent = false }: {
-  html: string; editing?: DocumentEditing; kind?: "act" | "letter"; fitContent?: boolean;
+export default function EquipmentReturnPreview({ html, editing, kind = "act", fitContent = false, vbr = false }: {
+  html: string; editing?: DocumentEditing; kind?: "act" | "letter"; fitContent?: boolean; vbr?: boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const heightObserver = useRef<ResizeObserver | null>(null);
@@ -185,6 +185,13 @@ export default function EquipmentReturnPreview({ html, editing, kind = "act", fi
           body { display: flow-root; }
           body > p:first-child { margin-bottom: 0; }
           body > p:first-child + p { margin-top: 0; }
+        ` : ""}
+        ${vbr ? `
+          body { --act-first-line: 35.45pt; }
+          body > p:nth-child(-n+5) { margin-block: 0; line-height: 1.15; }
+          body > ol:has(+ table) { padding-inline-start: 0; list-style-position: inside; }
+          body > ol:has(+ table) > li,
+          body > table:first-of-type ~ p { text-indent: var(--act-first-line); }
         ` : ""}
         ${editing ? `
           html { background: #edf0f5; }

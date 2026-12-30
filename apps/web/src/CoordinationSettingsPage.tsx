@@ -33,10 +33,13 @@ const emptyTemplate: { subject: string; body: string; variables?: ActVariables }
 const maxCcRecipients = 20;
 const settingsGroups = [{ id: "approval", title: "Согласование АВР" }, { id: "acts", title: "Актирование АВР" }] as const;
 const equipmentReturnTemplateTitle = "Шаблон Word документа Акта возврата оборудования";
+const vbrWordTitle = "Шаблон Word документа Акта ВБР";
 const settingsItems = [
   { id: "template", title: "Шаблон письма", icon: FileText },
   { id: "return-mail-template", title: returnMailTemplateTitle, icon: Mail },
+  { id: "vbr-letter", title: "Шаблон письма ВБР", icon: Mail },
   { id: "equipment-return", title: equipmentReturnTemplateTitle, icon: FileText },
+  { id: "vbr-word", title: vbrWordTitle, icon: FileText },
   { id: "operators", title: "Email операторов", icon: ContactRound },
   { id: "cc", title: "Копия писем АВР", icon: Mail },
   { id: "defaults", title: "Настройки по умолчанию", icon: SlidersHorizontal }
@@ -141,7 +144,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
               {!scenario && <div className="portal-config-tab-group-label" aria-hidden="true">{groupTitle}</div>}
               {settingsItems.filter(({ id }) =>
                 (id !== "cc" || canManageCcDirectory) &&
-                (group === "acts" ? id !== "operators" : id !== "equipment-return" && id !== "return-mail-template")
+                (group === "acts" ? id !== "operators" : !["equipment-return", "return-mail-template", "vbr-letter", "vbr-word"].includes(id))
               ).map(({ id: item, title, icon: Icon }) => {
                 const selected = active.group === group && active.item === item;
                 return (
@@ -158,10 +161,13 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
           ))}
         </nav>
         <div className="portal-config-section" id="coordination-settings-content">
-          <LetterTemplateSettings key={active.group} apiPrefix={apiPrefix} isActs={active.group === "acts"} hidden={active.item !== "template"} />
+          <LetterTemplateSettings key={active.item === "vbr-letter" ? "vbr-letter" : active.group}
+            apiPrefix={active.item === "vbr-letter" ? apiPrefix + "/vbr" : apiPrefix} isActs={active.group === "acts"}
+            allowVariables={active.item !== "vbr-letter"} hidden={active.item !== "template" && active.item !== "vbr-letter"} />
           {active.group === "approval" && active.item === "operators" && <div className="operator-contacts-panel coordination-directory-panel"><OperatorContactsSettings key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "cc" && canManageCcDirectory && <div className="operator-contacts-panel coordination-directory-panel"><CoordinationCcDirectory key={active.group} apiPrefix={apiPrefix} /></div>}
           {active.item === "equipment-return" && <EquipmentReturnSettings apiPrefix={apiPrefix} />}
+          {active.item === "vbr-word" && <EquipmentReturnSettings apiPrefix={apiPrefix} vbr />}
           {active.item === "return-mail-template" && <CoordinationReturnMailTemplate canEdit={canEditDefaults} />}
           {active.item === "defaults" && <CoordinationActDefaults key={active.group} scenario={active.group} canEdit={canEditDefaults} />}
         </div>
@@ -172,7 +178,7 @@ export default function CoordinationSettingsPage({ onBack, canManageCcDirectory,
 }
 
 type MontageEntry = { montage: string; representative: string; signatureName: string; powerNumber: string; powerDate: string };
-type EquipmentReturnDraft = { numberFormat: string; paragraphs: string[]; formattedParagraphs?: string[]; montageEntries: MontageEntry[]; customerSignatureName: string };
+type EquipmentReturnDraft = { numberFormat: string; paragraphs: string[]; formattedParagraphs?: string[]; montageEntries: MontageEntry[]; customerSignatureName: string; contractorSignatureName?: string };
 const equipmentReturnSeparator = '<div data-act-break contenteditable="false">———</div>';
 
 function equipmentReturnEditorHtml(draft: EquipmentReturnDraft) {
@@ -198,8 +204,8 @@ function readEquipmentReturnEditor(html: string) {
   };
 }
 
-function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
-  const endpoint = `${apiPrefix}/equipment-return-template`;
+function EquipmentReturnSettings({ apiPrefix, vbr = false }: { apiPrefix: string; vbr?: boolean }) {
+  const endpoint = `${apiPrefix}/${vbr ? "vbr-word-template" : "equipment-return-template"}`;
   const [draft, setDraft] = useState<EquipmentReturnDraft | null>(null);
   const [bodyHtml, setBodyHtml] = useState("");
   const [bodyRevision, setBodyRevision] = useState(0);
@@ -249,7 +255,7 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
   }, [endpoint, previewDraft]);
 
   const { paragraphs, formattedParagraphs } = readEquipmentReturnEditor(bodyHtml);
-  const validBody = paragraphs.length === 5 && paragraphs.every((text) => text.length > 0 && text.length <= 4000);
+  const validBody = paragraphs.length === draft?.paragraphs.length && paragraphs.every((text) => text.length > 0 && text.length <= 4000);
   const canSave = draft?.numberFormat.trim() && validBody && draft.montageEntries.every(({ montage }) => montage.trim());
 
   const save = async () => {
@@ -290,8 +296,8 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
 
   return (
     <section className="coordination-settings-subsection equipment-return-settings">
-      <h2>{equipmentReturnTemplateTitle}</h2>
-      <p>В таблицу акта попадают позиции с отметкой «Замена не потребовалась» из выбранной сводки.</p>
+      <h2>{vbr ? vbrWordTitle : equipmentReturnTemplateTitle}</h2>
+      {!vbr && <p>В таблицу акта попадают позиции с отметкой «Замена не потребовалась» из выбранной сводки.</p>}
       <a href={`${endpoint}/docx`} download>Скачать исходный шаблон Word</a>
       {loading && <p role="status">Загружаем шаблон…</p>}
       {draft && <div className="equipment-return-editor">
@@ -304,13 +310,17 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
           <p id="equipment-return-body">Текст акта</p>
           <ActMailTemplateEditor key={bodyRevision} initialHtml={bodyHtml} disabled={saving} labelId="equipment-return-body"
             documentText onChange={(html) => { setBodyHtml(html); setSaved(false); }} />
-          <p id="equipment-return-body-help">Сохраните четыре разделителя «———» на отдельных строках. Они задают расположение текста в Word и таблицу между пунктами 1 и 2.</p>
-          {!validBody && <p role="alert">Заполните все пять частей текста. В каждой части может быть до 4000 символов.</p>}
+          <p id="equipment-return-body-help">Сохраните разделители «———» на отдельных строках. Они задают расположение текста в Word.</p>
+          {!validBody && <p role="alert">Заполните все части текста. В каждой части может быть до 4000 символов.</p>}
           <p id="equipment-return-montage-variables">Вводная часть использует переменные <code>{"{{montageRepresentative}}"}</code>, <code>{"{{montagePowerNumber}}"}</code> и <code>{"{{montagePowerDate}}"}</code> для данных исполнителя.</p>
           <label>ФИО для подписи заказчика
             <input value={draft.customerSignatureName} maxLength={120} disabled={saving}
               onChange={(event) => { setDraft({ ...draft, customerSignatureName: event.target.value }); setSaved(false); }} />
           </label>
+          {vbr && <label>ФИО для подписи исполнителя
+            <input value={draft.contractorSignatureName ?? ""} maxLength={120} disabled={saving} placeholder="Фамилия И. О."
+              onChange={(event) => { setDraft({ ...draft, contractorSignatureName: event.target.value }); setSaved(false); }} />
+          </label>}
           <details className="equipment-return-montage">
             <summary>Данные по монтажу</summary>
             <p>Введите значение из столбца «Монтаж». Остальные поля можно оставить пустыми. В акте на их месте будут линии для заполнения. Предпросмотр использует первую запись из списка.</p>
@@ -352,7 +362,7 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
           <button type="button" className="outline-button" disabled={previewLoading || !canSave}
             onClick={() => setPreviewDraft({ ...draft, paragraphs, formattedParagraphs })}>{previewLoading ? "Подготовка…" : "Обновить предпросмотр"}</button>
           {previewError && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{previewError}</div>}
-          {previewHtml && <EquipmentReturnPreview html={previewHtml} fitContent />}
+          {previewHtml && <EquipmentReturnPreview html={previewHtml} fitContent vbr={vbr} />}
         </section>
       </div>}
       {error && <div className="portal-config-feedback portal-config-feedback-error" role="alert">{error}</div>}
@@ -361,7 +371,7 @@ function EquipmentReturnSettings({ apiPrefix }: { apiPrefix: string }) {
   );
 }
 
-function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: string; hidden: boolean; isActs: boolean }) {
+function LetterTemplateSettings({ apiPrefix, hidden, isActs, allowVariables }: { apiPrefix: string; hidden: boolean; isActs: boolean; allowVariables: boolean }) {
   const [template, setTemplate] = useState(emptyTemplate);
   const [savedTemplate, setSavedTemplate] = useState(emptyTemplate);
   const [ccRecipients, setCcRecipients] = useState<string[]>([]);
@@ -400,7 +410,7 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
 
   const recipients = [...ccRecipients, ...parseMailAddresses(addressInput)];
   const ccChanged = JSON.stringify(recipients) !== JSON.stringify(savedCcRecipients);
-  const variables = isActs ? template.variables ?? emptyVariables : undefined;
+  const variables = isActs && allowVariables ? template.variables ?? emptyVariables : undefined;
   const activeSigner = variables?.activeSigner ?? 0;
   const signers = variables?.signers ?? [emptySigner, emptySigner];
   const variablesChanged = variables && (
@@ -494,7 +504,7 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
 
                 <div className="coordination-settings-field-header">
                   <label htmlFor="coordination-settings-subject">Тема</label>
-                  <TemplateFieldPicker isActs={isActs} disabled={saving} label="Вставить переменную в тему" onInsert={insertSubjectField} />
+                  {allowVariables && <TemplateFieldPicker isActs={isActs} disabled={saving} label="Вставить переменную в тему" onInsert={insertSubjectField} />}
                 </div>
                 <input className="coordination-subject-input" id="coordination-settings-subject" ref={subjectRef} value={template.subject} maxLength={500}
                   readOnly={templateDisabled} onChange={(event) => setTemplate((current) => ({ ...current, subject: event.target.value }))} />
@@ -504,7 +514,7 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
                 </div>
                 <ActMailTemplateEditor key={editorRevision} initialHtml={template.body} disabled={templateDisabled}
                   labelId="coordination-settings-body-label" onChange={(body) => setTemplate((current) => ({ ...current, body }))}
-                  renderInsertField={(insert) => <TemplateFieldPicker isActs={isActs} body disabled={saving} label="Вставить переменную в текст письма" onInsert={insert} />} />
+                  renderInsertField={allowVariables ? (insert) => <TemplateFieldPicker isActs={isActs} body disabled={saving} label="Вставить переменную в текст письма" onInsert={insert} /> : undefined} />
                 {variables && (
                   <section className="coordination-letter-variables" aria-labelledby="act-letter-variables">
                     <h3 id="act-letter-variables">Переменные письма</h3>
@@ -575,9 +585,9 @@ function LetterTemplateSettings({ apiPrefix, hidden, isActs }: { apiPrefix: stri
 
               <CoordinationMailPreview id="coordination-letter-preview" open={previewOpen}
                 recipient={<>operator@example.ru <span>(по площадке из файла)</span></>} cc={recipients}
-                subject={renderExample(template.subject, false, variables, previewCoverage)}
-                html={renderExample(sanitizeEditorHtml(template.body), true, variables, previewCoverage)}>
-                {isActs && <label className="field-label">Гарантия / ПГСО
+                subject={allowVariables ? renderExample(template.subject, false, variables, previewCoverage) : template.subject}
+                html={allowVariables ? renderExample(sanitizeEditorHtml(template.body), true, variables, previewCoverage) : sanitizeEditorHtml(template.body)}>
+                {variables && <label className="field-label">Гарантия / ПГСО
                   <select value={previewCoverage} onChange={(event) => setPreviewCoverage(event.target.value as Coverage)}>
                     {variableFields.map(([key, label]) => <option value={key} key={key}>{label}</option>)}
                     <option value="mixed">ПГСО и гарантия</option>

@@ -1,6 +1,8 @@
 import ExcelJS from "exceljs";
 
 export const actCoverageColumn = "Гарантия / ПГСО";
+const classification = "Классификация оборудования";
+const transferStatus = "Статус передачи оборуд-я в ДЦОА";
 const equipmentTypeColumn = "Тип оборудования";
 const primaryActSheet = "2026 г";
 const defectiveEquipmentSheet = "получ-е для авр неиспр зип";
@@ -34,6 +36,7 @@ export type ActWorkbookEntry = {
   workDate: string;
   equipment: Set<string>;
   workRows: string[][];
+  vbrRows?: string[][];
   returnEquipment: { name: string; serial: string; receivedDate: string; transferActNumber: string; montage?: string }[];
   defectiveEquipment?: { name: string; serial: string }[];
 };
@@ -176,7 +179,7 @@ function addDefectiveEquipment(sheet: ExcelJS.Worksheet, entries: Map<string, Ac
   });
 }
 
-export async function parseActWorkbook(buffer: Buffer): Promise<ActWorkbookEntry[]> {
+export async function parseActWorkbook(buffer: Buffer, forVbr = false): Promise<ActWorkbookEntry[]> {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(new Uint8Array(buffer).buffer);
   const entries = new Map<string, ActWorkbookEntry>();
@@ -189,7 +192,12 @@ export async function parseActWorkbook(buffer: Buffer): Promise<ActWorkbookEntry
     sheet.eachRow((row) => {
       if (!headers) {
         const columns = readHeaders(row);
-        if (columns.has("№") && columns.has("id ус")) headers = columns;
+        if (columns.has("№") && columns.has("id ус")) {
+          if (forVbr && [classification, transferStatus].some((name) => !columns.has(normalizeHeader(name)))) {
+            throw new VbrColumnsError();
+          }
+          headers = columns;
+        }
         return;
       }
 
@@ -232,9 +240,24 @@ export async function parseActWorkbook(buffer: Buffer): Promise<ActWorkbookEntry
           ? workDate.replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3.$2.$1")
           : read(header);
       }));
+      if (forVbr) {
+        const kind = read(normalizeHeader(classification));
+        const status = read(normalizeHeader(transferStatus));
+        if (["прочее", "основное оборудование"].includes(normalizeHeader(kind)) &&
+            normalizeHeader(status) === "передача не требуется") {
+          const actDate = cellDate(readCell("дата акта приема-передачи оборудования") ?? readCell("дата акта приёма-передачи оборудования"));
+          (entry.vbrRows ??= []).push([...entry.workRows[entry.workRows.length - 1], kind, status,
+            formatActDate(actDate), read("причина замены"), read("оператор"), read("город"), read("адрес")]);
+        }
+      }
     });
     if (headers) break;
   }
   if (defectiveSheet && entries.size) addDefectiveEquipment(defectiveSheet, entries);
   return [...entries.values()];
+}
+
+export const vbrColumns = [...actSummaryColumns, classification, transferStatus, "Дата акта приема-передачи оборудования", "Причина замены", "Оператор", "Город", "Адрес"];
+export class VbrColumnsError extends Error {
+  constructor() { super(`Для ВБР нужны столбцы «${classification}» и «${transferStatus}».`); }
 }

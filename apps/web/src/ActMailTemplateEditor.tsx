@@ -41,6 +41,7 @@ export default function ActMailTemplateEditor({ initialHtml, disabled, onChange,
   const imageInputRef = useRef<HTMLInputElement>(null);
   const source = useRef(initialHtml);
   const lastSectionHtml = useRef("");
+  const sectionBreakCount = useRef(0);
   const rangeRef = useRef<Range | null>(null);
   const pendingSize = useRef("");
   const [insertMode, setInsertMode] = useState<"link" | "image" | null>(null);
@@ -53,7 +54,10 @@ export default function ActMailTemplateEditor({ initialHtml, disabled, onChange,
 
   useLayoutEffect(() => {
     const html = sanitizeEditorHtml(source.current, documentText);
-    if (editorRef.current) editorRef.current.innerHTML = html;
+    if (editorRef.current) {
+      editorRef.current.innerHTML = html;
+      sectionBreakCount.current = editorRef.current.querySelectorAll(":scope > [data-act-break]").length;
+    }
     lastSectionHtml.current = html;
   }, []);
 
@@ -61,7 +65,7 @@ export default function ActMailTemplateEditor({ initialHtml, disabled, onChange,
     const editor = editorRef.current;
     if (!editor) return;
     if (selectedImage && !editor.contains(selectedImage)) setSelectedImage(null);
-    if (documentText && editor.querySelectorAll(":scope > [data-act-break]").length !== 4) {
+    if (documentText && editor.querySelectorAll(":scope > [data-act-break]").length !== sectionBreakCount.current) {
       editor.innerHTML = lastSectionHtml.current;
       return;
     }

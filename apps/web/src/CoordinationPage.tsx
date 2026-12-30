@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useStepScroll } from "./useStepScroll";
 import { apiFetch } from "./apiClient";
+import { SavedVbr } from "./SavedVbr";
 import ConfirmDialog from "./ConfirmDialog";
 import { clearAttachmentDrafts, readAttachmentDraft, writeAttachmentDraft } from "./letterAttachmentDraft";
 import { CoordinationActDialog, type CoordinationActScenario } from "./CoordinationActScenarios";
@@ -168,6 +169,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [file, setFile] = useState<File | null>(null);
   const [actOptions, setActOptions] = useState<ActWorkbookOption[]>([]);
   const [savedActs, setSavedActs] = useState<SavedAct[]>([]);
+  const [savedKind, setSavedKind] = useState<"АВР" | "ВБР">("АВР");
   const [selectedActIds, setSelectedActIds] = useState<Set<string>>(() => new Set());
   const [batchSending, setBatchSending] = useState(false);
   const [loadingBatchAddresses, setLoadingBatchAddresses] = useState(false);
@@ -181,7 +183,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [loadingSavedActs, setLoadingSavedActs] = useState(isActs);
   const [savedActsError, setSavedActsError] = useState("");
   const [savedActsReload, setSavedActsReload] = useState(0);
-  const [savingActs, setSavingActs] = useState(false);
+  const [savingActs, setSavingActs] = useState<"АВР" | "ВБР" | null>(null);
+  const [vbrRevision, setVbrRevision] = useState(0);
   const [documentAct, setDocumentAct] = useState<SavedAct | null>(null);
   const [actNumber, setActNumber] = useState("");
   const [inspectingWorkbook, setInspectingWorkbook] = useState(false);
@@ -302,7 +305,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const [pendingStep, setPendingStep] = useState<CoordinationWorkStep | null>(null);
   const [sending, setSending] = useState(false);
-  const busy = pendingStep !== null || (isActs && (sending || savingActs || deletingActs || batchSending || loadingBatchAddresses || savingAttachmentDraft || savingLetterContent || returnDocumentAction !== null));
+  const busy = pendingStep !== null || (isActs && (sending || savingActs !== null || deletingActs || batchSending || loadingBatchAddresses || savingAttachmentDraft || savingLetterContent || returnDocumentAction !== null));
   const [error, setError] = useState("");
 
   const previewStepRef = useRef<HTMLDivElement>(null);
@@ -429,25 +432,28 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     }
   };
 
-  const saveSelectedActs = async () => {
+  const saveSelectedActs = async (kind: "АВР" | "ВБР" = "АВР") => {
     if (!file || busy || loadingSavedActs || !requestedNumbers.length || missingNumbers.length || !canSendAct) return;
-    setSavingActs(true);
+    setSavingActs(kind);
     setError("");
     try {
       const body = new FormData();
       body.append("data", file);
       body.append("avrNumbers", requestedNumbers.join(","));
-      const response = await apiFetch(`${apiPrefix}/saved`, { method: "POST", body });
-      const data = await readWorkbookResponse<SavedActsResponse>(response);
-      if (!response.ok || !data.entries) throw new Error(data.error ?? "Не удалось сохранить АВР.");
-      setSavedActs(data.entries);
+      const response = await apiFetch(`${apiPrefix}/${kind === "ВБР" ? "saved-vbr" : "saved"}`, { method: "POST", body });
+      const data = await readWorkbookResponse<SavedActsResponse & { saved?: boolean }>(response);
+      if (!response.ok) throw new Error(data.error ?? `Не удалось сохранить ${kind}.`);
+      if (kind === "ВБР" && data.saved) setVbrRevision((value) => value + 1);
+      else if (kind === "АВР" && data.entries) setSavedActs(data.entries);
+      else throw new Error(`Не удалось сохранить ${kind}.`);
+      setSavedKind(kind);
       setSavedActsError("");
       setActSummary(null);
       setActNumber("");
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
-      setSavingActs(false);
+      setSavingActs(null);
     }
   };
 
@@ -1025,10 +1031,16 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               {missingNumbers.length > 0 && (
                 <span className="coordination-form-hint coordination-act-missing">В книге Excel не найдены АВР № {missingNumbers.join(", ")}.</span>
               )}
-              <button type="submit" className="btn-primary coordination-build-button"
-                disabled={busy || inspectingWorkbook || loadingSavedActs || !requestedNumbers.length || missingNumbers.length > 0}>
-                {savingActs ? "Сохраняем…" : "Сохранить АВР"}
-              </button>
+              <div className="coordination-act-save-actions">
+                <button type="submit" className="btn-primary"
+                  disabled={busy || inspectingWorkbook || loadingSavedActs || !requestedNumbers.length || missingNumbers.length > 0}>
+                  {savingActs === "АВР" ? "Сохраняем…" : "Сохранить АВР"}
+                </button>
+                <button type="button" className="btn-primary" onClick={() => void saveSelectedActs("ВБР")}
+                  disabled={busy || inspectingWorkbook || loadingSavedActs || !requestedNumbers.length || missingNumbers.length > 0}>
+                  {savingActs === "ВБР" ? "Сохраняем…" : "Сохранить ВБР"}
+                </button>
+              </div>
             </form> : <div className="coordination-fields">
               <label className="field-label" htmlFor="coordination-region">
                 <span>Регион</span>
@@ -1079,7 +1091,21 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
           {!isActs && configError && <div className="assignment-error"><AlertCircle size={15} />{configError}</div>}
 
-          {isActs && loadingSavedActs && <p role="status">Загружаем сохранённые АВР…</p>}
+          {isActs && <section className="panel coordination-saved-acts" aria-label="Сохранённые акты">
+            <div className="coordination-act-filters">
+              <div className="assignment-panel-heading">
+                <div className="coordination-saved-switch" role="group" aria-label="Вид сохранённых актов">
+                  {(["АВР", "ВБР"] as const).map((kind) => (
+                    <button type="button" key={kind} aria-pressed={savedKind === kind} onClick={() => setSavedKind(kind)}>
+                      Сохранённые {kind}
+                    </button>
+                  ))}
+                </div>
+                {savedKind === "АВР" && savedActs.length > 0 && <p role="status">Показано {visibleSavedActs.length} из {savedActs.length}</p>}
+              </div>
+            </div>
+            {savedKind === "ВБР" ? <SavedVbr key={vbrRevision} url={`${apiPrefix}/saved-vbr`} canDelete={canSendAct} /> : <>
+          {loadingSavedActs && <p role="status">Загружаем сохранённые АВР…</p>}
           {isActs && savedActsError && (
             <div className="assignment-error" role="alert">
               <AlertCircle size={15} />{savedActsError}
@@ -1089,12 +1115,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
           {isActs && deletedActCount !== null && <p className="coordination-form-hint" role="status">Удалено АВР: {deletedActCount}.</p>}
           {isActs && !loadingSavedActs && !savedActsError && !savedActs.length && <p>Сохранённых АВР пока нет.</p>}
           {isActs && savedActs.length > 0 && (
-            <section className="panel coordination-saved-acts" aria-labelledby="coordination-saved-acts-title">
+            <>
               <div className="coordination-act-filters">
-                <div className="assignment-panel-heading">
-                  <h2 id="coordination-saved-acts-title">Сохранённые АВР</h2>
-                  <p role="status">Показано {visibleSavedActs.length} из {savedActs.length}</p>
-                </div>
                 <div className="coordination-act-filter-controls">
                   <label className="field-label">
                     <span>Номер АВР или ID площадки</span>
@@ -1263,9 +1285,10 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   </ul>
                 </>
               )}
-            </section>
+            </>
           )}
-
+            </>}
+          </section>}
         </>
       )}
       {batchConfirmation && (

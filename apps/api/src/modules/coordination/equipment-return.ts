@@ -8,7 +8,7 @@ import sanitizeHtml from "sanitize-html";
 import { fromBufferPromise } from "yauzl";
 import { z } from "zod";
 import { sanitizeLetterTemplateBody } from "./service.js";
-import type { ActWorkbookEntry } from "./letter-xlsx.js";
+import { vbrColumns, type ActWorkbookEntry } from "./letter-xlsx.js";
 
 const templateFile = new URL("../../../assets/equipment-return.docx", import.meta.url);
 const settingKey = "coordination:acts:equipment-return";
@@ -52,8 +52,8 @@ export const equipmentReturnSettingsSchema = z.object({
   ).default([])
 });
 
-export async function loadEquipmentReturnSettings(prisma: PrismaClient) {
-  const stored = await prisma.appSetting.findUnique({ where: { key: settingKey } });
+export async function loadEquipmentReturnSettings(prisma: PrismaClient, key = settingKey) {
+  const stored = await prisma.appSetting.findUnique({ where: { key } });
   const parsed = equipmentReturnSettingsSchema.safeParse(stored?.value);
   const settings = parsed.success ? parsed.data : { numberFormat: defaultNumberFormat, montageEntries: [], customerSignatureName: "" };
   const paragraphs = settings.paragraphs ?? editableParagraphs((await openTemplate()).document).map(wordText);
@@ -61,13 +61,13 @@ export async function loadEquipmentReturnSettings(prisma: PrismaClient) {
   return { ...settings, formattedParagraphs, paragraphs: paragraphs.map(addMontagePlaceholders) };
 }
 
-export async function saveEquipmentReturnSettings(prisma: PrismaClient, settings: EquipmentReturnSettings) {
+export async function saveEquipmentReturnSettings(prisma: PrismaClient, settings: EquipmentReturnSettings, key = settingKey) {
   const value = { ...settings };
   if (value.paragraphs) value.paragraphs = value.paragraphs.map(addMontagePlaceholders);
   if (value.formattedParagraphs) value.formattedParagraphs = value.formattedParagraphs.map((html) => sanitizeLetterTemplateBody(html, true));
   await prisma.appSetting.upsert({
-    where: { key: settingKey },
-    create: { key: settingKey, value },
+    where: { key },
+    create: { key, value },
     update: { value }
   });
   return value;
@@ -75,8 +75,99 @@ export async function saveEquipmentReturnSettings(prisma: PrismaClient, settings
 
 type EquipmentReturnSettings = z.infer<typeof equipmentReturnSettingsSchema>;
 
-export function readEquipmentReturnTemplate() {
-  return readFile(templateFile);
+const vbrTextParts = 10;
+export const vbrWordSettingsSchema = equipmentReturnSettingsSchema.extend({
+  contractorSignatureName: z.string().trim().max(120).optional(),
+  paragraphs: z.array(z.string().trim().min(1).max(4000)).length(vbrTextParts),
+  formattedParagraphs: z.array(z.string().max(500000)).length(vbrTextParts).optional()
+});
+
+export async function loadVbrWordSettings(prisma: PrismaClient) {
+  const stored = await prisma.appSetting.findUnique({ where: { key: "coordination:acts:vbr-word-v2" } });
+  const saved = vbrWordSettingsSchema.safeParse(stored?.value);
+  if (saved.success) return saved.data;
+  const { document } = await openTemplate(true);
+  return {
+    numberFormat: "{{region}}-{{site}}-{{avrNumber}}-ВбР-п3",
+    paragraphs: editableParagraphs(document, vbrTextParts).map(wordText),
+    customerSignatureName: "Семин В. В.", contractorSignatureName: "Слабкий А. А.", montageEntries: []
+  };
+}
+
+export async function buildVbrWordAct(settings: EquipmentReturnSettings & { contractorSignatureName?: string },
+  record?: { avrNumber: string; site: string; rows: string[][] }) {
+  const { zip, document } = await openTemplate(true);
+  const title = wordElements(document, "p").find(p => /^АКТ\s+№/u.test(wordText(p)));
+  if (!title) throw new Error("В шаблоне ВБР отсутствует заголовок.");
+  const cell = (row: string[], column: string) => row[vbrColumns.indexOf(column)] ?? "";
+  const region = record ? record.rows.map(row => cell(row, "ФО")).find(Boolean) || "___" : "ПФО";
+  const number = settings.numberFormat.replaceAll("{{region}}", region).replaceAll("{{site}}", record?.site ?? "5894").replaceAll("{{avrNumber}}", record?.avrNumber ?? "832");
+  setWordText(title, "АКТ № " + number);
+  const montageNames = new Set(record?.rows.map(row => montageKey(cell(row, "Монтаж"))));
+  const montage = record ? settings.montageEntries.find(item => montageNames.size === 1 && montageNames.has(montageKey(item.montage))) : settings.montageEntries[0];
+  const values = {
+    montageRepresentative: montage?.representative || "Слабкого Андрея Антоновича",
+    montagePowerNumber: montage?.powerNumber || "xxxxxxxxxxxxxxxx",
+    montagePowerDate: montage?.powerDate?.split("-").reverse().join(".") || "04.05.2026"
+  };
+  const assets = await richDocumentAssets(zip);
+  editableParagraphs(document, vbrTextParts).forEach((p, i) => {
+    const html = settings.formattedParagraphs?.[i];
+    if (html) renderFormattedParagraph(p, html, values, assets);
+    else updateEditableParagraph(p, settings.paragraphs?.[i], values);
+  });
+  if (record) {
+    const table = wordElements(document, "tbl").find(t => wordText(t).includes("Инв. №"));
+    const sample = table && wordElements(table, "tr")[1];
+    if (!sample) throw new Error("В шаблоне ВБР отсутствует таблица оборудования.");
+    record.rows.forEach((row, index) => {
+      const copy = sample.cloneNode(true) as Element;
+      const serial = cell(row, "SN демонтированного оборудования");
+      const equipment = [cell(row, "Наименование оборудования"), serial && "SN: " + serial].filter(Boolean).join("\n");
+      const date = cell(row, "Дата проведения АВР (выезд на УС)");
+      const cells = wordElements(copy, "tc");
+      const classification = cell(row, "Классификация оборудования").trim().replace(/\s+/g, " ").toLowerCase();
+      const dismantling = classification === "прочее"
+        ? "Демонтированное при АВР по запросу № " + cell(row, "№") +
+          (date ? " от " + date.trim().replace(/\s*г\.?$/iu, "") + "г." : "")
+        : "";
+      const transferNumber = [region, record.site, record.avrNumber, "ПбР"].join("-");
+      const transferDate = date.trim().replace(/\s*г\.?$/iu, "") || "__.__.____";
+      const reason = cell(row, "Причина замены");
+      const note = [dismantling, `Акт приема-передачи оборудования на узле связи № ${transferNumber} от ${transferDate} г.;`,
+        reason ? `причина замены: ${reason}` : "причина замены:"].filter(Boolean).join("\n");
+      const condition = classification === "основное оборудование" ? "Неисправно" : "";
+      [String(index + 1), equipment, "", "1", condition, note].forEach((text, i) => setWordText(cells[i], text));
+      sample.parentNode?.insertBefore(copy, sample);
+    });
+    sample.parentNode?.removeChild(sample);
+    const siteField = (column: string) => record.rows.map(row => cell(row, column).trim()).find(Boolean);
+    const operator = siteField("Оператор");
+    const city = siteField("Город");
+    const address = [`ID ${record.site}`, operator && `оператор связи ${operator}`,
+      city && (/^(?:г\.|город\s)/iu.test(city) ? city : "г. " + city), siteField("Адрес")].filter(Boolean).join(", ");
+    for (const p of wordElements(document, "p")) {
+      const text = wordElements(p, "t").map(t => t.textContent).join("");
+      const sampleAddress = /ID 5894, оператор связи ПАО «ВымпелКом», г\. Самара, Московское шоссе, д\. 2Б/.exec(text);
+      if (sampleAddress) replaceWordRange(p, sampleAddress.index, sampleAddress.index + sampleAddress[0].length, address.replace(/\.$/, ""));
+      else if (text.includes("ID 5894")) replaceWordRange(p, text.indexOf("ID 5894"), text.indexOf("ID 5894") + 7, address);
+    }
+  }
+  for (const [original, replacement] of [["Слабкий А. А.", settings.contractorSignatureName || montage?.signatureName], ["Семин В. В.", settings.customerSignatureName]]) {
+    if (!original || !replacement || replacement === original) continue;
+    const paragraph = wordElements(document, "p").find(p => wordText(p).includes(original));
+    if (paragraph) {
+      const start = wordElements(paragraph, "t").map(t => t.textContent).join("").indexOf(original);
+      replaceWordRange(paragraph, start, start + original.length, replacement);
+    }
+  }
+  assets.save();
+  zip.file("word/document.xml", new XMLSerializer().serializeToString(document));
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
+export function readEquipmentReturnTemplate(vbr = false) {
+  return readFile(vbr ? new URL("../../../assets/vbr-act.docx", import.meta.url) : templateFile);
 }
 
 function wordElements(node: Document | Element, name: string) {
@@ -87,17 +178,17 @@ function wordText(element: Element) {
   return wordElements(element, "t").map((run) => run.textContent).join("").trim();
 }
 
-function editableParagraphs(document: Document) {
+function editableParagraphs(document: Document, expectedCount = 5) {
   const body = wordElements(document, "body")[0];
   const paragraphs = body ? wordElements(body, "p").filter((paragraph) =>
     paragraph.parentNode === body && wordText(paragraph) && !/^АКТ\s+№/u.test(wordText(paragraph))
   ) : [];
-  if (paragraphs.length !== 5) throw new Error("Не найдены все редактируемые абзацы акта.");
+  if (paragraphs.length !== expectedCount) throw new Error("Не найдены все редактируемые абзацы акта.");
   return paragraphs;
 }
 
-async function openTemplate() {
-  const zip = await JSZip.loadAsync(await readEquipmentReturnTemplate());
+async function openTemplate(vbr = false) {
+  const zip = await JSZip.loadAsync(await readEquipmentReturnTemplate(vbr));
   const source = zip.file("word/document.xml");
   if (!source) throw new Error("В шаблоне отсутствует документ Word.");
   const document = new DOMParser().parseFromString(await source.async("string"), "application/xml");
