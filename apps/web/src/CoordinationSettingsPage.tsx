@@ -69,10 +69,11 @@ function renderExample(source: string, html = false, variables?: ActVariables, c
     }
     if (variables && key === "coverage") {
       const bold = (value: string) => html ? "<strong>" + actMailTemplateHtml(value, "text") + "</strong>" : value;
+      const dateGap = html ? " &nbsp;&nbsp;" : "   ";
       const contract = variables.pgsoContractNumber?.replace(/^№\s*/, "") || "…";
       const formatDate = (date: string) => date.split("-").reverse().join(".") + "г.";
-      const warranty = "договора " + bold("ГАРАНТИИ") + (variables.warrantyDate ? " " + bold(formatDate(variables.warrantyDate)) : "");
-      const pgso = "договора № " + bold(contract) + " " + bold("03.12.2026г.");
+      const warranty = "договора " + bold("ГАРАНТИИ") + (variables.warrantyDate ? dateGap + bold(formatDate(variables.warrantyDate)) : "");
+      const pgso = "договора № " + bold(contract) + dateGap + bold("03.12.2026г.");
       const agreement = coverage === "mixed" ? pgso + " и " + warranty : coverage === "pgso" ? pgso : warranty;
       return `В рамках ${agreement} проведены АВР по запросу №${bold("1284")} на УС ${bold("004217")}.`;
     }

@@ -285,9 +285,10 @@ export function buildLetter(source: ParsedLetterSource, fields: { region: string
     const contract = variables.pgsoContractNumber?.replace(/^№\s*/, "") || "";
     const describe = (html: boolean) => {
       const bold = (value: string) => html ? "<strong>" + escapeHtml(value) + "</strong>" : value;
+      const dateGap = html ? " &nbsp;&nbsp;" : "   ";
       const warranty = "договора " + bold("ГАРАНТИИ") +
-        (variables.warrantyDate ? " " + bold(formatWorkDate(variables.warrantyDate) + "г.") : "");
-      const pgso = "договора № " + bold(contract) + (act.workDate ? " " + bold(act.workDate + "г.") : "");
+        (variables.warrantyDate ? dateGap + bold(formatWorkDate(variables.warrantyDate) + "г.") : "");
+      const pgso = "договора № " + bold(contract) + (act.workDate ? dateGap + bold(act.workDate + "г.") : "");
       const agreement = act.coverage === "mixed" ? pgso + " и " + warranty : act.coverage === "pgso" ? pgso : warranty;
       return "В рамках " + agreement + " проведены АВР по запросу №" + bold(avrNumber) + " на УС " + bold(site) + ".";
     };

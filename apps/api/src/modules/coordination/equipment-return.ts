@@ -132,9 +132,9 @@ function setWordText(element: Element, value: string) {
   const document = paragraph.ownerDocument;
   const run = document.createElementNS(wordNamespace, "w:r");
   const text = document.createElementNS(wordNamespace, "w:t");
-  text.textContent = value;
   run.appendChild(text);
   paragraph.appendChild(run);
+  writeWordRun(text, value);
 }
 
 function wordProperty(parent: Element, name: string, before?: Node | null): Element {
@@ -564,7 +564,7 @@ export async function buildEquipmentReturnAct(
   for (const [index, item] of entry.returnEquipment.entries()) {
     const row = sampleRow.cloneNode(true) as Element;
     const cells = wordElements(row, "tc");
-    const equipment = [item.name, item.serial && `SN ${item.serial}`].filter(Boolean).join(", ");
+    const equipment = [item.name, item.serial && `SN ${item.serial}`].filter(Boolean).join("\n");
     const receivedDate = item.receivedDate
       .replace(/\s*г\.?$/iu, "")
       .replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3.$2.$1");

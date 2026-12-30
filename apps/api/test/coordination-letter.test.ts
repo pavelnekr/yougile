@@ -106,9 +106,9 @@ test("builds all three act letter variants from workbook rows requiring replacem
     }, entry, template, undefined, rows).body;
   };
 
-  assert.equal(render(entries[0]), "<p>В рамках договора <strong>ГАРАНТИИ</strong> <strong>03.12.2026г.</strong> проведены АВР по запросу №<strong>1</strong> на УС <strong>101</strong>.</p>");
-  assert.equal(render(entries[1]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>05.12.2026г.</strong> проведены АВР по запросу №<strong>2</strong> на УС <strong>102</strong>.</p>");
-  assert.equal(render(entries[2]), "<p>В рамках договора № <strong>TEST / № 59</strong> <strong>06.12.2026г.</strong> и договора <strong>ГАРАНТИИ</strong> <strong>03.12.2026г.</strong> проведены АВР по запросу №<strong>3</strong> на УС <strong>103</strong>.</p>");
+  assert.equal(render(entries[0]), "<p>В рамках договора <strong>ГАРАНТИИ</strong> &nbsp;&nbsp;<strong>03.12.2026г.</strong> проведены АВР по запросу №<strong>1</strong> на УС <strong>101</strong>.</p>");
+  assert.equal(render(entries[1]), "<p>В рамках договора № <strong>TEST / № 59</strong> &nbsp;&nbsp;<strong>05.12.2026г.</strong> проведены АВР по запросу №<strong>2</strong> на УС <strong>102</strong>.</p>");
+  assert.equal(render(entries[2]), "<p>В рамках договора № <strong>TEST / № 59</strong> &nbsp;&nbsp;<strong>06.12.2026г.</strong> и договора <strong>ГАРАНТИИ</strong> &nbsp;&nbsp;<strong>03.12.2026г.</strong> проведены АВР по запросу №<strong>3</strong> на УС <strong>103</strong>.</p>");
   assert.doesNotMatch(render({ ...entries[1], workDate: "" }), /08\.12\.2026|05\.12\.2026/);
   assert.deepEqual(readActLetterRows(entries[0]).equipment, ["Первое"]);
   assert.deepEqual(readActLetterRows(entries[0]).equipmentRows, [

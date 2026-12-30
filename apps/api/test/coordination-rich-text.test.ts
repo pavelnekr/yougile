@@ -98,10 +98,12 @@ test("equipment return form validates, persists sanitized HTML and renders previ
 });
 
 test("DOCX contains a native table, hyperlink and embedded image", async () => {
-  const buffer = await buildEquipmentReturnAct({ region: "ФО", siteNumber: "001", avrNumber: "2", returnEquipment: [] }, settings);
+  const returnEquipment = [{ name: "Источник электропитания", serial: "100822", receivedDate: "", transferActNumber: "" }];
+  const buffer = await buildEquipmentReturnAct({ region: "ФО", siteNumber: "001", avrNumber: "2", returnEquipment }, settings);
   const zip = await JSZip.loadAsync(buffer);
   const xml = await zip.file("word/document.xml")!.async("string");
   const links = await zip.file("word/_rels/document.xml.rels")!.async("string");
+  assert.match(xml, /Источник электропитания<\/w:t><w:br\s*\/><w:t[^>]*>SN 100822<\/w:t>/);
   assert.match(xml, /<w:jc w:val="center"/);
   assert.match(xml, /<w:shd[^>]+w:fill="eeffee"/);
   assert.match(xml, /<w:hyperlink r:id="rIdActRich1"/);
