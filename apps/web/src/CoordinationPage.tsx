@@ -45,7 +45,7 @@ const replacementStatusLabels = {
   none: "Замена не выполнялась"
 };
 type SavedAct = ActWorkbookOption & {
-  id: string; returnEquipmentCount: number; actSentAt: string | null; letterSentAt: string | null;
+  vbr?: boolean; id: string; returnEquipmentCount: number; actSentAt: string | null; letterSentAt: string | null;
   replacementStatus?: keyof typeof replacementStatusLabels;
   hasDefectiveEquipmentWithoutReplacement?: boolean;
 };
@@ -158,7 +158,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     : ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   const apiPrefix = isActs ? "/api/coordination/acts" : "/api/coordination";
   const title = isActs ? "Актирование АВР" : "Согласование АВР";
-  const isReturnMail = actScenario === "Акт возврата оборудования";
+  const isVbr = actScenario === "Акт ВБР";
+  const isReturnMail = isVbr || actScenario === "Акт возврата оборудования";
   const letterSettingPrefix = isReturnMail ? "return-letter" : "letter";
   const showLetter = !isActs || Boolean(actScenario);
   const letterType = isActs ? "актирования" : "согласования";
@@ -268,7 +269,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     const actId = documentAct.id;
     const operation = addressSaveQueue.current.catch(() => {}).then(async () => {
       if (savedAddressesRef.current === currentAddresses) return;
-      const response = await apiFetch(`${apiPrefix}/saved/${actId}/${letterSettingPrefix}-addresses`, {
+      const response = await apiFetch(documentAct.vbr ? `${apiPrefix}/saved-vbr/${actId}/addresses` : `${apiPrefix}/saved/${actId}/${letterSettingPrefix}-addresses`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: currentAddresses
       });
       if (!response.ok) {
@@ -483,14 +484,14 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setReturnDocumentNotice("");
     setReturnDocumentAction(action);
     try {
-      const response = await apiFetch(`${apiPrefix}/equipment-return-act/${documentAct.id}/document`, request);
+      const response = await apiFetch(documentAct.vbr ? `${apiPrefix}/saved-vbr/${documentAct.id}/document` : `${apiPrefix}/equipment-return-act/${documentAct.id}/document`, request);
       const data = await response.json() as { error?: string; html?: string; revision?: string; act?: SavedAct };
       if (!response.ok) throw new Error(data.error ?? "Не удалось обработать акт возврата.");
       if (action === "load" && data.html !== undefined && data.revision) {
         setReturnEditor({ draft: null, html: data.html, revision: data.revision });
       } else if (data.act && data.html !== undefined) {
         applyDelivery(data);
-        setDocumentAct(data.act);
+        setDocumentAct({ ...data.act, vbr: documentAct.vbr });
         setReturnPreviewHtml(data.html);
         setReturnPreviewOpen(true);
         setReturnEditor(null);
@@ -606,7 +607,10 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         body.append("workDate", workDate);
         request = { method: "POST", body };
       }
-      const response = await apiFetch(`${apiPrefix}/${step}`, request);
+      const vbrStep = step === "equipment-return-act" ? "docx" : step.split("/").pop();
+      const response = selectedAct?.vbr
+        ? await apiFetch(`${apiPrefix}/saved-vbr/${selectedAct.id}/${vbrStep}`)
+        : await apiFetch(`${apiPrefix}/${step}`, request);
       if (!response.ok) {
         const data = await response.json() as { error?: string };
         throw new Error(data.error ?? "Не удалось выполнить запрос.");
@@ -615,7 +619,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         const url = URL.createObjectURL(await response.blob());
         const link = document.createElement("a");
         link.href = url;
-        link.download = `Акт возврата ${selectedAct.siteNumber}-${selectedAct.avrNumber}.docx`;
+        link.download = `${selectedAct.vbr ? "Акт ВБР" : "Акт возврата"} ${selectedAct.siteNumber}-${selectedAct.avrNumber}.docx`;
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 0);
         return;
@@ -681,7 +685,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const persistLetterContent = async (content: { subject: string; body: string }) => {
     if (!documentAct || !canSendAct) return;
-    const response = await apiFetch(`${apiPrefix}/saved/${documentAct.id}/${letterSettingPrefix}-draft`, {
+    const response = await apiFetch(documentAct.vbr ? `${apiPrefix}/saved-vbr/${documentAct.id}/draft` : `${apiPrefix}/saved/${documentAct.id}/${letterSettingPrefix}-draft`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ subject: content.subject, body: content.body })
     });
@@ -689,7 +693,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     if (!response.ok || !data.act) throw new Error(data.error ?? "Не удалось сохранить письмо АВР.");
     applyDelivery(data);
     setSavedLetterContent({ subject: content.subject, body: content.body });
-    setLetterContentNotice("Тема и текст сохранены для массовой отправки.");
+    setLetterContentNotice(documentAct.vbr ? "Тема и текст письма сохранены." : "Тема и текст сохранены для массовой отправки.");
   };
 
   const saveLetterContent = async (restoreBody = false) => {
@@ -730,7 +734,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         recipients: parseRecipientInput(recipientInput),
         cc: parseRecipientInput(ccInput)
       });
-      const response = await apiFetch(`${apiPrefix}/${isReturnMail ? "equipment-return-act/send" : "send"}`, {
+      const response = await apiFetch(documentAct?.vbr ? `${apiPrefix}/saved-vbr/${documentAct.id}/send` : `${apiPrefix}/${isReturnMail ? "equipment-return-act/send" : "send"}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: letter
       });
       const data = await response.json() as { sent?: boolean; recipients?: string[]; cc?: string[]; error?: string } & ActDelivery;
@@ -947,6 +951,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       return;
     }
     setError("");
+    if (documentAct?.vbr) setVbrRevision(value => value + 1);
     setOpenActScenario(null);
     setDocumentAct(null);
     clearDocument();
@@ -1104,7 +1109,9 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                 {savedKind === "АВР" && savedActs.length > 0 && <p role="status">Показано {visibleSavedActs.length} из {savedActs.length}</p>}
               </div>
             </div>
-            {savedKind === "ВБР" ? <SavedVbr key={vbrRevision} url={`${apiPrefix}/saved-vbr`} canDelete={canSendAct} /> : <>
+            {savedKind === "ВБР" ? <SavedVbr key={vbrRevision} url={`${apiPrefix}/saved-vbr`} canDelete={canSendAct}
+              onOpen={(day, avrNumber, siteNumber) => openDocument({ vbr: true, id: [day, avrNumber, siteNumber].join("/"),
+                avrNumber, siteNumber, returnEquipmentCount: 1, actSentAt: null, letterSentAt: null }, "Акт ВБР")} /> : <>
           {loadingSavedActs && <p role="status">Загружаем сохранённые АВР…</p>}
           {isActs && savedActsError && (
             <div className="assignment-error" role="alert">
@@ -1334,7 +1341,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         context={documentAct ? `АВР №${documentAct.avrNumber} · Площадка ID ${documentAct.siteNumber}` : undefined}
         busy={busy} onClose={closeActDialog}>
       {actScenario && error && <div className="assignment-error" role="alert"><AlertCircle size={15} />{error}</div>}
-      {documentAct && actScenario === "Акт возврата оборудования" && (
+      {documentAct && isReturnMail && (
         documentAct.returnEquipmentCount > 0 ? (
           <>
             <section className="panel coordination-form-panel" aria-labelledby="equipment-return-attachment-title">
@@ -1393,7 +1400,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                       <button type="button" className="outline-button" disabled={busy} onClick={() => setReturnEditor(null)}>Отмена</button>
                     </div>
                   </div>
-                  <EquipmentReturnPreview html={returnEditor.html} editing={{
+                  <EquipmentReturnPreview vbr={isVbr} html={returnEditor.html} editing={{
                     disabled: busy,
                     onChange: (draft) => setReturnEditor((current) => current && { ...current, draft })
                   }} />
@@ -1401,7 +1408,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               )}
               <div id="equipment-return-act-preview" hidden={!returnPreviewOpen || Boolean(returnEditor)}>
                 {pendingStep === "equipment-return-act/preview" && <p role="status">Формируем предпросмотр…</p>}
-                {returnPreviewHtml && <EquipmentReturnPreview html={returnPreviewHtml} />}
+                {returnPreviewHtml && <EquipmentReturnPreview vbr={isVbr} html={returnPreviewHtml} />}
                 {!returnPreviewHtml && !busy && (
                   <button type="button" className="text-button" onClick={() => void loadWorkStep("equipment-return-act/preview")}>
                     Повторить загрузку
@@ -1467,8 +1474,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
             <div className="panel coordination-preview-panel" ref={previewStepRef}>
               <div className="assignment-panel-heading">
                 <div>
-                  <h2>{isReturnMail ? "Письмо с актом возврата" : isActs ? "Письмо АВР" : "2. Предпросмотр письма"}</h2>
-                  <p>{isReturnMail ? "Акт возврата в формате DOCX будет приложен к письму." : `${preview.fileName} · тему и текст можно отредактировать перед отправкой, а таблицу — дополнить строками и столбцами`}</p>
+                  <h2>{isVbr ? "Письмо с актом ВБР" : isReturnMail ? "Письмо с актом возврата" : isActs ? "Письмо АВР" : "2. Предпросмотр письма"}</h2>
+                  <p>{isVbr ? "Акт ВБР в формате DOCX будет приложен к письму." : isReturnMail ? "Акт возврата в формате DOCX будет приложен к письму." : `${preview.fileName} · тему и текст можно отредактировать перед отправкой, а таблицу — дополнить строками и столбцами`}</p>
                 </div>
                 <span className="preview-valid-label"><CheckCircle2 size={14} /> Готово к отправке</span>
               </div>
@@ -1673,7 +1680,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
         <div className="panel coordination-result-panel" ref={sentStepRef}>
           <div className="assignment-panel-heading">
             <div>
-              <h2>{isReturnMail ? "Акт возврата отправлен" : "Письмо отправлено"}</h2>
+              <h2>{isVbr ? "Акт ВБР отправлен" : isReturnMail ? "Акт возврата отправлен" : "Письмо отправлено"}</h2>
               <p>Тема: {sent.subject}</p>
             </div>
             <span className="preview-valid-label"><CheckCircle2 size={14} /> Отправлено</span>

@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import Modal from "./Modal";
 
-export type CoordinationActScenario = "Акт возврата оборудования" | "Формирование письма АВР";
+export type CoordinationActScenario = "Акт ВБР" | "Акт возврата оборудования" | "Формирование письма АВР";
 
 export function CoordinationActDialog({ scenario, context, busy, onClose, children }: {
   scenario: CoordinationActScenario;

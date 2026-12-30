@@ -4,6 +4,7 @@ import { type ActWorkbookEntry, vbrColumns } from "./letter-xlsx.js";
 
 const prefix = "coordination:vbr:";
 const vbrKey = (day: string, number: string) => prefix + day + ":" + coordinationActId(number, day);
+export const vbrDocumentPrefix = (day: string, number: string) => "coordination:vbr-doc:" + coordinationActId(number, day) + ":";
 const calendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow", dateStyle: "short" });
 type Summary = { avrNumber: string; siteNumbers: string[]; rows: string[][] };
 
@@ -25,13 +26,15 @@ export async function saveVbr(prisma: PrismaClient, entries: ActWorkbookEntry[])
 
 export async function listVbr(prisma: PrismaClient) {
   const records = await prisma.appSetting.findMany({ where: { key: { startsWith: prefix } }, orderBy: { key: "desc" } });
-  const groups = new Map<string, Summary[]>();
+  const markers = await prisma.appSetting.findMany({ where: { key: { startsWith: "coordination:vbr-doc:", endsWith: ":sent" } }, select: { key: true } });
+  const sent = new Set(markers.map(marker => marker.key));
+  const groups = new Map<string, (Summary & { sentSites: string[] })[]>();
   for (const { key, value } of records) {
     const day = key.slice(prefix.length).split(":")[0];
     const entries = groups.get(day) ?? [];
     const summary = JSON.parse(decryptCoordinationAct(String(value), key, "summary")) as Summary;
     summary.siteNumbers ??= [...new Set(summary.rows.map(row => row[vbrColumns.indexOf("ID УС")]).filter(Boolean))];
-    entries.push(summary);
+    entries.push({ ...summary, sentSites: summary.siteNumbers.filter(site => sent.has(vbrDocumentPrefix(day, summary.avrNumber) + site + ":sent")) });
     groups.set(day, entries);
   }
   return { columns: vbrColumns, groups: [...groups].map(([day, entries]) => ({
@@ -39,8 +42,12 @@ export async function listVbr(prisma: PrismaClient) {
   })) };
 }
 
-export function deleteVbr(prisma: PrismaClient, entries: { day: string; avrNumber: string }[]) {
-  return prisma.appSetting.deleteMany({ where: { key: { in: entries.map(entry => vbrKey(entry.day, entry.avrNumber)) } } });
+export async function deleteVbr(prisma: PrismaClient, entries: { day: string; avrNumber: string }[]) {
+  const [result] = await prisma.$transaction([
+    prisma.appSetting.deleteMany({ where: { key: { in: entries.map(entry => vbrKey(entry.day, entry.avrNumber)) } } }),
+    prisma.appSetting.deleteMany({ where: { OR: entries.map(entry => ({ key: { startsWith: vbrDocumentPrefix(entry.day, entry.avrNumber) } })) } })
+  ]);
+  return result;
 }
 
 export async function loadVbr(prisma: PrismaClient, day: string, number: string) {

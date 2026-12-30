@@ -5,12 +5,12 @@ import { apiFetch } from "./apiClient";
 
 type VbrSummary = {
   columns: string[];
-  groups: { day: string; entries: { avrNumber: string; siteNumbers: string[]; rows: string[][] }[] }[];
+  groups: { day: string; entries: { avrNumber: string; siteNumbers: string[]; sentSites: string[]; rows: string[][] }[] }[];
 };
 
 const vbrRowId = (day: string, number: string) => `vbr-${day}-${number}`;
 
-export function SavedVbr({ url, canDelete }: { url: string; canDelete: boolean }) {
+export function SavedVbr({ url, canDelete, onOpen }: { url: string; canDelete: boolean; onOpen: (day: string, number: string, site: string) => void }) {
   const [data, setData] = useState<VbrSummary>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -120,7 +120,7 @@ export function SavedVbr({ url, canDelete }: { url: string; canDelete: boolean }
           ref={input => { if (input) input.indeterminate = selectedCount > 0 && selectedCount < dayIds.length; }}
           onChange={event => selectRows(dayIds, event.target.checked)} />
       </label><CalendarDays size={15} aria-hidden="true" /><time dateTime={day}>{dateLabel}</time></h3>
-      <ul className="coordination-act-list">{entries.map(({ avrNumber, siteNumbers, rows }) => {
+      <ul className="coordination-act-list">{entries.map(({ avrNumber, siteNumbers, sentSites, rows }) => {
         const id = vbrRowId(day, avrNumber);
         const expanded = openSummary === id;
         const sites = [...new Set(rows.map(row => row[data.columns.indexOf("ID УС")]).filter(Boolean))];
@@ -136,7 +136,9 @@ export function SavedVbr({ url, canDelete }: { url: string; canDelete: boolean }
                 <span className="coordination-act-site">Площадка ID {siteNumbers.join(", ") || "—"}</span>
               </div>
               <div className="coordination-act-status-actions">
-                <span className="coordination-act-status">В работе</span>
+                <span className="coordination-act-status" data-sent={sentSites.length > 0}>
+                  {sites.length && sites.every(site => sentSites.includes(site)) ? "Акт ВБР отправлен" : sentSites.length ? "Частично отправлено" : "В работе"}
+                </span>
                 <button type="button" className="text-button coordination-act-summary-button" disabled={!rows.length}
                   aria-expanded={expanded} aria-controls={expanded ? id : undefined} onClick={() => setOpenSummary(expanded ? "" : id)}>
                   <Eye size={14} aria-hidden="true" /> Сводка
@@ -145,10 +147,10 @@ export function SavedVbr({ url, canDelete }: { url: string; canDelete: boolean }
               </div>
             </div>
             <div className="coordination-act-row-actions">
-              {sites.map(site => <a key={site} className="outline-button coordination-act-return-button"
-                href={`${url}/${day}/${avrNumber}/${site}/docx`} download={`Акт ВБР ${site}-${avrNumber}.docx`}>
+              {sites.map(site => <button type="button" key={site} className="outline-button coordination-act-return-button"
+                onClick={() => onOpen(day, avrNumber, site)}>
                 <FileText size={15} aria-hidden="true" /> Акт ВБР{sites.length > 1 && ` · ${site}`}
-              </a>)}
+              </button>)}
               {!sites.length && <button type="button" className="outline-button coordination-act-return-button" disabled>
                 <FileText size={15} aria-hidden="true" /> Акт ВБР
               </button>}

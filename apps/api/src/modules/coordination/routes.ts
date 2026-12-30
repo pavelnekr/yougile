@@ -1,3 +1,4 @@
+import { registerVbrDocumentRoutes } from "./vbr-document.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -13,8 +14,8 @@ import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggest
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
 import { actLetterSignerValues, buildLetter, escapeHtml, type LetterTemplate } from "./letter.js";
 import { letterFileList, loadLetterFiles, loadLetterFileAttachments, saveLetterFiles, type LetterFile } from "./letter-files.js";
-import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, readDefectiveEquipmentWithoutReplacement, vbrColumns, VbrColumnsError, type ActWorkbookEntry } from "./letter-xlsx.js";
-import { deleteVbr, listVbr, loadVbr, saveVbr } from "./saved-vbr.js";
+import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, readDefectiveEquipmentWithoutReplacement, VbrColumnsError, type ActWorkbookEntry } from "./letter-xlsx.js";
+import { deleteVbr, listVbr, saveVbr } from "./saved-vbr.js";
 import { deleteSavedActs, initializeActLetterAddressDefaults, initializeActLetterBodyDefault, listSavedActs, loadActLetterAddressDefaults, loadActLetterAddressDraft, loadActLetterBodyDefault, loadActLetterDraft, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActLetterAddressDraft, saveActLetterDraft, saveActs, saveReturnDocument } from "./saved-acts.js";
 import { loadVbrWordSettings, buildVbrWordAct, vbrWordSettingsSchema, buildEquipmentReturnAct, equipmentReturnActToHtml, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, replaceReturnDocumentBody, saveEquipmentReturnSettings, validateEquipmentReturnDocx } from "./equipment-return.js";
 import {
@@ -735,18 +736,7 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         catch (error) { return savedActFailure(app, prisma, reply, error, "Не удалось загрузить сохранённые ВБР."); }
       });
       app.post(vbrPath, { preHandler: [writeAccess, rateLimitPerUser(previewRateLimit)] }, guardActStorageWrite(preview));
-      app.get(vbrPath + "/:day/:number/:site/docx", { preHandler: readAccess }, async (request, reply) => {
-        const digits = z.string().regex(/^\d{1,64}$/);
-        const params = z.object({ day: z.string().date(), number: digits, site: digits }).safeParse(request.params);
-        if (!params.success) return reply.code(400).send({ error: "Проверьте дату, площадку и номер АВР." });
-        const { day, number, site } = params.data;
-        const record = await loadVbr(prisma, day, number);
-        const rows = record?.rows.filter(row => row[vbrColumns.indexOf("ID УС")] === site);
-        if (!rows?.length) return reply.code(404).send({ error: "Для этой площадки нет сохранённых строк ВБР." });
-        const document = await buildVbrWordAct(await loadVbrWordSettings(prisma), { avrNumber: number, site, rows });
-        return reply.type(docxType).header("Cache-Control", "no-store")
-          .header("Content-Disposition", `attachment; filename="VBR-${site}-${number}.docx"`).send(document);
-      });
+      registerVbrDocumentRoutes(app, prisma, vbrPath);
       app.delete(vbrPath, { preHandler: writeAccess }, async (request, reply) => {
         const parsed = z.object({ entries: z.array(z.object({
           day: z.string().date(), avrNumber: z.string().regex(/^\d{1,64}$/)

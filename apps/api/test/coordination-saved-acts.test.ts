@@ -436,6 +436,31 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.equal(mails.at(-1)?.html, defectivePreview.json().body.replaceAll("<br>", "<br />"));
   assert.equal(mails.at(-1)?.cc, letterCopy);
 
+  const { coordinationActId } = await import("../src/integrations/yougile/token-crypto.js");
+  const { vbrColumns } = await import("../src/modules/coordination/letter-xlsx.js");
+  const day = "2026-12-30";
+  const vbrKey = "coordination:vbr:" + day + ":" + coordinationActId("679", day);
+  const vbrRow = vbrColumns.map(column => column === "ID УС" ? "003123" : column === "Наименование оборудования" ? "VBR test module" : "");
+  settings.set(vbrKey, encryptCoordinationAct(JSON.stringify({ avrNumber: "679", siteNumbers: ["003123"], rows: [vbrRow] }), vbrKey, "summary"));
+  settings.set("coordination:letter-template:acts:vbr", { subject: "Письмо ВБР", body: "<p>Акт во вложении</p>" });
+  const vbrPath = `${prefix}/saved-vbr/${day}/679/003123`;
+  const vbrMail = await server.inject({ url: vbrPath + "/mail" });
+  assert.equal(vbrMail.json().subject, "Письмо ВБР");
+  const vbrDocument = await server.inject({ url: vbrPath + "/document" });
+  assert.match(vbrDocument.json().html, /VBR test module/);
+  const editVbr = { revision: vbrDocument.json().revision, html: "<p>Изменённый акт ВБР</p>" };
+  const vbrEdit = await server.inject({ method: "PATCH", url: vbrPath + "/document", payload: editVbr });
+  assert.equal(vbrEdit.statusCode, 200, vbrEdit.body);
+  assert.match((await server.inject({ url: vbrPath + "/preview" })).json().html, /Изменённый акт ВБР/);
+  assert.equal((await server.inject({ method: "PATCH", url: vbrPath + "/document", payload: editVbr })).statusCode, 409);
+  assert.equal((await server.inject({ method: "PATCH", url: vbrPath + "/document", payload: editVbr, headers: { "x-test-role": "VIEWER" } })).statusCode, 403);
+  const downloadedVbr = await server.inject({ url: vbrPath + "/docx" });
+  const sentVbr = await server.inject({ method: "POST", url: vbrPath + "/send", payload: {
+    recipients: [recipient], cc: [], subject: "Письмо ВБР", body: "<p>Акт во вложении</p>"
+  } });
+  assert.equal(sentVbr.statusCode, 200, sentVbr.body);
+  assert.deepEqual(mails.at(-1)?.attachments?.at(-1)?.content, downloadedVbr.rawPayload);
+
   missingTable = true;
   const unavailable = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });
   assert.equal(unavailable.statusCode, 503, unavailable.body);
