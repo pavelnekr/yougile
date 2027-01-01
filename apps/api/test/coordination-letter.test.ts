@@ -1,4 +1,16 @@
 import assert from "node:assert/strict";
+import { actSummaryColumns, vbrMontageError } from "../src/modules/coordination/letter-xlsx.js";
+
+test("ВБР сверяет монтаж во всех строках при выборе нескольких АВР", () => {
+  const entry = (avrNumber: string, ...values: string[]) => ({
+    avrNumber, workRows: values.map(value => actSummaryColumns.map(column => column === "Монтаж" ? value : ""))
+  });
+  const first = entry("10", "Группа А", " группа  А ");
+  assert.equal(vbrMontageError([first, entry("11", "ГРУППА А")]), undefined);
+  assert.match(vbrMontageError([first, entry("11", "Группа А", "Группа Б")]) ?? "", /группа б.*11/);
+  assert.match(vbrMontageError([first, entry("11", "")]) ?? "", /Не заполнено.*11/);
+  assert.equal(vbrMontageError([entry("10", "А", "Б")]), undefined);
+});
 import test from "node:test";
 import { buildLetter, parseLetterSource } from "../src/modules/coordination/letter.js";
 

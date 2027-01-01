@@ -14,7 +14,7 @@ import { ccDirectorySettingKey, ccDirectoryFields, ccDirectorySchema, getSuggest
 import { operatorContactsSettingKey, clearOperatorContacts, extractSiteNumber, getOperatorContactsMetadata, loadOperatorContacts, OperatorContactsLookupError, parseOperatorContactsWorkbook, resolveOperatorRecipients, saveOperatorContacts } from "./operator-contacts.js";
 import { actLetterSignerValues, buildLetter, escapeHtml, type LetterTemplate } from "./letter.js";
 import { letterFileList, loadLetterFiles, loadLetterFileAttachments, saveLetterFiles, type LetterFile } from "./letter-files.js";
-import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, readDefectiveEquipmentWithoutReplacement, VbrColumnsError, type ActWorkbookEntry } from "./letter-xlsx.js";
+import { actSummaryColumns, parseActWorkbook, readActLetterRows, readActSummaryRows, readDefectiveEquipmentWithoutReplacement, VbrColumnsError, vbrMontageError, type ActWorkbookEntry } from "./letter-xlsx.js";
 import { deleteVbr, listVbr, saveVbr } from "./saved-vbr.js";
 import { deleteSavedActs, initializeActLetterAddressDefaults, initializeActLetterBodyDefault, listSavedActs, loadActLetterAddressDefaults, loadActLetterAddressDraft, loadActLetterBodyDefault, loadActLetterDraft, loadSavedAct, loadSavedReturnDocument, recordActDelivery, saveActLetterAddressDraft, saveActLetterDraft, saveActs, saveReturnDocument } from "./saved-acts.js";
 import { loadVbrWordSettings, buildVbrWordAct, vbrWordSettingsSchema, buildEquipmentReturnAct, equipmentReturnActToHtml, equipmentReturnSettingsSchema, loadEquipmentReturnSettings, previewEquipmentReturnAct, readEquipmentReturnTemplate, replaceReturnDocumentBody, saveEquipmentReturnSettings, validateEquipmentReturnDocx } from "./equipment-return.js";
@@ -466,14 +466,32 @@ export async function registerCoordinationRoutes(app: FastifyInstance, prisma: P
         if (!numbers.success) return reply.code(400).send({ error: "Укажите от 1 до 500 номеров АВР из книги Excel." });
         const requested = new Set(numbers.data);
         const selected = entries.filter((entry) => requested.has(entry.avrNumber));
-        if (new Set(selected.map((entry) => entry.avrNumber)).size !== requested.size) {
+        const hasMissing = new Set(selected.map((entry) => entry.avrNumber)).size !== requested.size;
+        if (path !== vbrPath && hasMissing) {
           return reply.code(422).send({ error: "В книге Excel найдены не все указанные номера АВР. Проверьте список." });
         }
         try {
           if (path === vbrPath) {
-            await saveVbr(prisma, selected);
-            annotateLog(request, { message: "Сохранены ВБР из книги Excel.", details: { count: requested.size } });
-            return { saved: true };
+            const montageError = vbrMontageError(selected);
+            const blocked = hasMissing || Boolean(montageError);
+            const montageIndex = actSummaryColumns.indexOf("Монтаж");
+            const report = [...requested].flatMap(avrNumber => {
+              const sites = selected.filter(entry => entry.avrNumber === avrNumber);
+              if (!sites.length) return [{ avrNumber, siteNumber: "", result: "Номер АВР не найден в книге." }];
+              return sites.map(entry => {
+                const montages = [...new Set(entry.workRows.map(row => row[montageIndex]?.trim() || "Не указан"))];
+                const result = !entry.vbrRows?.length ? "Нет строк для акта ВБР." :
+                  blocked ? "Сохранение выборки остановлено." : "Сохранено.";
+                return { avrNumber, siteNumber: entry.siteNumber, montages, result };
+              });
+            });
+            if (blocked) return reply.code(422).send({ error: [
+              hasMissing && "В книге найдены не все номера АВР.", montageError && "Столбец «Монтаж» должен быть заполнен одинаково во всех строках."
+            ].filter(Boolean).join(" "), report });
+            const count = await saveVbr(prisma, selected);
+            if (!count) return reply.code(422).send({ error: "Нет строк для сохранения ВБР.", report });
+            annotateLog(request, { message: "Сохранены ВБР из книги Excel.", details: { count } });
+            return { saved: true, ...(selected.some(entry => !entry.vbrRows?.length) && { report }) };
           }
           await saveActs(prisma, selected, filename);
           annotateLog(request, { message: "Сохранены АВР из книги Excel.", details: { count: selected.length } });

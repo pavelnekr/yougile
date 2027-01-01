@@ -461,6 +461,23 @@ test("saved AVR snapshots are encrypted, reopen across operators and retain both
   assert.equal(sentVbr.statusCode, 200, sentVbr.body);
   assert.deepEqual(mails.at(-1)?.attachments?.at(-1)?.content, downloadedVbr.rawPayload);
 
+  const secondRow = [...vbrRow];
+  secondRow[vbrColumns.indexOf("ID УС")] = "003124";
+  settings.set(vbrKey, encryptCoordinationAct(JSON.stringify({ avrNumber: "679", siteNumbers: ["003123", "003124"],
+    rows: [vbrRow, secondRow] }), vbrKey, "summary"));
+  const groupSelection = { day, acts: ["003123", "003124"].map(site => ({ number: "679", site })) };
+  const countBefore = mails.length;
+  const groupDraft = await server.inject({ method: "POST", url: prefix + "/saved-vbr/group-mail", payload: groupSelection });
+  assert.equal(groupDraft.json().subject, "Письмо ВБР");
+  assert.equal(mails.length, countBefore);
+  const groupSend = await server.inject({ method: "POST", url: prefix + "/saved-vbr/group-mail/send", payload: {
+    ...groupSelection, recipients: [recipient], cc: [], subject: "Выбранные акты", body: "<p>Два акта</p>"
+  } });
+  assert.equal(groupSend.statusCode, 200, groupSend.body);
+  assert.equal(mails.length, countBefore + 1);
+  assert.deepEqual(mails.at(-1)?.attachments?.map(file => file.filename), ["Акт ВБР 003123-679.docx", "Акт ВБР 003124-679.docx"]);
+  assert.deepEqual(mails.at(-1)?.attachments?.[0].content, downloadedVbr.rawPayload);
+
   missingTable = true;
   const unavailable = await server.inject({ method: "POST", url: `${prefix}/saved`, ...upload });
   assert.equal(unavailable.statusCode, 503, unavailable.body);

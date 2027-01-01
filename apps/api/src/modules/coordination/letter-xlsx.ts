@@ -46,6 +46,25 @@ function normalizeHeader(value: string): string {
 }
 
 const equipmentIndexes = equipmentColumns.map((column) => actSummaryColumns.indexOf(column));
+
+export function vbrMontageError(entries: Pick<ActWorkbookEntry, "avrNumber" | "workRows">[]): string | undefined {
+  if (new Set(entries.map(entry => entry.avrNumber)).size < 2) return;
+  const index = actSummaryColumns.indexOf("Монтаж");
+  const groups = new Map<string, Set<string>>();
+  for (const { avrNumber, workRows } of entries) {
+    for (const row of workRows) {
+      const montage = normalizeHeader(row[index] ?? "");
+      const numbers = groups.get(montage) ?? new Set<string>();
+      numbers.add(avrNumber);
+      groups.set(montage, numbers);
+    }
+  }
+  if (groups.size === 1 && !groups.has("")) return;
+  const details = Array.from(groups, ([name, numbers]) =>
+    (name ? "«" + name + "»" : "Не заполнено") + " — АВР № " + [...numbers].join(", ")
+  );
+  return "ВБР не сохранены. Во всех строках выбранных АВР столбец «Монтаж» должен быть заполнен одинаково. " + details.join(". ");
+}
 const replacementIndex = actSummaryColumns.indexOf("Замена не потребовалась");
 const equipmentTypeIndex = actSummaryColumns.indexOf(equipmentTypeColumn);
 

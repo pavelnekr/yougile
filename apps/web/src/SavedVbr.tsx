@@ -1,25 +1,31 @@
 import { useEffect, useState } from "react";
-import { CalendarDays, Eye, FileText, RotateCcw, Trash2 } from "lucide-react";
+import { CalendarDays, Eye, FileText, Mail, RotateCcw, Trash2 } from "lucide-react";
+import { VbrGroupMail, type VbrMailSelection } from "./VbrGroupMail";
 import ConfirmDialog from "./ConfirmDialog";
 import { apiFetch } from "./apiClient";
 
+const statusLabels = { new: "Новый", edited: "Отредактирован", sent: "АКТ отправлен" } as const;
+
 type VbrSummary = {
   columns: string[];
-  groups: { day: string; entries: { avrNumber: string; siteNumbers: string[]; sentSites: string[]; rows: string[][] }[] }[];
+  groups: { day: string; entries: { avrNumber: string; siteNumbers: string[]; montages: string[]; status: keyof typeof statusLabels; rows: string[][] }[] }[];
 };
 
 const vbrRowId = (day: string, number: string) => `vbr-${day}-${number}`;
 
-export function SavedVbr({ url, canDelete, onOpen }: { url: string; canDelete: boolean; onOpen: (day: string, number: string, site: string) => void }) {
+export function SavedVbr({ url, canDelete, onOpen, filtersOpen }: { filtersOpen: boolean; url: string; canDelete: boolean; onOpen: (day: string, number: string, site: string) => void }) {
   const [data, setData] = useState<VbrSummary>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState("");
+  const [montage, setMontage] = useState("");
   const [status, setStatus] = useState("all");
   const [openSummary, setOpenSummary] = useState("");
   const [selected, setSelected] = useState(() => new Set<string>());
   const [confirmation, setConfirmation] = useState<{ day: string; avrNumber: string }[] | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [mail, setMail] = useState<VbrMailSelection | null>(null);
+  const [mailNotice, setMailNotice] = useState("");
   const [deleteError, setDeleteError] = useState("");
   async function removeSelected() {
     if (!confirmation || deleting) return;
@@ -70,36 +76,47 @@ export function SavedVbr({ url, canDelete, onOpen }: { url: string; canDelete: b
   if (!data) return <p role="status">Загружаем сохранённые ВБР…</p>;
   if (!data.groups.length) return <p className="coordination-act-no-results">Сохранённых ВБР пока нет.</p>;
   const number = query.trim().replace(/^№\s*/, "");
+  const options = new Map<string, string>();
+  for (const group of data.groups) for (const entry of group.entries) {
+    for (const value of entry.montages) options.set(value.toLowerCase(), value);
+  }
   const groups = data.groups.map(({ day, entries }) => ({
-    day, entries: entries.filter(({ avrNumber, rows }) => avrNumber.includes(number) &&
-      (status === "all" || (status === "matched" ? rows.length > 0 : rows.length === 0)))
+    day, entries: entries.filter(({ avrNumber, siteNumbers, status: entryStatus, montages }) =>
+      (avrNumber.includes(number) || siteNumbers.some(site => site.includes(number))) &&
+      (!montage || (montage === "-" ? !montages.length : montages.some(value => "v:" + value.toLowerCase() === montage))) &&
+      (status === "all" || status === entryStatus))
   })).filter(({ entries }) => entries.length > 0);
   return <>
-    <div className="coordination-act-filters">
+    {filtersOpen && <div className="coordination-act-filters">
       <div className="coordination-act-filter-controls">
-        <label className="field-label"><span>Номер АВР</span>
+        <label className="field-label coordination-number-filter"><span>Номер АВР/Площадка</span>
           <input type="search" inputMode="numeric" value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
         <label className="field-label"><span>Статус</span>
           <select value={status} onChange={(event) => setStatus(event.target.value)}>
             <option value="all">Все статусы</option>
-            <option value="matched">Есть совпадения</option>
-            <option value="empty">Совпадений нет</option>
+            {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+
           </select>
         </label>
-        <button type="button" className="icon-button coordination-address-reset" disabled={!query && status === "all"}
-          aria-label="Сбросить фильтры" title="Сбросить фильтры" onClick={() => { setQuery(""); setStatus("all"); }}>
+        <label className="field-label"><span>Монтаж</span>
+          <select value={montage} onChange={event => setMontage(event.target.value)}>
+            <option value="">Все значения</option>
+            {[...options].sort((a, b) => a[0].localeCompare(b[0], "ru")).map(([key, label]) =>
+              <option key={key} value={"v:" + key}>{label}</option>)}
+            <option value="-">Монтаж не указан</option>
+          </select>
+        </label>
+        <button type="button" className="icon-button coordination-address-reset" disabled={!query && !montage && status === "all"}
+          aria-label="Сбросить фильтры" title="Сбросить фильтры" onClick={() => { setQuery(""); setStatus("all"); setMontage(""); }}>
           <RotateCcw size={14} aria-hidden="true" />
         </button>
-        {canDelete && selected.size > 0 && <div className="coordination-act-batch-actions">
-          <button type="button" className="outline-button coordination-act-delete-button" disabled={deleting}
-            onClick={() => setConfirmation(data.groups.flatMap(({ day, entries }) => entries
-              .filter(entry => selected.has(vbrRowId(day, entry.avrNumber))).map(({ avrNumber }) => ({ day, avrNumber }))))}>
-            <Trash2 size={15} aria-hidden="true" /> {deleting ? "Удаляем ВБР…" : "Удалить ВБР"}
-          </button>
-        </div>}
       </div>
-    </div>
+    </div>}
+    {mail && <VbrGroupMail url={url} selection={mail} onClose={() => setMail(null)} onSent={notice => {
+      setMail(null); setMailNotice(notice); setRetry(value => value + 1);
+    }} />}
+    {mailNotice && <p role="status">{mailNotice}</p>}
     {deleteError && <p className="assignment-error" role="alert">{deleteError}</p>}
     {confirmation && <ConfirmDialog title="Удалить выбранные ВБР?" confirmLabel="Удалить"
       onCancel={() => setConfirmation(null)} onConfirm={() => void removeSelected()}>
@@ -112,6 +129,10 @@ export function SavedVbr({ url, canDelete, onOpen }: { url: string; canDelete: b
     {groups.map(({ day, entries }) => {
       const dayIds = entries.map(({ avrNumber }) => vbrRowId(day, avrNumber));
       const selectedCount = dayIds.filter(id => selected.has(id)).length;
+      const selectedActs = data.groups.find(group => group.day === day)!.entries
+        .filter(entry => selected.has(vbrRowId(day, entry.avrNumber)))
+        .flatMap(entry => [...new Set(entry.rows.map(row => row[data.columns.indexOf("ID УС")]).filter(Boolean))]
+          .map(site => ({ number: entry.avrNumber, site })));
       const dateLabel = day.split("-").reverse().join(".");
       return <section className="vbr-day" key={day}>
       <h3><label className="coordination-act-selection">
@@ -119,8 +140,21 @@ export function SavedVbr({ url, canDelete, onOpen }: { url: string; canDelete: b
           checked={selectedCount === dayIds.length}
           ref={input => { if (input) input.indeterminate = selectedCount > 0 && selectedCount < dayIds.length; }}
           onChange={event => selectRows(dayIds, event.target.checked)} />
-      </label><CalendarDays size={15} aria-hidden="true" /><time dateTime={day}>{dateLabel}</time></h3>
-      <ul className="coordination-act-list">{entries.map(({ avrNumber, siteNumbers, sentSites, rows }) => {
+      </label><CalendarDays size={15} aria-hidden="true" /><time dateTime={day}>{dateLabel}</time>
+        {canDelete && (selectedCount > 0 || selectedActs.length > 0) && <span className="coordination-act-batch-actions">
+          {selectedActs.length > 0 && <button type="button" className="outline-button" disabled={deleting}
+            onClick={() => { setMailNotice(""); setMail({ day, acts: selectedActs }); }}>
+            <Mail size={15} aria-hidden="true" /> Письмо с актами ВБР
+          </button>}
+          <button type="button" className="outline-button coordination-act-delete-button" disabled={deleting || !selectedCount}
+            aria-label={`Удалить выбранные ВБР за ${dateLabel}`}
+            onClick={() => setConfirmation(entries.filter(entry => selected.has(vbrRowId(day, entry.avrNumber)))
+              .map(({ avrNumber }) => ({ day, avrNumber })))}>
+            <Trash2 size={15} aria-hidden="true" /> Удалить ВБР
+          </button>
+        </span>}
+      </h3>
+      <ul className="coordination-act-list">{entries.map(({ avrNumber, siteNumbers, montages, status: entryStatus, rows }) => {
         const id = vbrRowId(day, avrNumber);
         const expanded = openSummary === id;
         const sites = [...new Set(rows.map(row => row[data.columns.indexOf("ID УС")]).filter(Boolean))];
@@ -136,14 +170,14 @@ export function SavedVbr({ url, canDelete, onOpen }: { url: string; canDelete: b
                 <span className="coordination-act-site">Площадка ID {siteNumbers.join(", ") || "—"}</span>
               </div>
               <div className="coordination-act-status-actions">
-                <span className="coordination-act-status" data-sent={sentSites.length > 0}>
-                  {sites.length && sites.every(site => sentSites.includes(site)) ? "Акт ВБР отправлен" : sentSites.length ? "Частично отправлено" : "В работе"}
+                <span className="coordination-act-status" data-sent={entryStatus === "sent"}>
+                  {statusLabels[entryStatus]}
                 </span>
                 <button type="button" className="text-button coordination-act-summary-button" disabled={!rows.length}
                   aria-expanded={expanded} aria-controls={expanded ? id : undefined} onClick={() => setOpenSummary(expanded ? "" : id)}>
                   <Eye size={14} aria-hidden="true" /> Сводка
                 </button>
-                <span className="coordination-act-status">{rows.length ? `Совпадений: ${rows.length}` : "Совпадений нет"}</span>
+                <span className="coordination-act-status">{montages.join(", ") || "Монтаж не указан"}</span>
               </div>
             </div>
             <div className="coordination-act-row-actions">

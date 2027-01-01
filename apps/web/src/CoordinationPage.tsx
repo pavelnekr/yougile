@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import {
   AlertCircle,
   ArrowLeft,
+  ChevronDown,
+  SlidersHorizontal,
   CheckCircle2,
   Code2,
   Download,
@@ -23,6 +25,7 @@ import { useStepScroll } from "./useStepScroll";
 import { apiFetch } from "./apiClient";
 import { SavedVbr } from "./SavedVbr";
 import ConfirmDialog from "./ConfirmDialog";
+import Modal from "./Modal";
 import { clearAttachmentDrafts, readAttachmentDraft, writeAttachmentDraft } from "./letterAttachmentDraft";
 import { CoordinationActDialog, type CoordinationActScenario } from "./CoordinationActScenarios";
 import EquipmentReturnPreview from "./EquipmentReturnPreview";
@@ -65,6 +68,7 @@ function savedActStatus(act: SavedAct): ActStatus {
 }
 
 type SavedActsResponse = { entries?: SavedAct[]; error?: string };
+type VbrReportRow = { avrNumber: string; siteNumber: string; montages?: string[]; result: string };
 
 async function readWorkbookResponse<T>(response: Response): Promise<T> {
   if (response.status === 413) {
@@ -161,7 +165,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const isVbr = actScenario === "Акт ВБР";
   const isReturnMail = isVbr || actScenario === "Акт возврата оборудования";
   const letterSettingPrefix = isReturnMail ? "return-letter" : "letter";
-  const showLetter = !isActs || Boolean(actScenario);
+  const showLetter = !isVbr && (!isActs || Boolean(actScenario));
   const letterType = isActs ? "актирования" : "согласования";
   const settingsLabel = `Настройки ${letterType} АВР`;
   const [config, setConfig] = useState<CoordinationConfig | null>(null);
@@ -169,6 +173,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
   const [file, setFile] = useState<File | null>(null);
   const [actOptions, setActOptions] = useState<ActWorkbookOption[]>([]);
+  const [vbrReport, setVbrReport] = useState<{ message: string; rows: VbrReportRow[] } | null>(null);
   const [savedActs, setSavedActs] = useState<SavedAct[]>([]);
   const [savedKind, setSavedKind] = useState<"АВР" | "ВБР">("АВР");
   const [selectedActIds, setSelectedActIds] = useState<Set<string>>(() => new Set());
@@ -180,6 +185,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   const [deletedActCount, setDeletedActCount] = useState<number | null>(null);
   const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
   const [savedActQuery, setSavedActQuery] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [savedActStatusFilter, setSavedActStatusFilter] = useState("all");
   const [loadingSavedActs, setLoadingSavedActs] = useState(isActs);
   const [savedActsError, setSavedActsError] = useState("");
@@ -434,7 +440,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
   };
 
   const saveSelectedActs = async (kind: "АВР" | "ВБР" = "АВР") => {
-    if (!file || busy || loadingSavedActs || !requestedNumbers.length || missingNumbers.length || !canSendAct) return;
+    if (!file || busy || loadingSavedActs || !requestedNumbers.length || (kind === "АВР" && missingNumbers.length) || !canSendAct) return;
     setSavingActs(kind);
     setError("");
     try {
@@ -442,7 +448,11 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       body.append("data", file);
       body.append("avrNumbers", requestedNumbers.join(","));
       const response = await apiFetch(`${apiPrefix}/${kind === "ВБР" ? "saved-vbr" : "saved"}`, { method: "POST", body });
-      const data = await readWorkbookResponse<SavedActsResponse & { saved?: boolean }>(response);
+      const data = await readWorkbookResponse<SavedActsResponse & { saved?: boolean; report?: VbrReportRow[] }>(response);
+      if (kind === "ВБР" && data.report) {
+        setVbrReport({ message: data.error ?? "Подходящие площадки сохранены. Часть площадок пропущена.", rows: data.report });
+        if (!response.ok) return;
+      }
       if (!response.ok) throw new Error(data.error ?? `Не удалось сохранить ${kind}.`);
       if (kind === "ВБР" && data.saved) setVbrRevision((value) => value + 1);
       else if (kind === "АВР" && data.entries) setSavedActs(data.entries);
@@ -452,7 +462,14 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
       setActSummary(null);
       setActNumber("");
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (kind === "ВБР") {
+        const rows = requestedNumbers.flatMap(avrNumber => {
+          const sites = actOptions.filter(entry => entry.avrNumber === avrNumber);
+          return sites.length ? sites.map(site => ({ ...site, result: "Сохранение не подтверждено." }))
+            : [{ avrNumber, siteNumber: "", result: "Номер АВР не найден в книге." }];
+        });
+        setVbrReport({ message: errorMessage(reason), rows });
+      } else setError(errorMessage(reason));
     } finally {
       setSavingActs(null);
     }
@@ -964,7 +981,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setDocumentAct(option);
     setOpenActScenario(mode);
     if (mode === "Формирование письма АВР") void loadWorkStep("preview", option);
-    else if (option.returnEquipmentCount > 0) void loadWorkStep("equipment-return-act/mail", option);
+    else if (!option.vbr && option.returnEquipmentCount > 0) void loadWorkStep("equipment-return-act/mail", option);
   };
 
   return (
@@ -1042,7 +1059,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                   {savingActs === "АВР" ? "Сохраняем…" : "Сохранить АВР"}
                 </button>
                 <button type="button" className="btn-primary" onClick={() => void saveSelectedActs("ВБР")}
-                  disabled={busy || inspectingWorkbook || loadingSavedActs || !requestedNumbers.length || missingNumbers.length > 0}>
+                  disabled={busy || inspectingWorkbook || loadingSavedActs || !requestedNumbers.length}>
                   {savingActs === "ВБР" ? "Сохраняем…" : "Сохранить ВБР"}
                 </button>
               </div>
@@ -1098,7 +1115,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
 
           {isActs && <section className="panel coordination-saved-acts" aria-label="Сохранённые акты">
             <div className="coordination-act-filters">
-              <div className="assignment-panel-heading">
+              <div className="assignment-panel-heading coordination-saved-heading">
                 <div className="coordination-saved-switch" role="group" aria-label="Вид сохранённых актов">
                   {(["АВР", "ВБР"] as const).map((kind) => (
                     <button type="button" key={kind} aria-pressed={savedKind === kind} onClick={() => setSavedKind(kind)}>
@@ -1106,10 +1123,13 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                     </button>
                   ))}
                 </div>
-                {savedKind === "АВР" && savedActs.length > 0 && <p role="status">Показано {visibleSavedActs.length} из {savedActs.length}</p>}
+                  <button type="button" className="coordination-filter-toggle" aria-expanded={filtersOpen}
+                    onClick={() => setFiltersOpen(open => !open)}>
+                    <SlidersHorizontal size={13} aria-hidden="true" /> Фильтры <ChevronDown size={12} aria-hidden="true" />
+                  </button>
               </div>
             </div>
-            {savedKind === "ВБР" ? <SavedVbr key={vbrRevision} url={`${apiPrefix}/saved-vbr`} canDelete={canSendAct}
+            {savedKind === "ВБР" ? <SavedVbr filtersOpen={filtersOpen} key={vbrRevision} url={`${apiPrefix}/saved-vbr`} canDelete={canSendAct}
               onOpen={(day, avrNumber, siteNumber) => openDocument({ vbr: true, id: [day, avrNumber, siteNumber].join("/"),
                 avrNumber, siteNumber, returnEquipmentCount: 1, actSentAt: null, letterSentAt: null }, "Акт ВБР")} /> : <>
           {loadingSavedActs && <p role="status">Загружаем сохранённые АВР…</p>}
@@ -1125,8 +1145,9 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
             <>
               <div className="coordination-act-filters">
                 <div className="coordination-act-filter-controls">
-                  <label className="field-label">
-                    <span>Номер АВР или ID площадки</span>
+                  {filtersOpen && <>
+                  <label className="field-label coordination-number-filter">
+                    <span>Номер АВР/Площадка</span>
                     <input type="search" inputMode="numeric" value={savedActQuery}
                       onChange={(event) => setSavedActQuery(event.target.value)} />
                   </label>
@@ -1141,7 +1162,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                     aria-label="Сбросить фильтры" title="Сбросить фильтры"
                     onClick={() => { setSavedActQuery(""); setSavedActStatusFilter("all"); }}>
                     <RotateCcw size={14} aria-hidden="true" />
-                  </button>
+                  </button> </>}
                   {canSendAct && (
                     <div className="coordination-act-batch-actions">
                       {selectedActs.length > 0 && (
@@ -1298,6 +1319,20 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
           </section>}
         </>
       )}
+      {vbrReport && <Modal labelledBy="vbr-save-result" className="vbr-save-report" onDismiss={() => setVbrReport(null)}>
+        <div className="dialog-heading"><h2 id="vbr-save-result">Результат сохранения ВБР</h2></div>
+        <div className="dialog-body"><p className="vbr-report-message"><AlertCircle size={15} aria-hidden="true" />{vbrReport.message}</p>
+          <div className="vbr-report-table" tabIndex={0} role="region" aria-label="Результаты по площадкам">
+            <table><thead><tr>{["АВР", "ID площадки", "Монтаж", "Результат"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+              <tbody>{vbrReport.rows.map(row => <tr key={row.avrNumber + ":" + row.siteNumber}>
+                <th scope="row">№{row.avrNumber}</th><td>{row.siteNumber || "—"}</td>
+                <td>{row.montages?.join(", ") || "—"}</td><td>{row.result}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+        </div>
+        <div className="dialog-actions"><button type="button" className="btn-primary" onClick={() => setVbrReport(null)}>Закрыть</button></div>
+      </Modal>}
       {batchConfirmation && (
         <ConfirmDialog title="Отправить письма?" confirmLabel="Отправить письма"
           onCancel={() => setBatchConfirmation(null)}
@@ -1417,7 +1452,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               </div>
             </section>
             {pendingStep === "equipment-return-act/mail" && <p role="status">Формируем письмо…</p>}
-            {!preview && !sent && error && !busy && (
+            {!isVbr && !preview && !sent && error && !busy && (
               <button type="button" className="outline-button" onClick={() => void loadWorkStep("equipment-return-act/mail")}>
                 <RefreshCw size={15} aria-hidden="true" /> Повторить загрузку письма
               </button>
@@ -1459,7 +1494,7 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
           {pendingStep === "preview" && (
             <p className="coordination-form-hint" role="status">Формируем письмо…</p>
           )}
-          {!preview && !sent && error && !busy && (
+          {!isVbr && !preview && !sent && error && !busy && (
             <div className="panel coordination-form-panel">
               <button type="button" className="outline-button coordination-build-button"
                 onClick={() => void loadWorkStep("preview", documentAct)}>

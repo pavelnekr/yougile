@@ -27,6 +27,56 @@ export function registerVbrDocumentRoutes(app: FastifyInstance, prisma: PrismaCl
   const editAccess = { preHandler: [write, rateLimitPerUser(previewRateLimit)], bodyLimit: 4 * 1024 * 1024 };
   const path = base + "/:day/:number/:site";
   const active = new Set<string>();
+  const selectionSchema = z.object({ day: z.string().date(), acts: z.array(z.object({ number: digits, site: digits })).min(1) });
+  app.post(base + "/group-mail", editAccess, async (request, reply) => {
+    const selection = selectionSchema.safeParse(request.body);
+    if (!selection.success) return reply.code(400).send({ error: "Выберите акты за одну дату." });
+    const [template, recipient, cc] = await Promise.all([
+      loadLetterTemplate(prisma, letterTemplateSettingKey + ":acts:vbr", { subject: "", body: "" }),
+      loadActRecipient(prisma), loadCoordinationCcRecipients(prisma, coordinationCcRecipientsSettingKey + ":acts:vbr")
+    ]);
+    const recipients = recipient ? [recipient.email] : [];
+    return { subject: template.subject, body: template.body + (recipient?.signature ?? ""), recipients, cc: mergeCcRecipients(recipients, cc) };
+  });
+  app.post(base + "/group-mail/send", { ...editAccess, preHandler: [write, rateLimitPerUser(sendLetterRateLimit)] }, async (request, reply) => {
+    const selection = selectionSchema.safeParse(request.body);
+    const mail = sendReturnActMailSchema.safeParse(request.body);
+    if (!selection.success || !mail.success) return reply.code(400).send({ error: mail.error?.issues[0]?.message ?? "Проверьте выбранные акты." });
+    const { day, acts } = selection.data;
+    const ids = acts.map(({ number, site }) => vbrDocumentPrefix(day, number) + site);
+    if (new Set(ids).size !== ids.length) return reply.code(400).send({ error: "В списке вложений есть повторяющиеся акты." });
+    if (ids.some(id => active.has(id))) return reply.code(409).send({ error: "Один из выбранных актов уже обновляется или отправляется." });
+    const html = sanitizeLetterTemplateBody(mail.data.body, true).trim();
+    if (!html) return reply.code(400).send({ error: "Введите текст письма." });
+    ids.forEach(id => active.add(id));
+    try {
+      const settings = await loadVbrWordSettings(prisma);
+      const inline = embedMailImages(html);
+      const attachments = [...inline.attachments];
+      for (const [index, { number, site }] of acts.entries()) {
+        const id = ids[index];
+        const record = await loadVbr(prisma, day, number);
+        const rows = record?.rows.filter(row => row[vbrColumns.indexOf("ID УС")] === site);
+        if (!rows?.length) return reply.code(409).send({ error: `Акт АВР №${number} для площадки ${site} больше недоступен. Обновите выбор.` });
+        const saved = await prisma.appSetting.findUnique({ where: { key: id + ":return-docx" } });
+        const content = saved ? Buffer.from(decryptCoordinationAct(String(saved.value), id, "return-docx"), "base64")
+          : await buildVbrWordAct(settings, { avrNumber: number, site, rows });
+        attachments.push({ filename: `Акт ВБР ${site}-${number}.docx`, content, contentType: mime });
+      }
+      try {
+        await sendLetter({ subject: mail.data.subject, body: inline.body }, mail.data.recipients, mail.data.cc, await loadSmtpSettings(prisma), attachments);
+      } catch (error) { return reply.code(502).send({ error: describeSendError(error) }); }
+      annotateLog(request, { message: "Отправлено письмо с актами ВБР.", details: { day, count: acts.length } });
+      const value = new Date().toISOString();
+      try {
+        await prisma.$transaction(ids.map(id => {
+          const key = id + ":sent";
+          return prisma.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+        }));
+      } catch { return { sent: true, warning: "Письмо отправлено, но обновить статусы актов не удалось." }; }
+      return { sent: true };
+    } finally { ids.forEach(id => active.delete(id)); }
+  });
   function handler(action: "docx" | "preview" | "document" | "mail" | "draft" | "addresses" | "send") {
     return async (request: FastifyRequest, reply: FastifyReply) => {
       const params = paramsSchema.safeParse(request.params);
