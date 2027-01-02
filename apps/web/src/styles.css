@@ -1331,6 +1331,14 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-act-filter-controls .coordination-number-filter { flex-basis: 100px; }
 .coordination-act-filter-controls :is(input, select, .coordination-address-reset, .btn-primary) { min-height: 34px; }
 .coordination-act-batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-inline-start: auto; }
+.coordination-act-select-all .coordination-act-batch-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: stretch;
+  max-width: 100%;
+}
+.coordination-act-select-all .coordination-act-batch-actions > button { min-height: 37px; height: auto; }
 .coordination-act-delete-button { color: #963c31; border-color: #ecd5d0; }
 .coordination-act-delete-button:hover:not(:disabled) { background: #fdf2ef; }
 [data-theme="dark"] .coordination-act-delete-button { color: #ffc3b9; border-color: #745057; }
@@ -1363,6 +1371,9 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 .coordination-act-selection { display: grid; place-items: center; width: 28px; height: 32px; }
 .coordination-act-select-all {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-block: 6px;
   align-items: center;
   gap: 12px;
   min-height: 34px;
@@ -1371,6 +1382,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
   font-size: 11px;
   font-weight: 500;
 }
+.coordination-act-select-all > label { display: flex; align-items: center; gap: 12px; }
 .coordination-act-select-all input, .coordination-act-selection input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
 .coordination-act-list-label { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
 .coordination-act-reference { color: var(--coordination-muted, #586579); font-size: 10px; font-weight: 500; }
@@ -3725,6 +3737,7 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 :root:has(.app-shell[data-theme="dark"]) .production-calendar-mark[data-status="business_trip"] { background: #3c3358; color: #dccaff; }
 :root:has(.app-shell[data-theme="dark"]) .production-calendar-mark[data-status="training_or_onboarding"] { background: #392d20; color: #f7d495; }
 
+[data-theme="dark"] .vbr-day h3 { background: var(--dark-raised); color: var(--ink); }
 [data-theme="dark"] .coordination-summary-table {
   color: var(--ink);
   background: var(--dark-surface);
@@ -3775,13 +3788,13 @@ h1 { margin: 10px 0 6px; font: 700 26px "Segoe UI", sans-serif; letter-spacing: 
 [data-theme="dark"] .coordination-settings-page .coordination-address-field input { background: transparent; }
 [data-theme="dark"] .coordination-settings-page :is(.coordination-address-field input, .act-mail-font-size input)::placeholder { color: var(--muted); }
 [data-theme="dark"] .coordination-settings-page .coordination-address-chip { color: #bcead5; background: #203c34; }
-[data-theme="dark"] .coordination-settings-page .coordination-editor-toolbar {
+[data-theme="dark"] :is(.coordination-settings-page, .vbr-mail-editor) .coordination-editor-toolbar {
   color: var(--ink);
   background: var(--dark-raised);
   border-color: var(--line);
 }
-[data-theme="dark"] .coordination-settings-page :is(.coordination-address-chip button, .coordination-editor-toolbar button):hover:not(:disabled) { background: #354764; }
-[data-theme="dark"] .coordination-settings-page .act-mail-color { background: var(--dark-base); }
+[data-theme="dark"] :is(.coordination-settings-page, .vbr-mail-editor) :is(.coordination-address-chip button, .coordination-editor-toolbar button):hover:not(:disabled) { background: #354764; }
+[data-theme="dark"] :is(.coordination-settings-page, .vbr-mail-editor) .act-mail-color { background: var(--dark-base); }
 [data-theme="dark"] .coordination-settings-page .coordination-editor-box .coordination-template-editor {
   color: #26334b;
   background: #fff;

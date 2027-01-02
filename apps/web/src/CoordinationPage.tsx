@@ -981,6 +981,10 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
     setDocumentAct(option);
     setOpenActScenario(mode);
     if (mode === "Формирование письма АВР") void loadWorkStep("preview", option);
+    else if (mode === "Акт ВБР") {
+      setReturnPreviewOpen(true);
+      void loadWorkStep("equipment-return-act/preview", option);
+    }
     else if (!option.vbr && option.returnEquipmentCount > 0) void loadWorkStep("equipment-return-act/mail", option);
   };
 
@@ -1143,9 +1147,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
           {isActs && !loadingSavedActs && !savedActsError && !savedActs.length && <p>Сохранённых АВР пока нет.</p>}
           {isActs && savedActs.length > 0 && (
             <>
-              <div className="coordination-act-filters">
+              {filtersOpen && <div className="coordination-act-filters">
                 <div className="coordination-act-filter-controls">
-                  {filtersOpen && <>
                   <label className="field-label coordination-number-filter">
                     <span>Номер АВР/Площадка</span>
                     <input type="search" inputMode="numeric" value={savedActQuery}
@@ -1162,29 +1165,9 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                     aria-label="Сбросить фильтры" title="Сбросить фильтры"
                     onClick={() => { setSavedActQuery(""); setSavedActStatusFilter("all"); }}>
                     <RotateCcw size={14} aria-hidden="true" />
-                  </button> </>}
-                  {canSendAct && (
-                    <div className="coordination-act-batch-actions">
-                      {selectedActs.length > 0 && (
-                        <button type="button" className="outline-button coordination-act-delete-button"
-                          disabled={busy || loadingSavedActs} onClick={() => setDeleteConfirmation(selectedActs)}>
-                          <Trash2 size={15} aria-hidden="true" /> {deletingActs ? "Удаляем АВР…" : "Удалить АВР"}
-                        </button>
-                      )}
-                      <button type="button" className="btn-primary" onClick={() => void previewSelectedAddresses()}
-                        disabled={busy || loadingSavedActs || !selectedActs.length || !smtpReady}>
-                        <Send size={15} aria-hidden="true" /> {batchSending ? "Отправляем письма…" : loadingBatchAddresses ? "Загружаем адресатов…" : "Отправить письма"}
-                      </button>
-                    </div>
-                  )}
+                  </button>
                 </div>
-                {canSendAct && selectedActs.length > 0 && (
-                  <p className="coordination-act-selection-info" role="status">
-                    Выбрано АВР: {selectedActs.length}.
-                    {!smtpReady && " Для отправки требуется настроить SMTP."}
-                  </p>
-                )}
-              </div>
+              </div>}
               {batchResult && (
                 <div className="coordination-act-batch-result" role="status">
                   <p>{batchResult.sent > 0 ? `Отправлено писем: ${batchResult.sent}.` : "Новых писем не отправлено."}
@@ -1206,7 +1189,8 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
               ) : (
                 <>
                   {canSendAct && (
-                    <label className="coordination-act-select-all">
+                    <div className="coordination-act-select-all">
+                    <label>
                       <input type="checkbox" checked={allVisibleSelected} disabled={busy}
                         ref={(input) => {
                           if (input) input.indeterminate = visibleSelectedCount > 0 && !allVisibleSelected;
@@ -1224,6 +1208,25 @@ export default function CoordinationPage({ onBack, onSettings, actScenario: rout
                         }} />
                       {allVisibleSelected ? "Снять выделение с показанных АВР" : "Выбрать все показанные АВР"}
                     </label>
+                    {selectedActs.length > 0 && (
+                      <p className="coordination-act-selection-info" role="status">
+                        Выбрано АВР: {selectedActs.length}.
+                        {!smtpReady && " Для отправки требуется настроить SMTP."}
+                      </p>
+                    )}
+                    <div className="coordination-act-batch-actions">
+                      {selectedActs.length > 0 && (
+                        <button type="button" className="outline-button coordination-act-delete-button"
+                          disabled={busy || loadingSavedActs} onClick={() => setDeleteConfirmation(selectedActs)}>
+                          <Trash2 size={15} aria-hidden="true" /> {deletingActs ? "Удаляем АВР…" : "Удалить АВР"}
+                        </button>
+                      )}
+                      <button type="button" className="btn-primary" onClick={() => void previewSelectedAddresses()}
+                        disabled={busy || loadingSavedActs || !selectedActs.length || !smtpReady}>
+                        <Send size={15} aria-hidden="true" /> {batchSending ? "Отправляем письма…" : loadingBatchAddresses ? "Загружаем адресатов…" : "Отправить письма"}
+                      </button>
+                    </div>
+                    </div>
                   )}
                   <ul className="coordination-act-list" aria-label="Результаты фильтрации">
                     {visibleSavedActs.map((option) => {
