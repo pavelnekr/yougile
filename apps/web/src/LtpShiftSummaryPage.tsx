@@ -140,8 +140,10 @@ export default function LtpShiftSummaryPage({ onBack }: { onBack: () => void }) 
 
   return (
     <section className="section-view ltp-summary-page">
-      <div className="section-hero ltp-summary-hero">
-        <div><div className="ltp-summary-workspace"><Activity size={15} aria-hidden="true" /> 1ЛТП</div><h1>Сводный отчет по смене</h1></div>
+      <div className="eyebrow"><span className="eyebrow-line" /> 1ЛТП</div>
+      <div className="section-hero">
+        <span className="section-hero-icon" aria-hidden="true"><Activity size={22} /></span>
+        <div><h1>Сводный отчет по смене</h1></div>
         <button type="button" className="text-button" onClick={onBack}><ArrowLeft size={15} aria-hidden="true" /> Назад</button>
       </div>
       <div className="ltp-summary-layout">
